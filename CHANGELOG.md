@@ -2,6 +2,13 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-30: the site's first tile counts features with code
+
+Asked (the owner, 2026-12-30): reshape the public pages so a visitor sees what is there. The overview's first tile read "Keel features fully built: 0 / 29", true under agent-design's strict status and read by a skimmer as "nothing built".
+
+- `site/src/pages/OverviewPage.tsx`: the strip opens with the two-review-passes finding; the feature tile is "Designed features with code" (implemented + partial + prototype over the total), with the strict count kept in its note; the diagram's engine badge says the same. Architecture still lists every feature's strict status.
+- `site/tests/site.test.tsx`: the tile, its note and the order.
+
 ## 2026-12-30: a repeated reading call is not shown twice
 
 Asked (the owner, approving a change earlier held as a design decision): reviewers report making the same call again later in a run ("The identical Definition call was made twice, four turns apart").

@@ -23,8 +23,14 @@ describe("strata-agent documentation site", () => {
   it("renders the overview page with snapshot metrics and findings", () => {
     renderAt("/");
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(/local-first agent platform/i);
-    const done = FEATURE_COUNTS.implemented;
-    expect(screen.getByText(`${done} / ${FEATURE_COUNTS.total}`)).toBeInTheDocument();
+    // The tile counts features with code; the strict "passes every clause" count is in its note.
+    const withCode = FEATURE_COUNTS.implemented + FEATURE_COUNTS.partial + FEATURE_COUNTS.prototype;
+    expect(screen.getByText("Designed features with code")).toBeInTheDocument();
+    expect(screen.getByText(`${withCode} / ${FEATURE_COUNTS.total}`)).toBeInTheDocument();
+    expect(screen.getByText(new RegExp(`${FEATURE_COUNTS.implemented} yet pass every clause of the design`))).toBeInTheDocument();
+    // A measured finding opens the strip, not the status count.
+    const labels = screen.getAllByText(/Two review passes|Designed features with code/).map((el) => el.textContent);
+    expect(labels[0]).toMatch(/Two review passes/);
     expect(screen.getByText(/Recent recorded evaluation findings/i)).toBeInTheDocument();
     expect(screen.getByText(/Agentic-coded repository/i)).toBeInTheDocument();
   });
