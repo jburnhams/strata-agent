@@ -732,6 +732,8 @@ def test_every_fault_in_the_answers_is_reported_at_once_and_usual_spellings_are_
         threads={"PRRT_1": "src/app.py"},
     )
     assert any("Valid ids: PRRT_1 (src/app.py)" in p for p in unknown)
+    bare = followup.gate_followup(full, None, [], {"findings": [], "carried_updates": [{"ref": "1"}]}, carried)
+    assert any("verdict must be one of" in p for p in bare)
 
 
 def test_a_file_renamed_since_is_named_as_it_is_now(tmp_path: Path) -> None:

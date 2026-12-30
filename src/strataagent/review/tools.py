@@ -105,7 +105,10 @@ def make_file_diff(ws: ReviewWorkspace) -> ToolSpec:
         since, label = ws.co.base_sha, "in this PR"
         if args.get("since"):
             # A commit, or `sha..head` as History's `since` readers write it.
-            ref = repogit.resolve_ref(ws.co, str(args["since"]).split("..")[0])
+            first = str(args["since"]).split("..")[0].strip()
+            if not first:
+                return err("`since` needs a commit before any `..`.")
+            ref = repogit.resolve_ref(ws.co, first)
             if isinstance(ref, str):
                 return err(ref.replace("`at`", "`since`"))
             since, label = ref[0], f"since {ref[1]}"

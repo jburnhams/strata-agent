@@ -425,7 +425,10 @@ def follow_up_context(
     candidates = followup.classify_threads(threads, thread_diff, bot_logins, db_threads, rebased=threads_rebased)
     # A thread or an earlier finding keeps the path it was made on. A file renamed since is named as it is now, or the reviewer is
     # asked to read a file that is not there.
-    candidates = [dataclasses.replace(c, path=repogit.renamed_to(co, prior.last_head_sha, c.path)) for c in candidates]
+    candidates = [
+        dataclasses.replace(c, path=repogit.renamed_to(co, thread_base or prior.last_head_sha, c.path))
+        for c in candidates
+    ]
     prior = dataclasses.replace(
         prior,
         carried=tuple(

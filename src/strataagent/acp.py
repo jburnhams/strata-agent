@@ -180,10 +180,13 @@ def _fit(messages: list[dict[str, Any]], limit: int) -> list[dict[str, Any]]:
         whole = "".join(str(b.get("text", "")) for b in _blocks(out[0].get("content")))
         cut = min(over + 200, max(len(whole) - 400, 0))
         keep = (len(whole) - cut) // 2
-        pictures = [b for b in _blocks(out[0].get("content")) if b["type"] != "text"]
-        shorter = f"{whole[:keep]}\n{_OMITTED}\n{whole[len(whole) - keep :]}"
-        out[0]["content"] = shorter if not pictures else [{"type": "text", "text": shorter}]
-        over -= _size(whole) - _size(shorter)
+        if cut > len(_OMITTED) + 2:  # else the note is longer than what it replaces
+            content = out[0].get("content")
+            blocks = cast(list[dict[str, Any]], content) if isinstance(content, list) else []
+            pictures = [b for b in blocks if b.get("type") != "text"]
+            shorter = f"{whole[:keep]}\n{_OMITTED}\n{whole[len(whole) - keep :]}"
+            out[0]["content"] = [{"type": "text", "text": shorter}, *pictures] if pictures else shorter
+            over -= _size(whole) - _size(shorter)
     log.warning("acp: the prompt was shortened to fit %d bytes (%d still over)", limit, max(over, 0))
     return out
 

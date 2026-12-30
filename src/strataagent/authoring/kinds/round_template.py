@@ -587,8 +587,9 @@ def _picture_names(brief: Mapping[str, Any]) -> Source | None:
 def _skill_sources(brief: Mapping[str, Any], folder: str) -> list[Source]:
     """The dossier of the brief's `skills` (curriculum skill ids, or `{"id": ...}` records): without it an author of a new
     template has no curriculum text and no misconception ids, and reviews report the invented ones."""
-    raw = cast(list[Any], brief.get("skills") or [])
-    ids = [str(cast(dict[str, Any], x).get("id") or "") if isinstance(x, dict) else str(x) for x in raw]
+    given = brief.get("skills")
+    raw = cast(list[Any], given) if isinstance(given, list) else [given]
+    ids = [str(cast(dict[str, Any], x).get("id") or "") if isinstance(x, dict) else str(x or "") for x in raw]
     ids = [i for i in ids if i]
     if not ids:
         return []
@@ -596,7 +597,10 @@ def _skill_sources(brief: Mapping[str, Any], folder: str) -> list[Source]:
     done = flashtap_cli("kinds", "sources", *args, "--out", folder, timeout=300)
     if done.returncode != 0:
         raise RuntimeError("The skills' sources could not be made: " + (done.stderr or done.stdout).strip()[-300:])
-    got = cast(list[dict[str, Any]], json.loads((Path(folder) / "sources.json").read_text(encoding="utf-8")))
+    written = Path(folder) / "sources.json"
+    if not written.is_file():
+        raise RuntimeError("The skills' sources could not be made: flashtap wrote no sources.json.")
+    got = cast(list[dict[str, Any]], json.loads(written.read_text(encoding="utf-8")))
     return [
         Source(
             name=str(g["name"]),

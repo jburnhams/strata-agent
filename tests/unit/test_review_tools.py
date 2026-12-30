@@ -307,7 +307,7 @@ def test_file_diff_since_with_no_path_lists_only_what_changed_since(
 
 
 def test_grep_and_read_file_take_the_names_reviewers_send(ws: tools.ReviewWorkspace, db_session: Session) -> None:
-    group = ToolGroup([repotools.make_grep(ws), repotools.make_read_file(ws)])
+    group = ToolGroup(batching.batch_tools([repotools.make_grep(ws), repotools.make_read_file(ws)]))
     path = ws.diff.files[0].path
     ctx = ToolContext(session=db_session, run_id=1)
     found = group.execute(ctx, "Grep", {"match": ".", "path": path, "max_matches": 1})
@@ -317,3 +317,24 @@ def test_grep_and_read_file_take_the_names_reviewers_send(ws: tools.ReviewWorksp
     assert not read.is_error
     assert f"{path} @ " in read.text
     assert "you sent caps" in group.execute(ctx, "Grep", {"caps": "x"}).text
+
+
+def test_a_refusal_for_an_unread_file_carries_the_other_faults_too(
+    ws: tools.ReviewWorkspace, db_session: Session
+) -> None:
+    path = ws.diff.files[0].path
+    spec = tools.make_review_complete(ws.diff, reconcile_ids=("T1", "T2"), threads={"T1": path, "T2": path})
+    out = spec.handler(
+        ToolContext(session=db_session, run_id=1),
+        {
+            "status": "done",
+            "summary": "checked",
+            "findings": [],
+            "thread_updates": [{"thread_id": "T1", "action": "resolve_fixed", "reply": "it is fixed"}],
+        },
+    )
+    assert out.is_error
+    assert "you have not read" in out.text
+    assert "missing entries for: T2" in out.text
+    bad = call(tools.make_file_diff(ws), db_session, since="..head")
+    assert bad.is_error

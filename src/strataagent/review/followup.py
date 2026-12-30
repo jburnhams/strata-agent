@@ -527,7 +527,7 @@ def _carried_entry(item: dict[str, Any]) -> dict[str, Any]:
         if short in d:
             d.setdefault(full, d.pop(short))
     ref = d.get("ref")
-    if isinstance(ref, str) and ref.strip().isdigit():
+    if isinstance(ref, str) and ref.strip().isascii() and ref.strip().isdigit():
         d["ref"] = int(ref)
     return d
 
@@ -561,7 +561,7 @@ def carried_problems(full_diff: ReviewDiff, carried: Mapping[int, dict[str, Any]
             problems.append(f"carried_update {n}: verdict must be one of {', '.join(CARRIED_VERDICTS)}.")
         if len(str(u.get("note") or "").strip()) < 5:
             problems.append(f"carried_update {n}: `note` says what you read that decided it.")
-        if u["verdict"] != "still_valid":
+        if u.get("verdict") != "still_valid":
             continue
         kept = apply_carried(carried[ref], u)
         target = full_diff.file(str(kept.get("path") or ""))
