@@ -7,6 +7,7 @@ argument list with no shell, run in a scratch copy of the checkout (`tools.run_c
 
     {
       "mention_allow": ["ada"],
+      "private_readable": ["octo/notes"],
       "repos": {
         "octo/app": {
           "conventions": "Docstrings say why, not what. Tests use real files, never mocks.",
@@ -21,8 +22,9 @@ argument list with no shell, run in a scratch copy of the checkout (`tools.run_c
 
 import json
 from pathlib import Path
+from typing import Annotated
 
-from pydantic import Field
+from pydantic import Field, StringConstraints
 from strata_python.contracts import ApiModel
 
 from strataagent import settings
@@ -47,6 +49,11 @@ class ReviewConfig(ApiModel):
     # Logins allowed to trigger the bot by @mention on a PR (defaults to the repo owner when empty).
     tag_allow: list[str] = Field(default_factory=lambda: [])
     require_isolation: bool = True  # refuse a check when the network cannot be cut off (see `tools.isolation_prefix`)
+    # Private repositories (`owner/name`) that the owner says hold nothing sensitive: a review of a public repository
+    # may read them with `repo`, although what it reads could then be quoted in public.
+    private_readable: list[Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")]] = Field(
+        default_factory=lambda: []
+    )
     repos: dict[str, RepoConfig] = Field(default_factory=lambda: {})
 
     def for_repo(self, repo: str) -> RepoConfig:
