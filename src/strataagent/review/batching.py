@@ -7,6 +7,7 @@ plain tool."""
 
 import json
 from collections.abc import Callable
+from dataclasses import replace
 from typing import Any, cast
 
 from strataagent.tools import ToolContext, ToolResult, ToolSpec
@@ -114,6 +115,19 @@ def _batched(
     )
 
 
+def _no_repo(
+    handler: Callable[[ToolContext, dict[str, Any]], ToolResult],
+) -> Callable[[ToolContext, dict[str, Any]], ToolResult]:
+    def handle(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+        if args.get("repo"):
+            return ToolResult(
+                text="`repo` is not available here: only the repository under review can be read.", is_error=True
+            )
+        return handler(ctx, args)
+
+    return handle
+
+
 def _loose_read(r: Any, path: Any) -> Any:
     """A read as agents write it: `start` and `end` for the line numbers, and a `path` beside `reads` for the items with none."""
     if not isinstance(r, dict):
@@ -136,7 +150,7 @@ def _read_item(r: Any) -> dict[str, Any]:
     }
     # A window, a match filter or another revision per item (`reads` of the same file at `head` and at `base`, say).
     # (only the keys the item has: a shared `at` or `match` beside `reads` stays in force for the items that do not say otherwise.)
-    for k in ("lines", "match", "context", "ignore_case", "at", "from", "to", "raw"):
+    for k in ("lines", "match", "context", "ignore_case", "at", "from", "to", "raw", "repo"):
         if k in d and d[k] is not None:
             out[k] = d[k]
     return out
@@ -146,7 +160,8 @@ def _read_label(r: Any) -> str:
     d = cast(dict[str, Any], r) if isinstance(r, dict) else {}
     at = f" @{d.get('at')}" if d.get("at") else ""
     win = d.get("lines") or f"{d.get('start_line') or 1}-{d.get('end_line') or ''}"
-    return f"{d.get('path')} {win}{at}"
+    where = f"{d.get('repo')}:" if d.get("repo") else ""
+    return f"{where}{d.get('path')} {win}{at}"
 
 
 def _pattern_of(p: Any) -> Any:
@@ -160,6 +175,13 @@ def batch_tools(tools: list[ToolSpec]) -> list[ToolSpec]:
     out: list[ToolSpec] = []
     for t in tools:
         if t.name == "ReadFile":
+            # offered per item only where the call itself takes it (review/siblings.py)
+            says = t.parameters["properties"].get("repo")
+            repo = {"repo": says} if says else {}
+            if (
+                not says
+            ):  # a plain ReadFile would read the checkout and the answer would be labelled as the other repository
+                t = replace(t, handler=_no_repo(t.handler))
             t = _batched(
                 t,
                 "reads",
@@ -184,10 +206,11 @@ def batch_tools(tools: list[ToolSpec]) -> list[ToolSpec]:
                             "type": "string",
                             "description": "`base` or a commit, tag or branch instead of the head.",
                         },
+                        **repo,
                     },
                     "required": ["path"],
                 },
-                f"`reads`: up to {MAX_BATCH} {{path, lines, match, from, to, raw, at}} reads in one call (instead of `path`; `path` may be a glob), answered in order.",
+                f"`reads`: up to {MAX_BATCH} {{path, lines, match, from, to, raw, at{', repo' if says else ''}}} reads in one call (instead of `path`; `path` may be a glob), answered in order.",
                 ("paths", "path"),
                 _read_item,
                 _read_label,

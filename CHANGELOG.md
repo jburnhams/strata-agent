@@ -2,6 +2,14 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-30: two follow-ups from the retrospectives
+
+Asked (the owner, 2026-12-30): apply the recommendations on the learnings and retrospectives.
+
+- `review/batching.py`: `repo` on one item of `reads` is kept; it was dropped, so the item read the pull request's own file.
+- `authoring/kinds/round_template.py`: the prompt says review findings number steps from 0 (learning 161).
+- `tests/unit/test_review_siblings.py`.
+
 ## 2026-12-30: private repositories a public review may read
 
 Asked (the owner, 2026-12-30): a list of allowed private repositories, for ones with nothing sensitive in them.

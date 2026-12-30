@@ -106,7 +106,7 @@ How to work, with few turns:
 3. When `check` is clean, call `review` (builds a DB-backed review kit, captures screenshots and browser render checks from a
    throwaway Flashtap server, and runs blind `round-review`) and `sanity` (checks wording for children aged about 4 to 7 in
    England), together in one turn. Cure every blocking finding and every blocking render-check issue (`zero-size`, `overflow`,
-   `overlap`, `console_error`), then re-check and re-read. Each reader may be called only a few times: fix every listed
+   `overlap`, `console_error`), then re-check and re-read. A finding numbers steps from 0: `L3` is the fourth step. Each reader may be called only a few times: fix every listed
    problem before the next reading.
 4. Call `Complete` with status 'done' only when `check`, `review`, and `sanity` all passed on the current JSON; account for
    every criterion. Passing drafts are saved to Flashtap as immutable `draft` revisions for a person to promote to `live` on
