@@ -7,7 +7,8 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 Asked (the owner, 2026-12-30): reshape the public pages so a visitor sees what is there. The overview's first tile read "Keel features fully built: 0 / 29", true under agent-design's strict status and read by a skimmer as "nothing built".
 
 - `site/src/pages/OverviewPage.tsx`: the strip opens with the two-review-passes finding; the feature tile is "Designed features with code" (implemented + partial + prototype over the total), with the strict count kept in its note; the diagram's engine badge says the same. Architecture still lists every feature's strict status.
-- `site/tests/site.test.tsx`: the tile, its note and the order.
+- `site/tests/site.test.tsx`: the tile, its note, the engine badge and which of the five tiles comes first.
+- Follow-up (review): the "core built" figure counts implemented features as well as partial ones, so it does not fall when a feature is finished.
 
 ## 2026-12-30: a repeated reading call is not shown twice
 

@@ -23,6 +23,8 @@ const STAGE_NOTES: Record<string, string> = {
 // "nothing exists". So the count shown is features with code, the strict count stays in the note
 // and on Architecture, and the strip opens with a measured finding.
 const WITH_CODE = FEATURE_COUNTS.implemented + FEATURE_COUNTS.partial + FEATURE_COUNTS.prototype;
+// An implemented feature still has its core built, so it stays in this figure when it leaves `partial`.
+const CORE_BUILT = FEATURE_COUNTS.implemented + FEATURE_COUNTS.partial;
 
 const PLATFORM_STEPS: PipelineStep[] = [
   {
@@ -119,7 +121,7 @@ export function OverviewPage() {
         <MetricStrip label="Recorded snapshot figures">
           <Metric label="Two review passes*" value="+10.3 pts" note="recall, 57 PRs (41.6% to 52.4%), 1.9x cost" />
           <Metric label="Diagram agent*" value="27 / 30" note="briefs met, strict fidelity 0.855" />
-          <Metric label="Designed features with code" value={`${WITH_CODE} / ${FEATURE_COUNTS.total}`} note={`${FEATURE_COUNTS.partial} with the core built, ${FEATURE_COUNTS.prototype} prototypes; ${FEATURE_COUNTS.implemented} yet pass every clause of the design`} />
+          <Metric label="Designed features with code" value={`${WITH_CODE} / ${FEATURE_COUNTS.total}`} note={`${CORE_BUILT} with the core built, ${FEATURE_COUNTS.prototype} prototypes; ${FEATURE_COUNTS.implemented} yet pass every clause of the design`} />
           <Metric label="Evaluation records" value={String(EVALS.length)} note="all on the Evals page" />
           <Metric label="PR reviewer shell" value="None" note="Confined reads + unshare -rn checks" />
         </MetricStrip>
