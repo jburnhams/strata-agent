@@ -2,6 +2,14 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-30: private repositories a public review may read
+
+Asked (the owner, 2026-12-30): a list of allowed private repositories, for ones with nothing sensitive in them.
+
+- `review/config.py`: `private_readable`, a list of `owner/name` in `review.json`; empty by default.
+- `review/siblings.py`, `review/pipeline.py`: `repo` reads a listed private repository from a public review. Git dependencies are unchanged.
+- `docs/review.md`, `tests/unit/test_review_siblings.py`.
+
 ## 2026-12-30: fixes for what reviewers reported, and skill text for template authors
 
 Asked (the owner, 2026-12-30): group what the agents reported and fix what is worth fixing.
