@@ -2,6 +2,13 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-30: checking what Claude has left no longer reads a week of sessions
+
+Asked (the owner, 2026-12-30): find why the worker read so much, then share one saved answer and get the percentage without the breakdown.
+
+- `acp_groups.py`: `claude -p /usage` runs with `~/.claude/projects` hidden (bubblewrap, else as before); what each plan has left is shared between processes (`usage_root`), one asking at a time.
+- `acp.py`, `docs/acp.md`, `tests/unit/test_acp_groups.py`.
+
 ## 2026-12-30: two follow-ups from the retrospectives
 
 Asked (the owner, 2026-12-30): apply the recommendations on the learnings and retrospectives.

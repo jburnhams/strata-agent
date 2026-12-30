@@ -148,6 +148,7 @@ def test_each_plan_says_what_is_left(monkeypatch: pytest.MonkeyPatch, tmp_path: 
     }
     monkeypatch.setattr(acp_groups, "_output", lambda argv: printed[argv[0]])
     monkeypatch.setenv("CODEX_HOME", str(tmp_path))
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path))  # no saved sessions: the command is asked as it is
     limits = acp_groups.Limits()
     assert limits.left("claude-code/opus") == 2
     assert limits.left("agy/gemini-helium") == 27
@@ -166,6 +167,47 @@ def test_each_plan_says_what_is_left(monkeypatch: pytest.MonkeyPatch, tmp_path: 
     printed["agy"] = printed["claude"] = ""
     assert acp_groups.agy_left("gemini") is None
     assert acp_groups.claude_left() is None
+
+
+def test_saved_sessions_are_hidden_from_the_usage_check(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    (tmp_path / "projects").mkdir()
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path))
+    monkeypatch.setattr(acp_groups.sys, "platform", "linux")
+    monkeypatch.setattr(acp_groups.shutil, "which", lambda _name: "/usr/bin/bwrap")
+    asked: list[list[str]] = []
+    works = True
+
+    def output(argv: list[str]) -> str:
+        asked.append(argv)
+        return "" if argv[0].endswith("bwrap") and not works else "Current session: 7% used"
+
+    monkeypatch.setattr(acp_groups, "_output", output)
+    assert acp_groups.claude_left() == 93
+    assert [a[0] for a in asked] == ["/usr/bin/bwrap"]
+    assert asked[0][asked[0].index("--tmpfs") + 1] == str(tmp_path / "projects")
+    works = False  # bubblewrap cannot run here: asked as it is
+    asked.clear()
+    assert acp_groups.claude_left() == 93
+    assert [a[0] for a in asked] == ["/usr/bin/bwrap", "claude"]
+
+
+def test_processes_share_what_is_left(tmp_path: Path) -> None:
+    asked: list[str] = []
+
+    def limits() -> acp_groups.Limits:
+        one = acp_groups.Limits(root=tmp_path)
+        one.readers = {"claude-code": lambda model: asked.append(model) or 40.0}
+        return one
+
+    assert limits().left("claude-code/opus") == 40
+    assert limits().left("claude-code/opus") == 40
+    assert asked == ["opus"]
+    saved = tmp_path / "claude-code-opus.json"
+    saved.write_text(json.dumps({"at": time.time() - acp_groups.USAGE_TTL_S - 1, "left": 90}))
+    assert limits().left("claude-code/opus") == 40
+    saved.write_text("{")
+    assert limits().left("claude-code/opus") == 40
+    assert asked == ["opus"] * 3
 
 
 def test_a_missing_command_says_nothing() -> None:

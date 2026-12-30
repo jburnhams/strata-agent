@@ -130,7 +130,9 @@ that does not say gets the average of those that do):
   reason to change member.
 - A run stays on the member that served it.
 - **Reserve:** a plan with `acp_reserve_percent` (10) or less left of its 5-hour window or its week takes no new runs. Read from `agy -p /usage`,
-  `claude -p /usage` and Codex's session logs, at most every 10 minutes. OpenCode reports nothing.
+  `claude -p /usage` and Codex's session logs, at most every 10 minutes across all the processes on the machine (kept in `acp-usage/` in
+  the application's home). On Linux with bubblewrap, `claude -p /usage` runs with its saved sessions hidden behind an empty folder: it
+  otherwise reads a week of them, gigabytes each time, for a breakdown nobody here uses. OpenCode reports nothing.
 - When no member can take a call for want of allowance, it waits and goes round again every 10 minutes. When all failed for other
   reasons, the call fails.
 - Members are agents only: a strata-models id is refused.

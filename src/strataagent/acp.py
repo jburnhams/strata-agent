@@ -33,7 +33,7 @@ from typing import Any, cast
 from strataagent import acp_gate, llm
 from strataagent.acp_agents import HOLD_S, OPENCODE_PREFIXES, SERVER, Agent, Usage, UsageReader, agent_for, is_agent_id
 from strataagent.acp_gate import Gate, Places
-from strataagent.acp_groups import Limits, Member
+from strataagent.acp_groups import Limits, Member, usage_root
 from strataagent.armodds import Arm, agent_efforts
 
 log = logging.getLogger(__name__)
@@ -453,7 +453,7 @@ class AcpClient:
         self.models = dict(models)
         self.groups = dict(groups or {})
         self.reserve = reserve
-        self.limits = limits or Limits(agy=agy_command)
+        self.limits = limits or Limits(agy=agy_command, root=usage_root())
         self.random: Callable[[], float] = random.random
         self.gate = gate or Gate()
         self.places = places or Places({})
