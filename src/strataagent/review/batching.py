@@ -71,6 +71,11 @@ def _batched(
         if not isinstance(raw, list) or not raw:
             return spec.handler(ctx, args)
         items = cast(list[Any], raw)
+        if key == "patterns" and not args.get("max_matches") and len(items) > 2:
+            args = {
+                **args,
+                "max_matches": 20,
+            }  # many patterns share one budget: a few hits each beat one flooding the rest
         if key == "reads":
             items = [_loose_read(i, args.get("path")) for i in items]
         heads = [f"=== {label(item)}\n" for item in items[:MAX_BATCH]]
@@ -150,7 +155,7 @@ def _read_item(r: Any) -> dict[str, Any]:
     }
     # A window, a match filter or another revision per item (`reads` of the same file at `head` and at `base`, say).
     # (only the keys the item has: a shared `at` or `match` beside `reads` stays in force for the items that do not say otherwise.)
-    for k in ("lines", "match", "context", "ignore_case", "at", "from", "to", "raw", "repo"):
+    for k in ("lines", "match", "context", "ignore_case", "at", "from", "to", "raw", "repo", "chars"):
         if k in d and d[k] is not None:
             out[k] = d[k]
     return out
@@ -202,6 +207,7 @@ def batch_tools(tools: list[ToolSpec]) -> list[ToolSpec]:
                         },
                         "to": {"type": "string", "description": "With `from`: end at the next line matching this one."},
                         "raw": {"type": "boolean", "description": "Plain text, without line numbers."},
+                        "chars": {"type": "string", "description": "Characters of a very long line, `400-1600`."},
                         "at": {
                             "type": "string",
                             "description": "`base` or a commit, tag or branch instead of the head.",

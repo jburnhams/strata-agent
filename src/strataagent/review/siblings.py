@@ -20,7 +20,7 @@ from typing import Any, cast
 from strata_python.gitrepo import Checkout, CheckoutError, checkout
 
 from strataagent import repotools
-from strataagent.repotools import RepoView, err
+from strataagent.repotools import RepoView, err, safe_path
 from strataagent.review.dependency import Unavailable, prune
 from strataagent.tools import ToolContext, ToolResult, ToolSpec
 
@@ -67,6 +67,10 @@ class Siblings:
             f"{slug} has no commit, tag or branch {ref!r}: omit `at` for its default branch, or use Dependency (if offered) for "
             "the version this repository's lock file pins."
         )
+
+    def seen(self) -> list[tuple[str, RepoView]]:
+        """The sibling repositories already read in this review, by name."""
+        return [(name, held[0]) for (name, _), held in self._views.items()]
 
     def view(self, name: str, ref: str = "") -> tuple[RepoView, str]:
         """The sibling at `ref` (its default branch when empty) as a checkout, and `owner/name@sha` with what was asked for."""
@@ -138,7 +142,18 @@ def with_repo(spec: ToolSpec, siblings: Siblings) -> ToolSpec:
         rest = {k: v for k, v in args.items() if k != "repo"}
         owner, mine = siblings.repo.split("/", 1)
         if name.removeprefix(f"{owner}/").lower() in ("", mine.lower()):
-            return spec.handler(ctx, rest)
+            own = spec.handler(ctx, rest)
+            path = str(rest.get("path") or "")
+            if own.is_error and path and "is not a file at" in own.text:
+                # Only repositories this review has already read: a hint must not fetch or reveal anything new.
+                there: list[str] = []  # once each, however many refs of it were read
+                for other, held in siblings.seen():
+                    where = safe_path(held.co.path, path)
+                    if other not in there and not isinstance(where, str) and where[0].is_file():
+                        there.append(other)
+                if there:
+                    own.text += f' It is in {", ".join(there)}: pass repo="{there[0]}".'
+            return own
         ref = str(rest.pop("at", None) or rest.pop("ref", None) or "").strip()
         rest.pop("ref", None)
         if ref.lower() in ("head", "latest"):
