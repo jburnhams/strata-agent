@@ -136,7 +136,7 @@ def _read_item(r: Any) -> dict[str, Any]:
     }
     # A window, a match filter or another revision per item (`reads` of the same file at `head` and at `base`, say).
     # (only the keys the item has: a shared `at` or `match` beside `reads` stays in force for the items that do not say otherwise.)
-    for k in ("lines", "match", "context", "ignore_case", "at", "from", "to", "raw"):
+    for k in ("lines", "match", "context", "ignore_case", "at", "from", "to", "raw", "repo"):
         if k in d and d[k] is not None:
             out[k] = d[k]
     return out
@@ -146,7 +146,8 @@ def _read_label(r: Any) -> str:
     d = cast(dict[str, Any], r) if isinstance(r, dict) else {}
     at = f" @{d.get('at')}" if d.get("at") else ""
     win = d.get("lines") or f"{d.get('start_line') or 1}-{d.get('end_line') or ''}"
-    return f"{d.get('path')} {win}{at}"
+    where = f"{d.get('repo')}:" if d.get("repo") else ""
+    return f"{where}{d.get('path')} {win}{at}"
 
 
 def _pattern_of(p: Any) -> Any:
@@ -160,6 +161,8 @@ def batch_tools(tools: list[ToolSpec]) -> list[ToolSpec]:
     out: list[ToolSpec] = []
     for t in tools:
         if t.name == "ReadFile":
+            # offered per item only where the call itself takes it (review/siblings.py)
+            repo = {"repo": {"type": "string"}} if "repo" in t.parameters["properties"] else {}
             t = _batched(
                 t,
                 "reads",
@@ -184,6 +187,7 @@ def batch_tools(tools: list[ToolSpec]) -> list[ToolSpec]:
                             "type": "string",
                             "description": "`base` or a commit, tag or branch instead of the head.",
                         },
+                        **repo,
                     },
                     "required": ["path"],
                 },

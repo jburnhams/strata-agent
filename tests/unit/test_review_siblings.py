@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from strata_python.gitrepo import Checkout
 
 from strataagent.repotools import RepoView
-from strataagent.review import config, pipeline, runtime, siblings
+from strataagent.review import batching, config, pipeline, runtime, siblings
 from strataagent.tools import ToolContext, ToolResult
 from tests.utils.gitfixtures import git
 
@@ -103,6 +103,21 @@ def test_the_list_in_review_json_reaches_the_reading_tools(
     assert "app.py" in call(sources, db_session, repo="api").text
     with pytest.raises(ValidationError, match="private_readable"):
         config.ReviewConfig.model_validate({"private_readable": ["api"]})
+
+
+def test_a_batched_read_takes_repo_on_one_item(tmp_path: Path, remote: tuple[Path, str], db_session: Session) -> None:
+    (tmp_path / "mine").mkdir()
+    (tmp_path / "mine" / "app.py").write_text("own file\n")
+    view = RepoView(co=Checkout(path=tmp_path / "mine", url="", head_sha="a" * 40, base_sha=""))
+    sources = make(tmp_path, remote, private={"me/api": False, "me/web": False})
+    [read] = batching.batch_tools([siblings.with_repo(siblings.FACTORIES["ReadFile"](view), sources)])
+    out = read.handler(
+        ToolContext(session=db_session, run_id=1),
+        {"reads": [{"path": "app.py"}, {"path": "app.py", "repo": "api"}]},
+    )
+    assert "own file" in out.text
+    assert "=== api:app.py" in out.text
+    assert "create_model" in out.text
 
 
 def test_names_that_are_not_a_sibling_are_refused(
