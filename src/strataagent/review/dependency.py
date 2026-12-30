@@ -419,4 +419,5 @@ def make_dependency(deps: Dependencies) -> ToolSpec:
         },
         handler=handle,
         read_only=True,
+        note_repeats=True,
     )

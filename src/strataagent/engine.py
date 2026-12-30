@@ -1076,6 +1076,66 @@ def _allow_slow_tool(s: Session) -> None:
         s.execute(text(f"SET LOCAL idle_in_transaction_session_timeout = {int(LEASE_SECONDS * 1000)}"))
 
 
+# An answer no longer than this is shown again: a note would save next to nothing.
+REPEAT_NOTE_MIN_CHARS = 300
+
+
+def _shown_before(messages: list[dict[str, Any]], name: str, arguments: dict[str, Any], text: str) -> int | None:
+    """The turn at which this same call was answered with exactly `text`, if that answer is still whole in the conversation.
+
+    The call has already run again, so what is compared is what it says now: a moved checkout, a changed sibling repository or an
+    error that has cleared all give another answer and are shown in full. A result since stubbed by compaction or overflow no longer
+    matches, so asking again brings it back."""
+    turn = 0
+    asked: dict[str, tuple[str, str]] = {}  # call id to (tool, arguments) of the latest turn: some providers reuse ids
+    same = json.dumps(arguments, sort_keys=True)
+    for m in messages:
+        if m.get("role") == "assistant":
+            turn += 1
+            for tc in cast(list[dict[str, Any]], m.get("tool_calls") or []):
+                fn = cast(dict[str, Any], tc.get("function") or {})
+                try:
+                    args = json.dumps(json.loads(str(fn.get("arguments") or "{}")), sort_keys=True)
+                except ValueError:
+                    args = ""
+                asked[str(tc.get("id"))] = (str(fn.get("name")), args)
+        elif m.get("role") == "tool" and asked.get(str(m.get("tool_call_id"))) == (name, same):
+            content = str(m.get("content"))
+            # The first answer of a tool with a `brief` also carries its description.
+            if content == text or content.startswith(f"{text}\n\n[{name}: full description, shown once]\n"):
+                return turn
+    return None
+
+
+def _note_repeats(s: Session, run: AgentRun, state: dict[str, Any]) -> None:
+    """Swap the latest turn's repeated answers for a note. Done after compaction, so the note never points at an answer
+    that the same request no longer carries."""
+    ids = set(cast(list[str], state.pop("repeatable", [])))
+    messages = cast(list[dict[str, Any]], state["messages"])
+    turns = [i for i, m in enumerate(messages) if m.get("role") == "assistant"]
+    if not ids or not turns:
+        return
+    calls: dict[str, tuple[str, dict[str, Any]]] = {}
+    for tc in cast(list[dict[str, Any]], messages[turns[-1]].get("tool_calls") or []):
+        fn = cast(dict[str, Any], tc.get("function") or {})
+        try:
+            calls[str(tc.get("id"))] = (str(fn.get("name")), json.loads(str(fn.get("arguments") or "{}")))
+        except ValueError:
+            continue
+    for i in range(turns[-1] + 1, len(messages)):
+        m = messages[i]
+        call = str(m.get("tool_call_id"))
+        if m.get("role") != "tool" or call not in ids or call not in calls:
+            continue
+        name, args = calls[call]
+        shown_at = _shown_before(messages[:i], name, args, str(m.get("content")))
+        if shown_at is not None:
+            m["content"] = (
+                f"[Already shown at turn {shown_at}, unchanged: {name} with these same arguments. Read it there.]"
+            )
+            _emit(s, run, state, "repeat_noted", {"id": call, "name": name, "turn": shown_at})
+
+
 def _apply_tool_calls(
     s: Session,
     run: AgentRun,
@@ -1194,6 +1254,11 @@ def _apply_tool_calls(
         if res.is_error and is_read:
             unread.append({"tool": tc.name, "args": tc.arguments, "reason": res.text[:240]})
         all_images = [*res.image_refs, *res.pinned_image_refs]
+        # Not for an answer with pictures: an unpinned picture is gone from the context after one turn.
+        repeatable = tools.notes_repeats(tc.name) and not res.is_error and not all_images
+        if repeatable and len(res.text) > REPEAT_NOTE_MIN_CHARS:
+            # Noted just before the next request, once compaction has had its turn (`_note_repeats`).
+            state.setdefault("repeatable", []).append(tc.id)
         _emit(
             s,
             run,
@@ -1554,6 +1619,7 @@ def step_run(
         stubbed = compact_history(s, run.id, state["messages"], spec.compaction, artifact_root=artifact_root)
         if stubbed:
             _emit(s, run, state, "compaction", {"stubbed_results": stubbed, "turns": run.turns})
+    _note_repeats(s, run, state)
 
     # Here, past every claim and early return, so only the driver that owns the step writes it. A run with turns but no stamp
     # began before stamps were kept: its time still counts from creation.

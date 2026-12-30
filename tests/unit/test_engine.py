@@ -420,6 +420,98 @@ def test_an_ending_tool_sent_with_other_calls_is_refused_until_it_comes_alone(db
     assert [(r["name"], r["is_error"]) for r in results] == [("submit", False), ("Complete", True), ("Complete", False)]
 
 
+def test_a_repeated_reading_call_is_noted_only_while_its_answer_is_unchanged_and_still_in_context(
+    db_session: Session, tmp_path: Path
+):
+    state = {"body": "line\n" * 100}
+
+    def read(_ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+        return ToolResult(text=state["body"], is_error=bool(args.get("fail")))
+
+    def change(_ctx: ToolContext, _args: dict[str, Any]) -> ToolResult:
+        state["body"] = "other\n" * 100
+        return ToolResult(text="x" * 400)
+
+    schema: dict[str, Any] = {"type": "object", "properties": {"path": {"type": "string"}, "fail": {"type": "boolean"}}}
+    tools = ToolGroup(
+        [
+            ToolSpec(name="Read", description="", parameters=schema, handler=read, note_repeats=True, brief="Read"),
+            ToolSpec(name="Run", description="", parameters=schema, handler=change, read_only=False),
+            make_complete_tool(),
+        ]
+    )
+
+    def turn(name: str, args: dict[str, Any]) -> llm.LlmResponse:
+        # The same call id every turn, as some providers send.
+        return llm.LlmResponse(tool_calls=[llm.LlmToolCall(id="c", name=name, arguments=args)])
+
+    same = {"path": "a"}
+    fake = FakeLlm(
+        [
+            turn("Read", same),
+            turn("Read", same),
+            turn("Read", {"path": "b"}),
+            turn("Read", {"path": "a", "fail": True}),
+            turn("Read", {"path": "a", "fail": True}),
+            turn("Run", same),
+            turn("Run", same),
+            turn("Read", same),
+            turn("Complete", {"status": "done", "summary": "ok"}),
+        ]
+    )
+    run = engine.create_run(db_session, engine.RunSpec(priority="high", initial_user_message="go"))
+    engine.drive_run(db_session, run.id, llm_client=fake, tools=tools, artifact_root=tmp_path)
+    messages = json.loads(run.state_json)["messages"]
+    got = [m["content"] for m in messages if m.get("role") == "tool"]
+    assert got[1] == "[Already shown at turn 1, unchanged: Read with these same arguments. Read it there.]"
+    assert got[2].startswith("line")  # other arguments
+    assert got[4].startswith("line")  # an error is never noted
+    assert got[6] == "x" * 400  # a tool that has not opted in
+    assert got[7].startswith("other")  # the answer changed
+
+    # Compaction stubs the earlier answer, so the same call is answered in full again.
+    assert engine._shown_before(messages, "Read", same, state["body"]) == 8  # pyright: ignore[reportPrivateUsage]
+    engine.compact_history(
+        db_session,
+        run.id,
+        messages,
+        engine.Compaction(trigger_chars=1_000, keep_turns=1, min_chars=200),
+        artifact_root=tmp_path,
+        force=True,
+    )
+    assert engine._shown_before(messages, "Read", same, state["body"]) is None  # pyright: ignore[reportPrivateUsage]
+
+
+def test_no_note_when_compaction_drops_the_answer_from_the_same_request(db_session: Session, tmp_path: Path):
+    body = "line\n" * 500
+    tools = ToolGroup(
+        [
+            ToolSpec(
+                name="Read",
+                description="",
+                parameters={"type": "object", "properties": {}},
+                handler=lambda _c, _a: ToolResult(text=body),
+                note_repeats=True,
+            ),
+            make_complete_tool(),
+        ]
+    )
+    read = llm.LlmResponse(tool_calls=[llm.LlmToolCall(id="c", name="Read", arguments={})])
+    done = llm.LlmResponse(
+        tool_calls=[llm.LlmToolCall(id="d", name="Complete", arguments={"status": "done", "summary": "ok"})]
+    )
+    fake = FakeLlm([read, read, done])
+    spec = engine.RunSpec(
+        priority="high",
+        initial_user_message="go",
+        compaction=engine.Compaction(trigger_chars=1_000, keep_turns=1, min_chars=200),
+    )
+    run = engine.create_run(db_session, spec)
+    engine.drive_run(db_session, run.id, llm_client=fake, tools=tools, artifact_root=tmp_path)
+    last = [m["content"] for m in json.loads(run.state_json)["messages"] if m.get("tool_call_id") == "c"][-1]
+    assert last.startswith("line")
+
+
 def test_final_turn_steer_keeps_advertised_tools_byte_identical(db_session: Session, tmp_path: Path):
     # Mutating the `tools` array on the final-turn steer invalidates Anthropic's prompt cache; keep it constant and
     # enforce `endings_only` at tool execution time instead.

@@ -76,10 +76,13 @@ def test_watched_tools_report_after_they_run() -> None:
         def tool_used(self, name: str, args: dict[str, Any], run_id: int = 0) -> None:
             seen.append((name, args))
 
-    spec = ToolSpec(name="ReadFile", description="d", parameters={}, handler=lambda _c, _a: ToolResult(text="ok"))
+    spec = ToolSpec(
+        name="ReadFile", description="d", parameters={}, handler=lambda _c, _a: ToolResult(text="ok"), note_repeats=True
+    )
     [wrapped] = watch_tools([spec], Spy())  # type: ignore[arg-type]
     assert wrapped.handler(None, {"path": "x"}).text == "ok"  # type: ignore[arg-type]
     assert seen == [("ReadFile", {"path": "x"})]
+    assert wrapped.note_repeats
 
 
 def test_nothing_that_goes_wrong_escapes_the_status(http_server: ScriptedServer) -> None:
