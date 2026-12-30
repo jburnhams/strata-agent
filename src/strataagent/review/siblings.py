@@ -3,8 +3,9 @@
 Why: a contract that lives in a sibling repository could only be guessed at from the caller's side, and four reviews ended saying so (problem
 reports, December 2026). The repository's default branch is fetched once per commit and read with the same tools as the checkout.
 
-A private repository is read only when the repository under review is itself private, so that nothing private can be quoted into a public
-review. Only the reviewed repository's owner is read."""
+A private repository is read only when the repository under review is itself private, or the owner has listed it as readable
+(`review_public_readable`), so that nothing private is quoted into a public review unless the owner chose to allow it. Only the reviewed
+repository's owner is read."""
 
 import contextlib
 import logging
@@ -41,6 +42,8 @@ class Siblings:
     get: Get
     token: Callable[[], str] = lambda: ""
     url: Callable[[str], str] = lambda slug: f"https://github.com/{slug}.git"
+    public_readable: tuple[str, ...] = ()
+    """Private `owner/name` repositories a public review may read too."""
     _views: dict[tuple[str, str], tuple[RepoView, str]] = field(
         default_factory=dict[tuple[str, str], tuple[RepoView, str]], init=False
     )
@@ -80,7 +83,7 @@ class Siblings:
         slug = f"{owner}/{name}"
         info = self._info(slug)
         private = info.get("private") is not False
-        if private:
+        if private and slug.lower() not in {r.strip().lower() for r in self.public_readable}:
             own = self._info(self.repo)
             if own.get("private") is not True:
                 raise Unavailable(
@@ -159,7 +162,7 @@ def with_repo(spec: ToolSpec, siblings: Siblings) -> ToolSpec:
         **cast(dict[str, Any], params["properties"]),
         "repo": {
             "type": "string",
-            "description": "Another repository of the same owner, e.g. `strata-etch` (a private one only when the repository under review is private); `at` then takes its tags and commits.",
+            "description": "Another repository of the same owner, e.g. `strata-etch` (a private one only when the repository under review is private, or the owner has allowed it); `at` then takes its tags and commits.",
         },
     }
     return ToolSpec(

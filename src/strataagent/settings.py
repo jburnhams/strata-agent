@@ -29,6 +29,8 @@ Pull-request review (`strata-agent review`, see docs/review.md); the GitHub toke
   review_repos        `owner/name` repositories `review poll` watches (comma-separated in the environment). `owner/*` is every
                       repository the token's account owns under that name (forks and archived ones left out), and `-owner/name`
                       takes one out again.
+  review_public_readable  private `owner/name` repositories that a review of a public repository may still read with `repo` (comma-separated
+                      in the environment). Their contents can then be quoted in public comments, so list only what may be. Empty (default): none.
   review_since        ISO time (`2026-12-09T07:00:00Z`): `review poll` leaves heads committed before it alone, so turning the
                       poller on for many repositories does not review their backlog. Empty (default) means no limit.
   review_details_url  base address of this app as a reader reaches it (`https://omarchy.example/strata-agent`): a finished review's check run and
@@ -444,6 +446,7 @@ SETTINGS = Settings(
         Setting("default_priority", default="normal", choices=list(PRIORITIES)),
         Setting("resend_thinking", default="half", choices=["half", "true", "false"]),
         ListSetting("review_repos", sep=","),
+        ListSetting("review_public_readable", sep=","),
         Setting("review_since", default="", normalise=_since),
         Setting("review_details_url", default="", normalise=_base_url),
         Setting("review_model", default="small", normalise=_review_model),
@@ -596,6 +599,11 @@ def default_priority() -> Priority:
 def review_repos() -> list[str]:
     """Repositories (`owner/name`) the review poller watches."""
     return SETTINGS.get_list("review_repos")
+
+
+def review_public_readable() -> list[str]:
+    """The private repositories a public review may read (`review_public_readable`)."""
+    return SETTINGS.get_list("review_public_readable")
 
 
 def review_since() -> datetime.datetime | None:

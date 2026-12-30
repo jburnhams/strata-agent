@@ -273,7 +273,13 @@ def siblings_for(rt: ReviewRuntime, repo: str) -> siblings.Siblings:
     def get(path: str) -> dict[str, Any]:
         return cast(dict[str, Any], rt.gh._get_json(path))  # pyright: ignore[reportPrivateUsage]
 
-    return siblings.Siblings(repo, rt.workroot / "siblings", get=get, token=rt.gh.fresh_token)
+    return siblings.Siblings(
+        repo,
+        rt.workroot / "siblings",
+        get=get,
+        token=rt.gh.fresh_token,
+        public_readable=tuple(settings.review_public_readable()),
+    )
 
 
 def group_of(rt: ReviewRuntime, tools: list[ToolSpec], data: dict[str, Any]) -> ToolGroup:

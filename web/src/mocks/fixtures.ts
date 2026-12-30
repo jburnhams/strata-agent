@@ -38,6 +38,7 @@ export const defaultSettings: Settings = {
   default_priority: 'normal',
   resend_thinking: 'half',
   review_repos: [],
+  review_public_readable: [],
   redraw_model: 'claude-haiku',
   redraw_judge_model: 'gemini-flash',
   diagram_model: 'ember',

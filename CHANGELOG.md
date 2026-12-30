@@ -2,6 +2,14 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-30: private repositories a public review may read
+
+Asked (the owner, 2026-12-30): keep a list of allowed private repositories.
+
+- `settings.py`: **new** `review_public_readable`, `owner/name` private repositories a review of a public repository may read; empty by default.
+- `review/siblings.py`, `review/pipeline.py`: a listed repository is read; any other private one is still refused.
+- `docs/review.md`, `tests/unit/test_review_siblings.py`, `tests/unit/test_server.py`, `web/openapi.json`, `web/src/api.generated.ts`, `web/src/mocks/fixtures.ts`: the setting, its test and the API types.
+
 ## 2026-12-30: fixes for what reviewers reported, and skill text for template authors
 
 Asked (the owner, 2026-12-30): group what the agents reported and fix what is worth fixing.

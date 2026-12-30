@@ -71,6 +71,15 @@ def test_a_private_sibling_is_read_only_into_a_private_review(
     assert "app.py" in call(private, db_session, repo="api").text
 
 
+def test_a_listed_private_sibling_is_read_into_a_public_review(
+    tmp_path: Path, remote: tuple[Path, str], db_session: Session
+) -> None:
+    sources = make(tmp_path, remote, private={"me/api": True, "me/other": True, "me/web": False})
+    sources.public_readable = ("Me/API",)
+    assert "app.py" in call(sources, db_session, repo="api").text
+    assert "is private" in call(sources, db_session, repo="other").text
+
+
 def test_names_that_are_not_a_sibling_are_refused(
     tmp_path: Path, remote: tuple[Path, str], db_session: Session
 ) -> None:

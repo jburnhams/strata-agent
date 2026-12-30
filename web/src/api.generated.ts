@@ -3262,6 +3262,8 @@ export interface components {
             review_profile: string;
             /** Review Profile Weights */
             review_profile_weights: string;
+            /** Review Public Readable */
+            review_public_readable: string[];
             /** Review Report Findings */
             review_report_findings: string;
             /** Review Repos */

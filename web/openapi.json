@@ -6190,6 +6190,13 @@
       "title": "Review Profile Weights",
       "type": "string"
      },
+     "review_public_readable": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Review Public Readable",
+      "type": "array"
+     },
      "review_report_findings": {
       "title": "Review Report Findings",
       "type": "string"
@@ -6311,6 +6318,7 @@
      "default_priority",
      "resend_thinking",
      "review_repos",
+     "review_public_readable",
      "review_since",
      "review_details_url",
      "review_model",
