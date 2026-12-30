@@ -11,6 +11,7 @@ to avoid. The need behind the ask ("read other files, run a build") is met by tw
 Result formats are decisions the back-test measures, so they are options (`numbered` on `ReadFile`/`FileDiff`): every
 line prefixed with its line number, which is what a finding must cite, or git's own text."""
 
+import copy
 import dataclasses
 import functools
 import os
@@ -87,9 +88,37 @@ def hunks_within(diff: str, first: int, last: int) -> str:
     return header + "".join(kept)
 
 
+def _changed_between(ws: ReviewWorkspace, since: str, until: str, label: str) -> ToolResult:
+    """The pull request's files that differ between two revisions. What merging the base branch brought in is left out."""
+    ours = {f.path for f in ws.diff.files}
+    out = ws.co.git("diff", "--numstat", "-z", "--no-renames", since, until, check=False)
+    rows = [r.split("\t", 2) for r in out.split("\0") if r.count("\t") >= 2]
+    listed = [f"{path} (+{added} -{removed})" for added, removed, path in rows if path in ours]
+    if not listed:
+        return ToolResult(text=f"None of this PR's files changed {label}.")
+    head = f"{len(listed)} of this PR's files changed {label} (pass `path` with the same `since` for a file's diff):"
+    return ToolResult(text="\n".join([head, *listed])[:MAX_RESULT_CHARS])
+
+
 def make_file_diff(ws: ReviewWorkspace) -> ToolSpec:
     def handle(_ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+        since, label = ws.co.base_sha, "in this PR"
+        if args.get("since"):
+            # A commit, or `sha..head` as History's `since` readers write it.
+            ref = repogit.resolve_ref(ws.co, str(args["since"]).split("..")[0])
+            if isinstance(ref, str):
+                return err(ref.replace("`at`", "`since`"))
+            since, label = ref[0], f"since {ref[1]}"
+        until, until_label = ws.co.head_sha, ""
+        if not repogit.is_head(args.get("at")):
+            ref = repogit.resolve_ref(ws.co, args["at"])
+            if isinstance(ref, str):
+                return err(ref)
+            until, until_label = ref[0], f" (up to {ref[1]})"
+        label += until_label
         if not str(args.get("path") or "").strip():
+            if args.get("since") or until_label:
+                return _changed_between(ws, since, until, label)
             if not ws.diff.files:
                 return ToolResult(text="This PR changes no files.")
             listed = ws.diff.changed_files_block()
@@ -102,21 +131,15 @@ def make_file_diff(ws: ReviewWorkspace) -> ToolSpec:
         if isinstance(got, str):
             return err(got)
         context = max(0, min(int_arg(args, "context", 20), 60))
-        since, label = ws.co.base_sha, "in this PR"
-        if args.get("since"):
-            ref = repogit.resolve_ref(ws.co, args["since"])
-            if isinstance(ref, str):
-                return err(ref.replace("`at`", "`since`"))
-            since, label = ref[0], f"since {ref[1]}"
         window = repogit.parse_window(args.get("lines"))
         entry = ws.diff.file(got[1])
         # A renamed file is diffed with its old name, or git shows it as wholly new.
         paths = [p for p in (entry.old_path if entry and not args.get("since") else None, got[1]) if p]
-        out = ws.co.git(
-            "diff", f"-U{context}", "-M", "--no-color", "--no-ext-diff", since, ws.co.head_sha, "--", *paths
-        )
+        out = ws.co.git("diff", f"-U{context}", "-M", "--no-color", "--no-ext-diff", since, until, "--", *paths)
         if not out.strip():
-            return ToolResult(text=f"{got[1]} has no changes {label}.")
+            moved = next((f.path for f in ws.diff.files if f.old_path == got[1]), None)
+            now = f" This PR renames it to {moved}." if moved else ""
+            return ToolResult(text=f"{got[1]} has no changes {label}.{now}")
         if window is not None:
             out = hunks_within(out, window[0], window[1] if window[1] is not None else window[0])
         if ws.numbered:
@@ -135,7 +158,8 @@ def make_file_diff(ws: ReviewWorkspace) -> ToolSpec:
         description=(
             "The PR's change to one file with more surrounding lines than the diff in your first message (default 20). "
             "Use it to see a changed function whole. With no `path` it lists the changed files. `lines` keeps only the hunks "
-            "that touch those lines of the new file; `since` (a commit, such as the one reviewed before) shows what changed since then."
+            "that touch those lines of the new file; `since` (a commit, such as the one reviewed before) shows what changed since then, "
+            "and with no `path` lists which files did. `at` ends the diff at another revision instead of the head."
         ),
         parameters={
             "type": "object",
@@ -147,6 +171,7 @@ def make_file_diff(ws: ReviewWorkspace) -> ToolSpec:
                     "type": "string",
                     "description": "Diff from this commit to the head instead of from the base.",
                 },
+                "at": {"type": "string", "description": "Diff up to this revision instead of the head."},
             },
             "required": [],
         },
@@ -276,7 +301,9 @@ def make_review_complete(
         if "findings" not in args:
             return ["`findings` is required: pass [] when the PR has nothing to report."]
         if is_followup:
-            return followup.gate_followup(diff, interdiff, reconcile_ids, args, carried, max_findings=max_findings)
+            return followup.gate_followup(
+                diff, interdiff, reconcile_ids, args, carried, max_findings=max_findings, threads=threads
+            )
         return findings.gate(diff, args, max_findings=max_findings)
 
     spec = make_complete_tool(check=check)
@@ -288,7 +315,8 @@ def make_review_complete(
             if str(args.get("status")) == "done" and (
                 unread := followup.unread_claims(ctx.session, ctx.run_id, claims, shown)
             ):
-                return ToolResult(text="Error: " + "\n- ".join(unread), is_error=True)
+                # With whatever else is wrong, so that one refusal says all of it. `check` edits its argument, hence the copy.
+                return ToolResult(text="Error: " + "\n- ".join([*unread, *check(copy.deepcopy(args))]), is_error=True)
             return inner(ctx, args)
 
         spec = dataclasses.replace(spec, handler=read_first)

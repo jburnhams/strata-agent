@@ -136,10 +136,64 @@ def _answer(conversation: "_Conversation", messages: list[dict[str, Any]]) -> bo
     return True
 
 
-def transcript(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+_KEEP_NEWEST = 6  # messages at the end that are never shortened
+_OMITTED = "[omitted to fit the prompt; call the tool again if you need it]"
+
+
+def _size(value: object) -> int:
+    return len(str(value).encode())
+
+
+def _fit(messages: list[dict[str, Any]], limit: int) -> list[dict[str, Any]]:
+    """`messages` with their oldest, least needed text stubbed until the text is within `limit` bytes. An agent that is given more
+    cuts the end of the prompt, where the latest request is, so what goes is chosen here: old tool results, then old call
+    arguments, then the middle of the first message (its diff). The newest messages and the last user message stay whole."""
+    out = [dict(m) for m in messages]
+
+    def text(m: dict[str, Any]) -> int:
+        calls = cast(list[dict[str, Any]], m.get("tool_calls") or [])
+        return sum(_size(b.get("text", "")) for b in _blocks(m.get("content"))) + sum(
+            _size(c["function"]["arguments"]) for c in calls
+        )
+
+    over = sum(text(m) for m in out) - limit
+    if over <= 0:
+        return out
+    last_user = max((i for i, m in enumerate(out) if m.get("role") == "user"), default=-1)
+    old = [i for i in range(len(out) - _KEEP_NEWEST) if i != last_user]
+    for i in old:
+        if over > 0 and out[i].get("role") == "tool" and text(out[i]) > len(_OMITTED):
+            over -= text(out[i]) - len(_OMITTED)
+            out[i]["content"] = _OMITTED
+    for i in old:
+        calls = cast(list[dict[str, Any]], out[i].get("tool_calls") or [])
+        if over > 0 and calls:
+            before = text(out[i])
+            out[i]["tool_calls"] = [
+                {**c, "function": {**c["function"], "arguments": _OMITTED}}
+                if _size(c["function"]["arguments"]) > len(_OMITTED)
+                else c
+                for c in calls
+            ]
+            over -= before - text(out[i])
+    if over > 0 and out and last_user != 0:
+        whole = "".join(str(b.get("text", "")) for b in _blocks(out[0].get("content")))
+        cut = min(over + 200, max(len(whole) - 400, 0))
+        keep = (len(whole) - cut) // 2
+        pictures = [b for b in _blocks(out[0].get("content")) if b["type"] != "text"]
+        shorter = f"{whole[:keep]}\n{_OMITTED}\n{whole[len(whole) - keep :]}"
+        out[0]["content"] = shorter if not pictures else [{"type": "text", "text": shorter}]
+        over -= _size(whole) - _size(shorter)
+    log.warning("acp: the prompt was shortened to fit %d bytes (%d still over)", limit, max(over, 0))
+    return out
+
+
+def transcript(messages: list[dict[str, Any]], limit: int | None = None) -> list[dict[str, Any]]:
     """A conversation as one prompt: a single user message as it is, anything longer with each turn labelled."""
     if len(messages) == 1 and messages[0].get("role") == "user":
         return _blocks(messages[0].get("content"))
+    if limit is not None:
+        messages = _fit(messages, limit)
     out: list[dict[str, Any]] = [
         {"type": "text", "text": "This conversation is already under way; continue it from the end.\n"}
     ]
@@ -624,7 +678,7 @@ class AcpClient:
         agent = _Process(kind, name, req.system, req.tools, req.reasoning_effort, req.parallel_tools)
         conversation = _Conversation(agent, key, list(messages))
         try:
-            agent.prompt(transcript(messages))
+            agent.prompt(transcript(messages, kind.prompt_limit))
         except BaseException:
             agent.close()
             raise

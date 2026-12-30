@@ -98,6 +98,20 @@ def binary_blob(co: Checkout, sha: str, rel: str) -> bytes:
             return z.read(rel)
 
 
+def renamed_to(co: Checkout, sha: str, rel: str) -> str:
+    """What `rel`, a file at commit `sha`, is called at the head: `rel` itself unless git sees that it was renamed since."""
+    if not sha or tree_entry(co, co.head_sha, rel) is not None:
+        return rel
+    try:
+        out = co.git(
+            "diff", "--name-status", "-z", "-M", "--diff-filter=R", sha, co.head_sha, check=False, timeout=GIT_TIMEOUT_S
+        )
+    except CheckoutError:
+        return rel
+    fields = out.split("\0")
+    return next((new for old, new in zip(fields[1::3], fields[2::3], strict=False) if old == rel), rel)
+
+
 def renamed_from(co: Checkout, sha: str, rel: str) -> str | None:
     """What the head's file `rel` was called at commit `sha`, when git sees a rename between them."""
     try:
@@ -246,6 +260,8 @@ def make_history(ws: Any) -> ToolSpec:
     co: Checkout = ws.co
 
     def handle(_ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+        if _clean(args.get("repo")):  # ignoring it answered about this repository as if it were the other one
+            return _err("History reads only the repository under review: it takes no `repo`.")
         path = _clean(args.get("path") or args.get("file"))
         sha_arg = _clean(args.get("sha") or args.get("commit"))
         at = args.get("at") or args.get("ref")

@@ -340,6 +340,11 @@ def make_read_file(ws: RepoView) -> ToolSpec:
                 text = text[:MAX_MULTI_CHARS] + "\n[cut: ask for the later ranges on their own]"
             return ToolResult(text=text, is_error=all(p.is_error for p in parts), truncated=cut)
         raw_path = str(args.get("path") or args.get("file") or "")
+        if not raw_path:
+            sent = ", ".join(sorted(k for k, v in args.items() if v not in (None, "", []))) or "nothing"
+            return err(
+                f"ReadFile takes `path` or `paths`, relative to the repository root, with `start_line`/`end_line` or `lines`; you sent {sent}."
+            )
         suffixed = _PATH_WINDOW.match(raw_path)  # `a.json, lines 1-20` and `a.py:10-40` given as the path
         if suffixed and not (ws.co.path / raw_path).exists():
             raw_path = suffixed["path"]
@@ -386,6 +391,10 @@ def make_read_file(ws: RepoView) -> ToolSpec:
                 return res
             if not full.is_file():
                 hint = _suggest_paths(ws, rel)
+                if rel.split("/")[0] in ("dist", "node_modules") or "/node_modules/" in rel:
+                    return err(
+                        f"{rel} is not in the repository: it is built or installed. Dependency(name, path), if offered, reads a library's source."
+                    )
                 return err(
                     f"{rel} is not a file at {ws.co.head_sha[:8]}."
                     + (f" Did you mean: {', '.join(hint)}?" if hint else " Use ListFiles or Grep to find it.")
@@ -456,6 +465,7 @@ def make_read_file(ws: RepoView) -> ToolSpec:
 
     return ToolSpec(
         name="ReadFile",
+        aliases={"Path": "path", "file_path": "path", "StartLine": "start_line", "EndLine": "end_line"},
         description=(
             "Read a text file of the repository exactly as it is at the head commit under review, with line numbers. "
             "`path` may be a glob (`src/**/*.py`) to read every file it matches, within a size budget. `lines` may name several ranges (`10-20,80-95`). "
@@ -897,7 +907,10 @@ def make_grep(ws: RepoView) -> ToolSpec:
     def search(_ctx: ToolContext, args: dict[str, Any], notes: list[str]) -> ToolResult:
         pattern = str(args.get("pattern") or "")
         if not pattern:
-            return err("pattern is required.")
+            sent = ", ".join(sorted(k for k, v in args.items() if v not in (None, "", []))) or "nothing"
+            return err(
+                f"pattern is required: Grep takes `pattern` (a regular expression) and optionally `paths`; you sent {sent}."
+            )
         raw_paths = args.get("paths")
         if isinstance(raw_paths, str):
             raw_paths = [raw_paths]
@@ -1050,6 +1063,7 @@ def make_grep(ws: RepoView) -> ToolSpec:
 
     return ToolSpec(
         name="Grep",
+        aliases={"match": "pattern", "query": "pattern", "regex": "pattern", "path": "paths"},
         description=(
             "Search the repository at the head commit with a regular expression (`\\d`, `\\w`, `(?i)` and lookahead work; `fixed: true` for "
             "a literal). Returns `path:line:text`. Use it to find callers, definitions and other uses before calling a change wrong. "

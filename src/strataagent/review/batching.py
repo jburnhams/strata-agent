@@ -106,6 +106,7 @@ def _batched(
     params: dict[str, Any] = {**spec.parameters, "properties": props, "required": []}
     return ToolSpec(
         name=spec.name,
+        aliases=spec.aliases,
         description=spec.description + " " + describe,
         parameters=params,
         handler=handle,

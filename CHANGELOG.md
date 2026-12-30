@@ -2,6 +2,19 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-30: fixes for what reviewers reported, and skill text for template authors
+
+Asked (the owner, 2026-12-30): group what the agents reported and fix what is worth fixing.
+
+- `acp.py`, `acp_agents.py`: a resumed conversation longer than an agent reads (Antigravity, about 180,000 bytes) has its oldest tool results, then old call arguments, then the middle of its first message stubbed. It used to lose its end, the latest request.
+- `review/followup.py`: the threads and earlier findings to answer come before the diffs; `Complete` reports every fault at once, lists the valid thread ids and takes `id`, `note`, `status`, `resolve`, and numeric-string refs.
+- `review/pipeline.py`, `repogit.py`: a thread or earlier finding on a file renamed since is named by its new path.
+- `review/tools.py`: `FileDiff` with `since` and no `path` lists only the files changed since; `at` ends the diff at another revision. Unread-file refusals carry the other faults too.
+- `repotools.py`, `review/batching.py`: `Grep` and `ReadFile` take the argument names reviewers send, keep them when batched, and say what was sent when refused. A missing `dist/` or `node_modules/` path points to `Dependency`.
+- `review/siblings.py`: `repo` reads take `at` as a tag, version or commit of that repository; `History` refuses `repo` instead of answering about the wrong one.
+- `authoring/kinds/round_template.py`: a new template whose brief names `skills` gets their `kind-dossier` from `flashtap kinds sources --skill`. Deploy Flashtap first: an older one has no `--skill` and the run fails.
+- `tests/unit/`: new cases in `test_acp.py`, `test_review_followup.py`, `test_review_tools.py`, `test_review_siblings.py`, `test_authoring_round_template.py`.
+
 ## 2026-12-29: browser faults are logged
 
 - Takes strata-react 3.24.6 and starts its client log in the web app's `main.tsx`, so errors and slow or failed requests reach the site's collector.

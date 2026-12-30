@@ -420,3 +420,29 @@ def test_codex_is_locked_down_and_its_usage_read(tmp_path: Path, monkeypatch: py
 )
 def test_each_plans_used_up_wording_is_recognised(message: str) -> None:
     assert acp._SPENT.search(message)  # pyright: ignore[reportPrivateUsage]
+
+
+def test_a_transcript_too_long_for_the_agent_loses_old_results_and_keeps_the_newest() -> None:
+    call = {"id": "c", "type": "function", "function": {"name": "ReadFile", "arguments": "{}"}}
+    messages: list[dict[str, Any]] = [{"role": "user", "content": "the envelope"}]
+    for n in range(8):
+        messages.append({"role": "assistant", "content": "", "tool_calls": [call]})
+        messages.append({"role": "tool", "tool_call_id": "c", "content": f"result {n} " + "x" * 1000})
+    messages.append({"role": "user", "content": "<update>the threads</update>"})
+    whole = "".join(b["text"] for b in acp.transcript(messages))
+    assert "result 0" in whole
+    cut = "".join(b["text"] for b in acp.transcript(messages, 5000))
+    assert len(cut) < len(whole)
+    assert "result 0" not in cut
+    assert "result 7" in cut
+    assert cut.rstrip().endswith("<update>the threads</update>")
+    assert "the envelope" in cut
+
+
+def test_a_first_message_too_long_on_its_own_loses_its_middle() -> None:
+    messages = [{"role": "user", "content": "start " + "d" * 5000 + " end"}, {"role": "user", "content": "newest"}]
+    text = "".join(b["text"] for b in acp.transcript(messages, 1000))
+    assert "start " in text
+    assert " end" in text
+    assert "newest" in text
+    assert len(text) < 2000
