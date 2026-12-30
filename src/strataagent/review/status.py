@@ -2,6 +2,7 @@
 with the outcome. Everything here is best effort: whatever goes wrong is logged and never fails the review. The calls are made on the
 review's own thread (a progress edit is one request after the first write, at most every 20 s)."""
 
+import dataclasses
 import datetime
 import logging
 import time
@@ -512,18 +513,6 @@ def watch_tools(tools: list[ToolSpec], status: ReviewStatus) -> list[ToolSpec]:
             status.tool_used(spec.name, args, int(getattr(ctx, "run_id", 0) or 0))
             return result
 
-        return ToolSpec(
-            name=spec.name,
-            description=spec.description,
-            parameters=spec.parameters,
-            handler=handler,
-            use=spec.use,
-            aliases=spec.aliases,
-            read_only=spec.read_only,
-            no_spill=spec.no_spill,
-            follows_mcp_tasks=spec.follows_mcp_tasks,
-            allow_on_final_turn=spec.allow_on_final_turn,
-            admission=spec.admission,
-        )
+        return dataclasses.replace(spec, handler=handler)
 
     return [wrap(t) for t in tools]

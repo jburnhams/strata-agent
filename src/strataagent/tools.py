@@ -137,6 +137,9 @@ class ToolSpec:
     # Safe to run beside other calls of the same turn although it writes (appends a report, records an answer to its own item).
     # A `read_only` tool is always safe. Agents over ACP only make calls side by side for tools marked so (`ToolGroup.parallel_names`).
     parallel: bool = False
+    # A reading tool whose identical repeat may be answered with a short note while the earlier answer is still in the conversation
+    # (`engine._shown_before`). Opt in only: never for a tool that runs code or has effects.
+    note_repeats: bool = False
 
 
 # The most items one call of a `with_many` tool takes, so one turn cannot run a tool without limit.
@@ -342,6 +345,11 @@ class ToolGroup:
         """Whether `public_name` is a granted read-only tool (used for Keel §7a `unread` tracking)."""
         entry = self._by_public_name.get(public_name)
         return entry is not None and entry[0].read_only
+
+    def notes_repeats(self, public_name: str) -> bool:
+        """Whether `public_name` is a granted tool whose unchanged answer need not be shown twice (`ToolSpec.note_repeats`)."""
+        entry = self._by_public_name.get(public_name)
+        return entry is not None and entry[0].note_repeats
 
     def parallel_names(self) -> list[str]:
         """The loaded tools whose calls may be made side by side in one turn."""

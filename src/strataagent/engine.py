@@ -1076,6 +1076,37 @@ def _allow_slow_tool(s: Session) -> None:
         s.execute(text(f"SET LOCAL idle_in_transaction_session_timeout = {int(LEASE_SECONDS * 1000)}"))
 
 
+# An answer no longer than this is shown again: a note would save next to nothing.
+REPEAT_NOTE_MIN_CHARS = 300
+
+
+def _shown_before(messages: list[dict[str, Any]], name: str, arguments: dict[str, Any], text: str) -> int | None:
+    """The turn at which this same call was answered with exactly `text`, if that answer is still whole in the conversation.
+
+    The call has already run again, so what is compared is what it says now: a moved checkout, a changed sibling repository or an
+    error that has cleared all give another answer and are shown in full. A result since stubbed by compaction or overflow no longer
+    matches, so asking again brings it back."""
+    turn = 0
+    asked: dict[str, tuple[str, str]] = {}  # call id to (tool, arguments) of the latest turn: some providers reuse ids
+    same = json.dumps(arguments, sort_keys=True)
+    for m in messages:
+        if m.get("role") == "assistant":
+            turn += 1
+            for tc in cast(list[dict[str, Any]], m.get("tool_calls") or []):
+                fn = cast(dict[str, Any], tc.get("function") or {})
+                try:
+                    args = json.dumps(json.loads(str(fn.get("arguments") or "{}")), sort_keys=True)
+                except ValueError:
+                    args = ""
+                asked[str(tc.get("id"))] = (str(fn.get("name")), args)
+        elif m.get("role") == "tool" and asked.get(str(m.get("tool_call_id"))) == (name, same):
+            content = str(m.get("content"))
+            # The first answer of a tool with a `brief` also carries its description.
+            if content == text or content.startswith(f"{text}\n\n[{name}: full description, shown once]\n"):
+                return turn
+    return None
+
+
 def _apply_tool_calls(
     s: Session,
     run: AgentRun,
@@ -1194,6 +1225,12 @@ def _apply_tool_calls(
         if res.is_error and is_read:
             unread.append({"tool": tc.name, "args": tc.arguments, "reason": res.text[:240]})
         all_images = [*res.image_refs, *res.pinned_image_refs]
+        # Not for an answer with pictures: an unpinned picture is gone from the context after one turn.
+        repeatable = tools.notes_repeats(tc.name) and not res.is_error and not all_images
+        if repeatable and len(res.text) > REPEAT_NOTE_MIN_CHARS:
+            shown_at = _shown_before(state["messages"], tc.name, tc.arguments, res.text)
+            if shown_at is not None:
+                res.text = f"[Already shown at turn {shown_at}, unchanged: {tc.name} with these same arguments. Read it there.]"
         _emit(
             s,
             run,

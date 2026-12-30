@@ -410,6 +410,8 @@ def review_tools(
         reading = [siblings.with_repo(t, others) for t in reading]
     tools = batching.batch_tools([*reading, repogit.make_history(ws), diff])
     tools.append(make_query(ws))  # offered to the share of reviews that draws it (review/shares.py)
+    # Everything so far only reads the checkout. Set here, after the wrappers, which build new specs.
+    tools = [dataclasses.replace(t, note_repeats=True) for t in tools]
     if ws.checks:
         tools.append(make_run_check(ws))
     tools.append(

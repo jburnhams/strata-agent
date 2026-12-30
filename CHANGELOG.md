@@ -2,6 +2,15 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-30: a repeated reading call is not shown twice
+
+Asked (the owner, approving a change earlier held as a design decision): reviewers report making the same call again later in a run ("The identical Definition call was made twice, four turns apart").
+
+- `engine.py`: a call to a tool that opts in, with the same arguments and the same answer as one still whole in the conversation, gets "[Already shown at turn N, unchanged: ...]". The call still runs: its new answer is what is compared, so a moved head, a stubbed (compacted or overflowed) earlier result, an error or a short answer all show in full.
+- `tools.py`: `ToolSpec.note_repeats`. `review/tools.py`, `review/dependency.py`: set on the reading tools; never on `RunCheck`, `RunCode`, `run_python`.
+- `review/status.py`: `watch_tools` copies the whole spec (it dropped newer fields).
+- `tests/unit/test_engine.py`, `docs/review.md`.
+
 ## 2026-12-30: reading tools, the next round of reported friction
 
 Asked (the owner, 2026-12-30): keep working on the problem reports.
