@@ -38,6 +38,7 @@ describe('Settings', () => {
       default_model: 'claude-opus',
       default_priority: 'high',
       review_repos: [],
+      review_public_readable: [],
       diagram_model: 'ember',
       diagram_judge_model: 'nemotron',
       diagram_retrospective_model: 'ember',
