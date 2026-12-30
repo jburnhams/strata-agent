@@ -512,6 +512,38 @@ def test_no_note_when_compaction_drops_the_answer_from_the_same_request(db_sessi
     assert last.startswith("line")
 
 
+def test_no_note_when_one_turn_reuses_a_call_id(db_session: Session, tmp_path: Path):
+    body = "line\n" * 100
+    schema: dict[str, Any] = {"type": "object", "properties": {}}
+    tools = ToolGroup(
+        [
+            ToolSpec(
+                name=name,
+                description="",
+                parameters=schema,
+                handler=lambda _c, _a: ToolResult(text=body),
+                note_repeats=name == "Read",
+            )
+            for name in ("Read", "Run")
+        ]
+        + [make_complete_tool()]
+    )
+    run_call = llm.LlmToolCall(id="c", name="Run", arguments={})
+    fake = FakeLlm(
+        [
+            llm.LlmResponse(tool_calls=[run_call]),
+            llm.LlmResponse(tool_calls=[llm.LlmToolCall(id="c", name="Read", arguments={}), run_call]),
+            llm.LlmResponse(
+                tool_calls=[llm.LlmToolCall(id="d", name="Complete", arguments={"status": "done", "summary": "ok"})]
+            ),
+        ]
+    )
+    run = engine.create_run(db_session, engine.RunSpec(priority="high", initial_user_message="go"))
+    engine.drive_run(db_session, run.id, llm_client=fake, tools=tools, artifact_root=tmp_path)
+    got = [m["content"] for m in json.loads(run.state_json)["messages"] if m.get("tool_call_id") == "c"]
+    assert got == [body] * 3
+
+
 def test_final_turn_steer_keeps_advertised_tools_byte_identical(db_session: Session, tmp_path: Path):
     # Mutating the `tools` array on the final-turn steer invalidates Anthropic's prompt cache; keep it constant and
     # enforce `endings_only` at tool execution time instead.

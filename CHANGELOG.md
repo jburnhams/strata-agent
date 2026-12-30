@@ -10,6 +10,7 @@ Asked (the owner, approving a change earlier held as a design decision): reviewe
 - `tools.py`: `ToolSpec.note_repeats`. `review/tools.py`, `review/dependency.py`: set on the reading tools; never on `RunCheck`, `RunCode`, `run_python`.
 - `review/status.py`: `watch_tools` copies the whole spec (it dropped newer fields).
 - `tests/unit/test_engine.py`, `docs/review.md`.
+- Follow-up: `engine.py` notes nothing for a call id a turn uses twice, so another tool's result is never swapped.
 
 ## 2026-12-30: reading tools, the next round of reported friction
 
