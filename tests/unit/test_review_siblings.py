@@ -111,13 +111,16 @@ def test_a_batched_read_takes_repo_on_one_item(tmp_path: Path, remote: tuple[Pat
     view = RepoView(co=Checkout(path=tmp_path / "mine", url="", head_sha="a" * 40, base_sha=""))
     sources = make(tmp_path, remote, private={"me/api": False, "me/web": False})
     [read] = batching.batch_tools([siblings.with_repo(siblings.FACTORIES["ReadFile"](view), sources)])
-    out = read.handler(
-        ToolContext(session=db_session, run_id=1),
-        {"reads": [{"path": "app.py"}, {"path": "app.py", "repo": "api"}]},
-    )
+    assert "repo" in read.parameters["properties"]["reads"]["items"]["properties"]
+    ctx = ToolContext(session=db_session, run_id=1)
+    out = read.handler(ctx, {"reads": [{"path": "app.py"}, {"path": "app.py", "repo": "api"}]})
     assert "own file" in out.text
     assert "=== api:app.py" in out.text
     assert "create_model" in out.text
+    [plain] = batching.batch_tools([siblings.FACTORIES["ReadFile"](view)])
+    refused = plain.handler(ctx, {"reads": [{"path": "app.py", "repo": "api"}]})
+    assert refused.is_error
+    assert "not available here" in refused.text
 
 
 def test_names_that_are_not_a_sibling_are_refused(
