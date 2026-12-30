@@ -135,10 +135,12 @@ def _has_value(entry: Any) -> bool:
 def _columns(value: Any) -> set[str]:
     """The names `rows_of` would give, lower case, without building or serialising the table."""
     if isinstance(value, dict):
+        entries = list(cast(dict[str, Any], value).values())
         names = {"key", "value"}
-        for v in cast(dict[str, Any], value).values():
-            if isinstance(v, dict):
-                names.update(str(k).lower() for k in cast(dict[str, Any], v))
+        if 2 * sum(isinstance(v, dict) for v in entries) >= len(entries):  # as `rows_of`
+            for v in entries:
+                if isinstance(v, dict):
+                    names.update(str(k).lower() for k in cast(dict[str, Any], v))
         return names
     names: set[str] = set()
     for item in cast(list[Any], value):

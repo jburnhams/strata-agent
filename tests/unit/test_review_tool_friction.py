@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from strata_python.gitrepo import Checkout
 
 from strataagent.repotools import RepoView, make_grep, make_list_files, make_read_file
-from strataagent.review.query import make_query, pick
+from strataagent.review.query import _columns, make_query, pick, rows_of  # pyright: ignore[reportPrivateUsage]
 from strataagent.tools import ToolContext
 from tests.utils.gitfixtures import git
 
@@ -93,3 +93,8 @@ def test_read_file_refuses_a_chars_range_that_is_not_one(view: RepoView) -> None
     r = make_read_file(view)
     for bad in ("abc", "200-100", "10-0"):
         assert "is not a range" in run(r, path="long.txt", chars=bad)
+
+
+def test_the_column_hint_matches_the_table() -> None:
+    mixed = {"a": {"foo": 1}, "b": 2, "c": 3}
+    assert _columns(mixed) == {n.lower() for n in rows_of(mixed)[0]}
