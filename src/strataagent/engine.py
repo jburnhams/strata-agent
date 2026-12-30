@@ -15,6 +15,7 @@ import datetime
 import json
 import time
 import uuid
+from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Literal, cast
@@ -1116,7 +1117,10 @@ def _note_repeats(s: Session, run: AgentRun, state: dict[str, Any]) -> None:
     if not ids or not turns:
         return
     calls: dict[str, tuple[str, dict[str, Any]]] = {}
-    for tc in cast(list[dict[str, Any]], messages[turns[-1]].get("tool_calls") or []):
+    latest = cast(list[dict[str, Any]], messages[turns[-1]].get("tool_calls") or [])
+    # A provider may reuse an id within one turn; then no result can be told from another, so none is noted.
+    ids -= {i for i, n in Counter(str(tc.get("id")) for tc in latest).items() if n > 1}
+    for tc in latest:
         fn = cast(dict[str, Any], tc.get("function") or {})
         try:
             calls[str(tc.get("id"))] = (str(fn.get("name")), json.loads(str(fn.get("arguments") or "{}")))
