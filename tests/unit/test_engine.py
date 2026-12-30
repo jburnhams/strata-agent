@@ -461,7 +461,8 @@ def test_a_repeated_reading_call_is_noted_only_while_its_answer_is_unchanged_and
     )
     run = engine.create_run(db_session, engine.RunSpec(priority="high", initial_user_message="go"))
     engine.drive_run(db_session, run.id, llm_client=fake, tools=tools, artifact_root=tmp_path)
-    got = [e.payload["text"] for e in engine.list_events(db_session, run.id) if e.kind == "tool_result"]
+    messages = json.loads(run.state_json)["messages"]
+    got = [m["content"] for m in messages if m.get("role") == "tool"]
     assert got[1] == "[Already shown at turn 1, unchanged: Read with these same arguments. Read it there.]"
     assert got[2].startswith("line")  # other arguments
     assert got[4].startswith("line")  # an error is never noted
@@ -469,7 +470,6 @@ def test_a_repeated_reading_call_is_noted_only_while_its_answer_is_unchanged_and
     assert got[7].startswith("other")  # the answer changed
 
     # Compaction stubs the earlier answer, so the same call is answered in full again.
-    messages = json.loads(run.state_json)["messages"]
     assert engine._shown_before(messages, "Read", same, state["body"]) == 8  # pyright: ignore[reportPrivateUsage]
     engine.compact_history(
         db_session,
@@ -480,6 +480,36 @@ def test_a_repeated_reading_call_is_noted_only_while_its_answer_is_unchanged_and
         force=True,
     )
     assert engine._shown_before(messages, "Read", same, state["body"]) is None  # pyright: ignore[reportPrivateUsage]
+
+
+def test_no_note_when_compaction_drops_the_answer_from_the_same_request(db_session: Session, tmp_path: Path):
+    body = "line\n" * 500
+    tools = ToolGroup(
+        [
+            ToolSpec(
+                name="Read",
+                description="",
+                parameters={"type": "object", "properties": {}},
+                handler=lambda _c, _a: ToolResult(text=body),
+                note_repeats=True,
+            ),
+            make_complete_tool(),
+        ]
+    )
+    read = llm.LlmResponse(tool_calls=[llm.LlmToolCall(id="c", name="Read", arguments={})])
+    done = llm.LlmResponse(
+        tool_calls=[llm.LlmToolCall(id="d", name="Complete", arguments={"status": "done", "summary": "ok"})]
+    )
+    fake = FakeLlm([read, read, done])
+    spec = engine.RunSpec(
+        priority="high",
+        initial_user_message="go",
+        compaction=engine.Compaction(trigger_chars=1_000, keep_turns=1, min_chars=200),
+    )
+    run = engine.create_run(db_session, spec)
+    engine.drive_run(db_session, run.id, llm_client=fake, tools=tools, artifact_root=tmp_path)
+    last = [m["content"] for m in json.loads(run.state_json)["messages"] if m.get("tool_call_id") == "c"][-1]
+    assert last.startswith("line")
 
 
 def test_final_turn_steer_keeps_advertised_tools_byte_identical(db_session: Session, tmp_path: Path):

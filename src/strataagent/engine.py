@@ -1107,6 +1107,35 @@ def _shown_before(messages: list[dict[str, Any]], name: str, arguments: dict[str
     return None
 
 
+def _note_repeats(s: Session, run: AgentRun, state: dict[str, Any]) -> None:
+    """Swap the latest turn's repeated answers for a note. Done after compaction, so the note never points at an answer
+    that the same request no longer carries."""
+    ids = set(cast(list[str], state.pop("repeatable", [])))
+    messages = cast(list[dict[str, Any]], state["messages"])
+    turns = [i for i, m in enumerate(messages) if m.get("role") == "assistant"]
+    if not ids or not turns:
+        return
+    calls: dict[str, tuple[str, dict[str, Any]]] = {}
+    for tc in cast(list[dict[str, Any]], messages[turns[-1]].get("tool_calls") or []):
+        fn = cast(dict[str, Any], tc.get("function") or {})
+        try:
+            calls[str(tc.get("id"))] = (str(fn.get("name")), json.loads(str(fn.get("arguments") or "{}")))
+        except ValueError:
+            continue
+    for i in range(turns[-1] + 1, len(messages)):
+        m = messages[i]
+        call = str(m.get("tool_call_id"))
+        if m.get("role") != "tool" or call not in ids or call not in calls:
+            continue
+        name, args = calls[call]
+        shown_at = _shown_before(messages[:i], name, args, str(m.get("content")))
+        if shown_at is not None:
+            m["content"] = (
+                f"[Already shown at turn {shown_at}, unchanged: {name} with these same arguments. Read it there.]"
+            )
+            _emit(s, run, state, "repeat_noted", {"id": call, "name": name, "turn": shown_at})
+
+
 def _apply_tool_calls(
     s: Session,
     run: AgentRun,
@@ -1228,9 +1257,8 @@ def _apply_tool_calls(
         # Not for an answer with pictures: an unpinned picture is gone from the context after one turn.
         repeatable = tools.notes_repeats(tc.name) and not res.is_error and not all_images
         if repeatable and len(res.text) > REPEAT_NOTE_MIN_CHARS:
-            shown_at = _shown_before(state["messages"], tc.name, tc.arguments, res.text)
-            if shown_at is not None:
-                res.text = f"[Already shown at turn {shown_at}, unchanged: {tc.name} with these same arguments. Read it there.]"
+            # Noted just before the next request, once compaction has had its turn (`_note_repeats`).
+            state.setdefault("repeatable", []).append(tc.id)
         _emit(
             s,
             run,
@@ -1591,6 +1619,7 @@ def step_run(
         stubbed = compact_history(s, run.id, state["messages"], spec.compaction, artifact_root=artifact_root)
         if stubbed:
             _emit(s, run, state, "compaction", {"stubbed_results": stubbed, "turns": run.turns})
+    _note_repeats(s, run, state)
 
     # Here, past every claim and early return, so only the driver that owns the step writes it. A run with turns but no stamp
     # began before stamps were kept: its time still counts from creation.
