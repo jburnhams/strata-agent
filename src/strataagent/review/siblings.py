@@ -81,7 +81,11 @@ class Siblings:
         slug = f"{owner}/{name}"
         info = self._info(slug)
         private = info.get("private") is not False
-        if private and slug.lower() not in {r.lower() for r in self.readable}:
+        # GitHub redirects a renamed or transferred repository, so a listed name is only trusted when it is still the one that answers.
+        listed = str(info.get("full_name") or "").lower() == slug.lower() and slug.lower() in {
+            r.lower() for r in self.readable
+        }
+        if private and not listed:
             own = self._info(self.repo)
             if own.get("private") is not True:
                 raise Unavailable(

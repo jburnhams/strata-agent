@@ -1,14 +1,15 @@
-"""`OtherRepo`: a sibling repository read at its default branch, and never a private one into a public review."""
+"""`OtherRepo`: a sibling repository read at its default branch, and a private one into a public review only when the owner listed it."""
 
 from pathlib import Path
 from typing import Any
 
 import pytest
+from pydantic import ValidationError
 from sqlalchemy.orm import Session
 from strata_python.gitrepo import Checkout
 
 from strataagent.repotools import RepoView
-from strataagent.review import siblings
+from strataagent.review import config, pipeline, runtime, siblings
 from strataagent.tools import ToolContext, ToolResult
 from tests.utils.gitfixtures import git
 
@@ -35,7 +36,7 @@ def make(tmp_path: Path, remote: tuple[Path, str], *, private: dict[str, bool]) 
             raise RuntimeError("404")
         if "/commits/" in path:
             return {"sha": sha}
-        return {"private": private[slug], "default_branch": "main"}
+        return {"private": private[slug], "default_branch": "main", "full_name": slug}
 
     return siblings.Siblings("me/web", tmp_path / "cache", get=get, url=lambda _slug: repo.as_uri())
 
@@ -79,6 +80,29 @@ def test_a_public_review_reads_a_private_sibling_the_owner_listed(
     assert "is private" in call(sources, db_session, repo="api").text
     sources.readable = ["Me/API"]
     assert "app.py" in call(sources, db_session, repo="api").text
+
+
+def test_a_listed_name_that_redirects_elsewhere_stays_private(
+    tmp_path: Path, remote: tuple[Path, str], db_session: Session
+) -> None:
+    sources = make(tmp_path, remote, private={"me/api": True, "me/web": False})
+    sources.readable = ["me/api"]
+    was = sources.get
+    sources.get = lambda path: {**was(path), "full_name": "other/api"}
+    assert "is private" in call(sources, db_session, repo="api").text
+
+
+def test_the_list_in_review_json_reaches_the_reading_tools(
+    tmp_path: Path, remote: tuple[Path, str], db_session: Session
+) -> None:
+    config.config_path().parent.mkdir(parents=True, exist_ok=True)
+    config.config_path().write_text('{"private_readable": ["me/api"]}', encoding="utf-8")
+    sources = pipeline.siblings_for(runtime.make_runtime(), "me/web")
+    github = make(tmp_path, remote, private={"me/api": True, "me/web": False})  # GitHub itself is what is stood in for
+    sources.get, sources.url = github.get, github.url
+    assert "app.py" in call(sources, db_session, repo="api").text
+    with pytest.raises(ValidationError, match="private_readable"):
+        config.ReviewConfig.model_validate({"private_readable": ["api"]})
 
 
 def test_names_that_are_not_a_sibling_are_refused(
