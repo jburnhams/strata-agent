@@ -147,11 +147,17 @@ def make_file_diff(ws: ReviewWorkspace) -> ToolSpec:
             out = hunks_within(out, window[0], window[1] if window[1] is not None else window[0])
         if ws.numbered:
             out = number_lines(out)
+        offset = max(0, int_arg(args, "offset", 0))
+        if offset:
+            if offset >= len(out):
+                return ToolResult(text=f"The diff is {len(out):,} characters: offset={offset} is past its end.")
+            out = out[offset:]
         if len(out) > MAX_RESULT_CHARS:
             shown = out[:MAX_RESULT_CHARS]
+            shown = shown[: shown.rfind("\n") + 1] or shown  # end on a whole line
             return ToolResult(
                 text=f"{shown}\n[cut: {len(out) - len(shown):,} more characters; pass `lines` (e.g. `200-320`) for the hunks "
-                "there, or lower `context`]",
+                f"there, offset={offset + len(shown)} to read on, or a lower `context`]",
                 truncated=True,
             )
         return ToolResult(text=out)
@@ -175,6 +181,7 @@ def make_file_diff(ws: ReviewWorkspace) -> ToolSpec:
                     "description": "Diff from this commit to the head instead of from the base.",
                 },
                 "at": {"type": "string", "description": "Diff up to this revision instead of the head."},
+                "offset": {"type": "integer", "description": "Read on from a cut diff: the number its footer gives."},
             },
             "required": [],
         },

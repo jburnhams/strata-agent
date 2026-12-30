@@ -2,6 +2,16 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-30: reading tools, the next round of reported friction
+
+Asked (the owner, 2026-12-30): keep working on the problem reports.
+
+- `review/query.py`: quoted pointer segments, closest keys when one is missing, a `value` column on object rows, columns from entries only when at least half are objects, and a shorter SQL error that says where a missing column is.
+- `repotools.py`, `review/batching.py`, `review/tools.py`: cut results can be continued (`Grep` `skip`, `FileDiff` `offset`, `ReadFile` `chars` for long lines); more than two batched patterns take 20 matches each.
+- `repotools.py`, `review/siblings.py`: a bare file name with one home is read there, a name found nowhere says so, `ListFiles` falls back to ignoring case, `-` and `_`, and a missing path names an already-read sibling repository that has it.
+- `repotools.py`, `builtins.py`: clearer answers to a `Grep` with no pattern, a half-empty `paths` and a `Read` with no ref.
+- **new** `tests/unit/test_review_tool_friction.py`.
+
 ## 2026-12-30: two follow-ups from the retrospectives
 
 Asked (the owner, 2026-12-30): apply the recommendations on the learnings and retrospectives.

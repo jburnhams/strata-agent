@@ -87,6 +87,14 @@ def clip_around(row: str, rx: "re.Pattern[str] | None") -> str:
 MAX_MULTI_CHARS = 20_000  # under the 24,000-character limit above which a result is stored and replaced by a preview
 
 
+def _chars(line: str, window: tuple[int, int | None]) -> str:
+    """Characters `first`..`last` (from 1) of a long line: minified JSON and one-line SVG cannot be read by line numbers."""
+    first, last = max(1, window[0]), window[1] or max(1, window[0]) + MAX_LINE_CHARS - 1
+    part = line[first - 1 : min(last, first - 1 + MAX_RESULT_CHARS)]
+    rest = len(line) - first + 1 - len(part)
+    return part + (f" [+{rest} chars]" if rest > 0 else "")
+
+
 def _suggest_paths(ws: RepoView, rel: str) -> list[str]:
     """Tracked files that look like the path the model asked for: the same file name elsewhere, or a close spelling."""
     try:
@@ -385,6 +393,9 @@ def make_read_file(ws: RepoView) -> ToolSpec:
             if full.is_dir():  # the intent is clear: show what is there
                 return ListFilesImpl(ws, rel, note=f"{rel} is a folder, not a file; its entries:\n")
             meant = None if full.is_file() else _same_file_elsewhere(ws, rel)
+            if meant is None and not full.is_file() and "/" not in rel:
+                named = [f for f in _suggest_paths(ws, rel) if PurePosixPath(f).name == rel]
+                meant = named[0] if len(named) == 1 else None
             if meant is not None:
                 res = handle(_ctx, {**args, "path": meant, "file": None})
                 res.text = f"[{rel} is not a file; this is {meant}]\n{res.text}"
@@ -397,6 +408,11 @@ def make_read_file(ws: RepoView) -> ToolSpec:
                     )
                 return err(
                     f"{rel} is not a file at {ws.co.head_sha[:8]}."
+                    + (
+                        ""
+                        if any(PurePosixPath(f).name == PurePosixPath(rel).name for f in hint)
+                        else f" No file in this repository is named {PurePosixPath(rel).name}."
+                    )
                     + (f" Did you mean: {', '.join(hint)}?" if hint else " Use ListFiles or Grep to find it.")
                 )
             if full.stat().st_size > MAX_READ_BYTES:
@@ -457,7 +473,9 @@ def make_read_file(ws: RepoView) -> ToolSpec:
             )
         shown = lines[start - 1 : end]
         plain = bool(args.get("raw")) or not ws.numbered
-        body = "\n".join(clip(t) if plain else f"{n:>6}  {clip(t)}" for n, t in enumerate(shown, start=start))
+        chars = repogit.parse_window(args.get("chars"))
+        parts = [clip(t) if chars is None else _chars(t, chars) for t in shown]
+        body = "\n".join(t if plain else f"{n:>6}  {t}" for n, t in enumerate(parts, start=start))
         more = f"\n[{len(lines) - end} more lines: pass start_line={end + 1}]" if end < len(lines) else ""
         head = f"{rel} @ {label}, lines {start}-{start + len(shown) - 1} of {len(lines)}"
         text = f"{head}\n{body}{more}{note}"
@@ -504,6 +522,10 @@ def make_read_file(ws: RepoView) -> ToolSpec:
                     "description": "With `from`: end at the next line matching this one, e.g. `^}` for a function.",
                 },
                 "raw": {"type": "boolean", "description": "Plain text, without line numbers."},
+                "chars": {
+                    "type": "string",
+                    "description": "Characters of each shown line, for very long lines: `400-1600` (with `lines` naming the line).",
+                },
                 "ignore_case": {"type": "boolean", "description": "Make `match` case-insensitive."},
                 "at": {
                     "type": "string",
@@ -889,7 +911,8 @@ def _empty_filters(ws: RepoView, filters: list[tuple[str, list[str]]], rev: str,
             continue  # the search itself reports what git makes of it
         if not found.strip():
             empty.append(repr(asked))
-    return [f"[no file at {label} matches {', '.join(empty)}: nothing was searched there]"] if empty else []
+    others = "; any results below are from the other paths only" if len(empty) < len(filters) else ""
+    return [f"[no file at {label} matches {', '.join(empty)}: nothing was searched there{others}]"] if empty else []
 
 
 PATHSPEC_BATCH = 500
@@ -908,8 +931,20 @@ def make_grep(ws: RepoView) -> ToolSpec:
         pattern = str(args.get("pattern") or "")
         if not pattern:
             sent = ", ".join(sorted(k for k, v in args.items() if v not in (None, "", []))) or "nothing"
+            asked = args.get("paths")
+            named = [
+                p for p in (cast(list[Any], asked) if isinstance(asked, list) else [asked]) if isinstance(p, str) and p
+            ]
+            instead = ""
+            for p in named[:3]:
+                full = ws.co.path / p
+                if safe_path(ws.co.path, p.rstrip("*/") or ".").__class__ is str or not full.exists():
+                    instead += f" `{p}` does not exist."
+                else:
+                    tool = "ListFiles" if full.is_dir() else "ReadFile"
+                    instead += f' To see `{p}`, call {tool} with path "{p}".'
             return err(
-                f"pattern is required: Grep takes `pattern` (a regular expression) and optionally `paths`; you sent {sent}."
+                f"pattern is required: Grep takes `pattern` (a regular expression) and optionally `paths`; you sent {sent}.{instead}"
             )
         raw_paths = args.get("paths")
         if isinstance(raw_paths, str):
@@ -1050,8 +1085,14 @@ def make_grep(ws: RepoView) -> ToolSpec:
                 f"\n[{len(groups) - limit} more matches: narrow `paths` or the pattern]" if len(groups) > limit else ""
             )
             return ToolResult(text=text[:MAX_RESULT_CHARS] + more, truncated=bool(more) or len(text) > MAX_RESULT_CHARS)
-        kept = [clip_around(r, shows) for r in rows[:limit]]
-        more = f"\n[{len(rows) - limit} more matches: narrow `paths` or the pattern]" if len(rows) > limit else ""
+        skip = max(0, int_arg(args, "skip", 0))
+        kept = [clip_around(r, shows) for r in rows[skip : skip + limit]]
+        left = len(rows) - skip - limit
+        more = (
+            f"\n[{left} more matches: pass skip={skip + limit}, or narrow `paths` or the pattern]" if left > 0 else ""
+        )
+        if not kept:
+            return ToolResult(text=f"Only {len(rows)} matches: skip={skip} is past the last.")
         return ToolResult(text="\n".join(kept) + more, truncated=bool(more))
 
     def handle(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
@@ -1104,6 +1145,10 @@ def make_grep(ws: RepoView) -> ToolSpec:
                     "description": "Let the pattern match across line breaks (`.` still stops at a newline unless `(?s)`).",
                 },
                 "max_matches": {"type": "integer"},
+                "skip": {
+                    "type": "integer",
+                    "description": "Leave out the first matches, to read on after a cut list (`lines` output).",
+                },
                 "context": {
                     "type": "integer",
                     "description": "Lines of context around each match, 0 to 10 (default 0).",
@@ -1210,12 +1255,23 @@ def find_files(ws: RepoView, pattern: str, raw: str, rev: str = "HEAD") -> ToolR
         rel = name.removeprefix(folder + "/") if folder else name
         if len(parts) >= 4 and rx.match(rel):
             rows.append(f"{name}  ({parts[3]} bytes)")
+    note = ""
+    if not rows:  # `*clientLog*` for `client-log.ts`: again, ignoring case, `-` and `_`
+        loose = glob_regex(re.sub(r"[-_]", "", pattern.strip().lstrip("/").lower()))
+        for line in listing.split("\n"):
+            meta, _, name = line.partition("\t")
+            parts = meta.split()
+            rel = name.removeprefix(folder + "/") if folder else name
+            if len(parts) >= 4 and loose.match(re.sub(r"[-_]", "", rel.lower())):
+                rows.append(f"{name}  ({parts[3]} bytes)")
+        if rows:
+            note = f"[no exact match for {pattern}; these match ignoring case, `-` and `_`]\n"
     if not rows:
         return ToolResult(text=f"No file matches {pattern} at {rev[:8] if rev != 'HEAD' else ws.co.head_sha[:8]}.")
     more = len(rows) - MAX_FOUND
-    text = "\n".join(rows[:MAX_FOUND])
-    note = f"\n[{more} more files match: narrow the pattern or the folder]" if more > 0 else ""
-    return ToolResult(text=text + note, truncated=more > 0)
+    text = note + "\n".join(rows[:MAX_FOUND])
+    footer = f"\n[{more} more files match: narrow the pattern or the folder]" if more > 0 else ""
+    return ToolResult(text=text + footer, truncated=more > 0)
 
 
 def make_list_files(ws: RepoView) -> ToolSpec:

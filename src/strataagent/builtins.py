@@ -51,7 +51,12 @@ def make_read_tool(*, max_chars: int = 16_000) -> ToolSpec:
         try:
             parsed = artifacts.parse_artifact_ref(raw_ref)
         except ValueError as e:
-            return ToolResult(text=f"Error: {e}", is_error=True)
+            how = (
+                ""
+                if raw_ref
+                else " A ref comes from a result too large to show whole; a repository file is read with ReadFile."
+            )
+            return ToolResult(text=f"Error: {e}{how}", is_error=True)
 
         try:
             meta, data = artifacts.read_bytes(ctx.session, parsed.sha256, root=ctx.artifact_root)
@@ -158,7 +163,12 @@ def make_grep_tool(*, default_max_matches: int = 50, max_chars: int = 16_000) ->
         try:
             parsed = artifacts.parse_artifact_ref(raw_ref)
         except ValueError as e:
-            return ToolResult(text=f"Error: {e}", is_error=True)
+            how = (
+                ""
+                if raw_ref
+                else " A ref comes from a result too large to show whole; a repository file is read with ReadFile."
+            )
+            return ToolResult(text=f"Error: {e}{how}", is_error=True)
 
         try:
             meta, data = artifacts.read_bytes(ctx.session, parsed.sha256, root=ctx.artifact_root)

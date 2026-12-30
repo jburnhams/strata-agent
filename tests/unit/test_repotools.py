@@ -41,6 +41,9 @@ def test_read_file_takes_several_paths_in_one_call(view: repotools.RepoView, db_
 
 def test_a_missing_file_names_the_closest_paths(view: repotools.RepoView, db_session: Session) -> None:
     out = call(repotools.make_read_file(view), db_session, path="app.py")
+    assert not out.is_error  # one file has that name, so it is read
+    assert "this is src/app.py" in out.text
+    out = call(repotools.make_read_file(view), db_session, path="lib/app.py")
     assert out.is_error
     assert "Did you mean: src/app.py" in out.text
 

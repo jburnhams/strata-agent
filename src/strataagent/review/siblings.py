@@ -68,6 +68,10 @@ class Siblings:
             "the version this repository's lock file pins."
         )
 
+    def seen(self) -> list[tuple[str, RepoView]]:
+        """The sibling repositories already read in this review, by name."""
+        return [(name, held[0]) for (name, _), held in self._views.items()]
+
     def view(self, name: str, ref: str = "") -> tuple[RepoView, str]:
         """The sibling at `ref` (its default branch when empty) as a checkout, and `owner/name@sha` with what was asked for."""
         owner, mine = self.repo.split("/", 1)
@@ -138,7 +142,14 @@ def with_repo(spec: ToolSpec, siblings: Siblings) -> ToolSpec:
         rest = {k: v for k, v in args.items() if k != "repo"}
         owner, mine = siblings.repo.split("/", 1)
         if name.removeprefix(f"{owner}/").lower() in ("", mine.lower()):
-            return spec.handler(ctx, rest)
+            own = spec.handler(ctx, rest)
+            path = str(rest.get("path") or "")
+            if own.is_error and path and "is not a file at" in own.text:
+                # Only repositories this review has already read: a hint must not fetch or reveal anything new.
+                there = [other for other, held in siblings.seen() if (held.co.path / path).is_file()]
+                if there:
+                    own.text += f' It is in {", ".join(there)}: pass repo="{there[0]}".'
+            return own
         ref = str(rest.pop("at", None) or rest.pop("ref", None) or "").strip()
         rest.pop("ref", None)
         if ref.lower() in ("head", "latest"):

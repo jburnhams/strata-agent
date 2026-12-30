@@ -6,8 +6,10 @@ or summarised, or compared with the PR's base. Nothing is executed from the file
 authorizer and stopped after a few seconds."""
 
 import csv
+import difflib
 import io
 import json
+import re
 import sqlite3
 import time
 import tomllib
@@ -93,7 +95,9 @@ def _load(ws: RepoView, rel: str, at: Any) -> bytes:
 
 def pick(value: Any, pointer: str) -> Any:
     """The node a dot path names (`packages`, `items.0.name`); `*` takes the rest of the path from every child."""
-    parts = [p for p in pointer.strip().strip(".").split(".") if p]
+    # `packages."node_modules/x.js"` and `packages['a.b']`: quotes keep a key that has dots in it whole.
+    found: list[tuple[str, str, str]] = re.findall(r""""([^"]*)"|'([^']*)'|([^.\[\]"']+)""", pointer.strip())
+    parts = [a or b or c for a, b, c in found if a or b or c]
     for n, part in enumerate(parts):
         if part == "*":
             children = list(cast(dict[str, Any], value).values()) if isinstance(value, dict) else value
@@ -112,17 +116,27 @@ def pick(value: Any, pointer: str) -> Any:
         elif isinstance(value, list) and part.isdigit() and int(part) < len(cast(list[Any], value)):
             value = cast(list[Any], value)[int(part)]
         else:
-            keys = ", ".join(list(cast(dict[str, Any], value))[:30]) if isinstance(value, dict) else _kind(value)
+            if isinstance(value, dict):
+                names: list[str] = [str(k) for k in cast(dict[str, Any], value)]
+                near: list[str] = difflib.get_close_matches(part, names, n=5, cutoff=0.4)
+                keys = ", ".join([*near, *[k for k in names if k not in near]][:30])
+            else:
+                keys = _kind(value)
             raise Unreadable(f"pointer: no {part!r} at {'.'.join(parts[:n]) or 'the top'} (there: {keys}).")
     return value
 
 
 def rows_of(value: Any) -> tuple[list[str], list[list[Any]]]:
-    """A table from any node: a list gives a row each, an object a row per key (`key` column), a scalar one row."""
+    """A table from any node: a list gives a row each, a scalar one row. An object gives a row per key with `key` and `value`; when every
+    least half the values are objects, their fields are columns too (fewer would make columns of one entry's keys that mean nothing)."""
     if isinstance(value, dict):
+        entries = cast(dict[str, Any], value)
+        alike = 2 * sum(isinstance(v, dict) for v in entries.values()) >= len(entries)
         items: list[Any] = [
-            {"key": k, **cast(dict[str, Any], v)} if isinstance(v, dict) else {"key": k, "value": v}
-            for k, v in cast(dict[str, Any], value).items()
+            {"key": k, **cast(dict[str, Any], v), "value": cast(dict[str, Any], v).get("value", v)}
+            if alike and isinstance(v, dict)
+            else {"key": k, "value": v}
+            for k, v in entries.items()
         ]
     elif isinstance(value, list):
         items = cast(list[Any], value)
@@ -160,6 +174,24 @@ def _authorize(action: int, *_: str | None) -> int:
     return sqlite3.SQLITE_OK if action in _ALLOWED else sqlite3.SQLITE_DENY
 
 
+def _sql_help(node: Any, columns: list[str], problem: str) -> str:
+    """What to do next after a failed SELECT: the columns (not hundreds of them), and where a missing one lives."""
+    more = f", and {len(columns) - 30} more" if len(columns) > 30 else ""
+    out = f"sql: {problem}. The table here is t({', '.join(columns[:30])}{more}); one SELECT only."
+    missing = re.match(r"no such column: (?:\w+\.)?(\w+)", problem)
+    if missing and isinstance(node, dict):
+        under = [
+            str(k)
+            for k, v in cast(dict[str, Any], node).items()
+            if isinstance(v, list | dict) and missing[1].lower() in (c.lower() for c in rows_of(v)[0])
+        ]
+        if under:
+            out += f" `{missing[1]}` is a column under `pointer`: {', '.join(under[:5])}."
+    if "malformed JSON" in problem:
+        out += " Only nested objects and lists are JSON text; a plain string is used as it is, without json_extract."
+    return out
+
+
 def run_sql(columns: list[str], rows: list[list[Any]], sql: str) -> tuple[list[str], list[tuple[Any, ...]], bool]:
     """`sql` over the table `t`: (column names, up to MAX_ROWS rows, whether there were more)."""
     con = sqlite3.connect(":memory:")
@@ -173,7 +205,7 @@ def run_sql(columns: list[str], rows: list[list[Any]], sql: str) -> tuple[list[s
             cur = con.execute(sql)
             got = cur.fetchmany(MAX_ROWS + 1)
         except (sqlite3.Error, sqlite3.Warning) as e:
-            raise Unreadable(f"sql: {e}. The table is t({', '.join(columns[:40])}); one SELECT only.") from None
+            raise Unreadable(str(e)) from None
         names = [d[0] for d in cur.description or []]
         return names, got[:MAX_ROWS], len(got) > MAX_ROWS
     finally:
@@ -299,7 +331,20 @@ def make_query(ws: RepoView) -> ToolSpec:
                 node = pick(doc, pointer)
                 if sql:
                     columns, rows = rows_of(node)
-                    names, got, more = run_sql(columns, rows, sql)
+                    try:
+                        names, got, more = run_sql(columns, rows, sql)
+                    except Unreadable as e:
+                        raise Unreadable(_sql_help(node, columns, str(e))) from None
+                    # `SELECT *` over an object's entries would print every entry twice (its fields, then `value`).
+                    if (
+                        re.match(r"(?i)\s*select\s+\*", sql)
+                        and len(names) > 2
+                        and names[0] == "key"
+                        and "value" in names
+                    ):
+                        drop = names.index("value")
+                        names = names[:drop] + names[drop + 1 :]
+                        got = [r[:drop] + r[drop + 1 :] for r in got]
                     text = f"{len(got)} row{'' if len(got) == 1 else 's'}" + (
                         " (more: add LIMIT/OFFSET)" if more else ""
                     )
@@ -320,8 +365,9 @@ def make_query(ws: RepoView) -> ToolSpec:
         description=(
             "Ask a data file a question instead of reading it: JSON, JSON Lines, CSV, TSV, TOML and lock files (uv, poetry, Cargo, "
             "package-lock). With only `path`: its shape, columns and sample rows. `pointer` picks a node first (`packages`, `items.*.id`). "
-            "`sql` is one SQLite SELECT over that node as table `t` (a list: one row per item; an object: one per key, in column `key`; nested "
-            "values are JSON text, so use json_extract/json_each). `changes: true` lists what differs from the PR's base (for a lock file: "
+            "`sql` is one SQLite SELECT over that node as table `t` (a list: one row per item, its fields as columns; an object: columns `key` "
+            "and `value` per entry, plus the entries' fields when most are objects; nested objects and lists are JSON text, so use "
+            "json_extract/json_each on them). `changes: true` lists what differs from the PR's base (for a lock file: "
             "packages added, removed and moved). `at` reads another revision."
         ),
         parameters={
