@@ -157,3 +157,17 @@ def test_a_tag_or_version_reads_the_sibling_there_and_says_so(
     assert missing.is_error
     assert "no commit, tag or branch '9.9'" in missing.text
     assert "revision of the pull request" in call(sources, db_session, repo="api", at="base").text
+
+
+def test_a_missing_path_names_the_sibling_that_has_it_once(
+    tmp_path: Path, remote: tuple[Path, str], db_session: Session
+) -> None:
+    repo, _ = remote
+    (repo / "only_there.py").write_text("x = 1\n")
+    git(repo, "add", ".")
+    git(repo, "commit", "-q", "-m", "one more")
+    sources = make(tmp_path, (repo, git(repo, "rev-parse", "HEAD")), private={"me/api": False, "me/web": False})
+    call(sources, db_session, "ReadFile", repo="api", path="only_there.py")
+    call(sources, db_session, "ReadFile", repo="api", at="v1", path="only_there.py")
+    out = call(sources, db_session, "ReadFile", path="only_there.py")
+    assert out.text.endswith('It is in api: pass repo="api".')

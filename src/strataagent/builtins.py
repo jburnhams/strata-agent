@@ -166,7 +166,7 @@ def make_grep_tool(*, default_max_matches: int = 50, max_chars: int = 16_000) ->
             how = (
                 ""
                 if raw_ref
-                else " A ref comes from a result too large to show whole; a repository file is read with ReadFile."
+                else " A ref comes from a result too large to show whole; this tool does not search repository files."
             )
             return ToolResult(text=f"Error: {e}{how}", is_error=True)
 

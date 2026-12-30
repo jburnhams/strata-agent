@@ -8,6 +8,7 @@ authorizer and stopped after a few seconds."""
 import csv
 import difflib
 import io
+import itertools
 import json
 import re
 import sqlite3
@@ -96,8 +97,9 @@ def _load(ws: RepoView, rel: str, at: Any) -> bytes:
 def pick(value: Any, pointer: str) -> Any:
     """The node a dot path names (`packages`, `items.0.name`); `*` takes the rest of the path from every child."""
     # `packages."node_modules/x.js"` and `packages['a.b']`: quotes keep a key that has dots in it whole.
-    found: list[tuple[str, str, str]] = re.findall(r""""([^"]*)"|'([^']*)'|([^.\[\]"']+)""", pointer.strip())
-    parts = [a or b or c for a, b, c in found if a or b or c]
+    # A quoted empty key is kept: npm's lock files keep the root package under `packages[""]`.
+    found = re.finditer(r""""([^"]*)"|'([^']*)'|([^.\[\]"']+)""", pointer.strip())
+    parts = [next(g for g in m.groups() if g is not None) for m in found]
     for n, part in enumerate(parts):
         if part == "*":
             children = list(cast(dict[str, Any], value).values()) if isinstance(value, dict) else value
@@ -126,6 +128,26 @@ def pick(value: Any, pointer: str) -> Any:
     return value
 
 
+def _has_value(entry: Any) -> bool:
+    return isinstance(entry, dict) and any(str(k).lower() == "value" for k in cast(dict[str, Any], entry))
+
+
+def _columns(value: Any) -> set[str]:
+    """The names `rows_of` would give, lower case, without building or serialising the table."""
+    if isinstance(value, dict):
+        names = {"key", "value"}
+        for v in cast(dict[str, Any], value).values():
+            if isinstance(v, dict):
+                names.update(str(k).lower() for k in cast(dict[str, Any], v))
+        return names
+    names: set[str] = set()
+    for item in cast(list[Any], value):
+        names.update(str(k).lower() for k in cast(dict[str, Any], item)) if isinstance(item, dict) else names.add(
+            "value"
+        )
+    return names
+
+
 def rows_of(value: Any) -> tuple[list[str], list[list[Any]]]:
     """A table from any node: a list gives a row each, a scalar one row. An object gives a row per key with `key` and `value`; when every
     least half the values are objects, their fields are columns too (fewer would make columns of one entry's keys that mean nothing)."""
@@ -133,7 +155,8 @@ def rows_of(value: Any) -> tuple[list[str], list[list[Any]]]:
         entries = cast(dict[str, Any], value)
         alike = 2 * sum(isinstance(v, dict) for v in entries.values()) >= len(entries)
         items: list[Any] = [
-            {"key": k, **cast(dict[str, Any], v), "value": cast(dict[str, Any], v).get("value", v)}
+            # The whole entry as `value`, unless it has a field of that name in any spelling: SQLite's names ignore case.
+            {"key": k, **cast(dict[str, Any], v), **({} if _has_value(v) else {"value": v})}
             if alike and isinstance(v, dict)
             else {"key": k, "value": v}
             for k, v in entries.items()
@@ -180,13 +203,14 @@ def _sql_help(node: Any, columns: list[str], problem: str) -> str:
     out = f"sql: {problem}. The table here is t({', '.join(columns[:30])}{more}); one SELECT only."
     missing = re.match(r"no such column: (?:\w+\.)?(\w+)", problem)
     if missing and isinstance(node, dict):
-        under = [
+        found = (
             str(k)
             for k, v in cast(dict[str, Any], node).items()
-            if isinstance(v, list | dict) and missing[1].lower() in (c.lower() for c in rows_of(v)[0])
-        ]
+            if isinstance(v, list | dict) and missing[1].lower() in _columns(v)
+        )
+        under = list(itertools.islice(found, 5))
         if under:
-            out += f" `{missing[1]}` is a column under `pointer`: {', '.join(under[:5])}."
+            out += f" `{missing[1]}` is a column under `pointer`: {', '.join(under)}."
     if "malformed JSON" in problem:
         out += " Only nested objects and lists are JSON text; a plain string is used as it is, without json_extract."
     return out
@@ -336,8 +360,11 @@ def make_query(ws: RepoView) -> ToolSpec:
                     except Unreadable as e:
                         raise Unreadable(_sql_help(node, columns, str(e))) from None
                     # `SELECT *` over an object's entries would print every entry twice (its fields, then `value`).
+                    # Only the `value` `rows_of` made up, and only for a plain star over `t`: a real field of that name stays.
                     if (
-                        re.match(r"(?i)\s*select\s+\*", sql)
+                        isinstance(node, dict)
+                        and re.match(r"(?is)\s*select\s+\*\s+from\s+t\b(?!.*\b(?:select|join)\b)", sql)
+                        and not any(map(_has_value, cast(dict[str, Any], node).values()))
                         and len(names) > 2
                         and names[0] == "key"
                         and "value" in names

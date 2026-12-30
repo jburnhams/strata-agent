@@ -89,3 +89,20 @@ def test_a_batch_is_an_error_when_every_item_that_ran_failed_even_if_some_were_s
     out = specs["Grep"].handler(ctx, {"patterns": ["x"] * (batching.MAX_BATCH + 2), "paths": ["../etc"]})
     assert out.is_error
     assert out.text.count("[not run:") == 2
+
+
+def test_a_diff_is_read_on_from_an_offset(ws: tools.ReviewWorkspace, db_session: Session) -> None:
+    diff = {t.name: t for t in tools.review_tools(ws)}["FileDiff"]
+    ctx = ToolContext(session=db_session, run_id=1)
+    whole = diff.handler(ctx, {"path": "src/app.py"}).text
+    assert diff.handler(ctx, {"path": "src/app.py", "offset": 10}).text == whole[10:]
+    assert "is past its end" in diff.handler(ctx, {"path": "src/app.py", "offset": len(whole)}).text
+
+
+def test_many_patterns_share_a_budget_and_reads_take_chars(ws: tools.ReviewWorkspace, db_session: Session) -> None:
+    specs = {t.name: t for t in tools.review_tools(ws)}
+    ctx = ToolContext(session=db_session, run_id=1)
+    many = specs["Grep"].handler(ctx, {"patterns": [".", "e", "a"], "paths": ["uv.lock", "src"]}).text
+    assert all(part.count("\n") <= 23 for part in many.split("=== grep ")[1:])
+    cut = specs["ReadFile"].handler(ctx, {"reads": [{"path": "src/app.py", "start_line": 4, "chars": "1-3"}]}).text
+    assert "chars]" in cut

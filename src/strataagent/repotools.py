@@ -89,7 +89,8 @@ MAX_MULTI_CHARS = 20_000  # under the 24,000-character limit above which a resul
 
 def _chars(line: str, window: tuple[int, int | None]) -> str:
     """Characters `first`..`last` (from 1) of a long line: minified JSON and one-line SVG cannot be read by line numbers."""
-    first, last = max(1, window[0]), window[1] or max(1, window[0]) + MAX_LINE_CHARS - 1
+    first = max(1, window[0])
+    last = first + MAX_LINE_CHARS - 1 if window[1] is None else window[1]
     part = line[first - 1 : min(last, first - 1 + MAX_RESULT_CHARS)]
     rest = len(line) - first + 1 - len(part)
     return part + (f" [+{rest} chars]" if rest > 0 else "")
@@ -474,6 +475,11 @@ def make_read_file(ws: RepoView) -> ToolSpec:
         shown = lines[start - 1 : end]
         plain = bool(args.get("raw")) or not ws.numbered
         chars = repogit.parse_window(args.get("chars"))
+        asked = args.get("chars")
+        if asked not in (None, "", []) and (chars is None or (chars[1] is not None and chars[1] < max(1, chars[0]))):
+            return ToolResult(
+                text=f"Error: chars={asked!r} is not a range: give it as `200-600` or `200-`.", is_error=True
+            )
         parts = [clip(t) if chars is None else _chars(t, chars) for t in shown]
         body = "\n".join(t if plain else f"{n:>6}  {t}" for n, t in enumerate(parts, start=start))
         more = f"\n[{len(lines) - end} more lines: pass start_line={end + 1}]" if end < len(lines) else ""
@@ -938,7 +944,9 @@ def make_grep(ws: RepoView) -> ToolSpec:
             instead = ""
             for p in named[:3]:
                 full = ws.co.path / p
-                if safe_path(ws.co.path, p.rstrip("*/") or ".").__class__ is str or not full.exists():
+                if any(c in p for c in "*?["):
+                    instead += f" `{p}` is a glob, used only together with a `pattern`."
+                elif safe_path(ws.co.path, p.rstrip("*/") or ".").__class__ is str or not full.exists():
                     instead += f" `{p}` does not exist."
                 else:
                     tool = "ListFiles" if full.is_dir() else "ReadFile"
@@ -1079,10 +1087,15 @@ def make_grep(ws: RepoView) -> ToolSpec:
                 else:
                     groups[-1].append(clip_around(r, shows))
             groups = [g for g in groups if g]
-            shown = groups[:limit]
-            text = "\n--\n".join("\n".join(g) for g in shown)
+            skip = max(0, int_arg(args, "skip", 0))
+            if skip and skip >= len(groups):
+                return ToolResult(text=f"Only {len(groups)} matches: skip={skip} is past the last.")
+            text = "\n--\n".join("\n".join(g) for g in groups[skip : skip + limit])
+            left = len(groups) - skip - limit
             more = (
-                f"\n[{len(groups) - limit} more matches: narrow `paths` or the pattern]" if len(groups) > limit else ""
+                f"\n[{left} more matches: pass skip={skip + limit}, or narrow `paths` or the pattern]"
+                if left > 0
+                else ""
             )
             return ToolResult(text=text[:MAX_RESULT_CHARS] + more, truncated=bool(more) or len(text) > MAX_RESULT_CHARS)
         skip = max(0, int_arg(args, "skip", 0))
@@ -1147,7 +1160,7 @@ def make_grep(ws: RepoView) -> ToolSpec:
                 "max_matches": {"type": "integer"},
                 "skip": {
                     "type": "integer",
-                    "description": "Leave out the first matches, to read on after a cut list (`lines` output).",
+                    "description": "Leave out the first matches, to read on after a cut list (`lines` output; not with `multiline`).",
                 },
                 "context": {
                     "type": "integer",

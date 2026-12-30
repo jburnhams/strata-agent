@@ -20,7 +20,7 @@ from typing import Any, cast
 from strata_python.gitrepo import Checkout, CheckoutError, checkout
 
 from strataagent import repotools
-from strataagent.repotools import RepoView, err
+from strataagent.repotools import RepoView, err, safe_path
 from strataagent.review.dependency import Unavailable, prune
 from strataagent.tools import ToolContext, ToolResult, ToolSpec
 
@@ -146,7 +146,11 @@ def with_repo(spec: ToolSpec, siblings: Siblings) -> ToolSpec:
             path = str(rest.get("path") or "")
             if own.is_error and path and "is not a file at" in own.text:
                 # Only repositories this review has already read: a hint must not fetch or reveal anything new.
-                there = [other for other, held in siblings.seen() if (held.co.path / path).is_file()]
+                there: list[str] = []  # once each, however many refs of it were read
+                for other, held in siblings.seen():
+                    where = safe_path(held.co.path, path)
+                    if other not in there and not isinstance(where, str) and where[0].is_file():
+                        there.append(other)
                 if there:
                     own.text += f' It is in {", ".join(there)}: pass repo="{there[0]}".'
             return own

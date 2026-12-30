@@ -24,6 +24,8 @@ def view(tmp_path: Path) -> RepoView:
             "levels.json": '{"levels": [{"chapter": 1}], "title": "x"}',
             "src/client-log.ts": "one\ntwo\nthree\n",
             "long.txt": "a" * 3000 + "END\n",
+            "values.json": '{"a": {"Value": 42, "unit": "ms"}}',
+            "list.json": '[{"key": "FOO", "value": "bar", "secret": false}]',
         }
     ).items():
         (head / name).parent.mkdir(parents=True, exist_ok=True)
@@ -53,7 +55,11 @@ def test_grep_and_files(view: RepoView) -> None:
     g = make_grep(view)
     assert 'call ReadFile with path "long.txt"' in run(g, pattern="", paths=["long.txt"])
     assert "pass skip=1" in run(g, pattern="o", paths=["src"], max_matches=1)
-    assert "three" not in run(g, pattern="o", paths=["src"], max_matches=1, skip=1)
+    second = run(g, pattern="o", paths=["src"], max_matches=1, skip=1)
+    assert "client-log.ts:2:two" in second
+    assert "client-log.ts:1:one" not in second
+    assert "is past the last" in run(g, pattern="o", paths=["src"], context=1, skip=5)
+    assert "is a glob" in run(g, pattern="", paths=["src/**/*.ts"])
     assert "client-log.ts" in run(make_list_files(view), pattern="**/clientLog*")
 
 
@@ -67,3 +73,23 @@ def test_read_file_chars_and_bare_name(view: RepoView) -> None:
 def test_grep_says_results_are_from_the_other_paths(view: RepoView) -> None:
     out = run(make_grep(view), pattern="one", paths=["src", "nowhere/x"])
     assert "results below are from the other paths only" in out
+
+
+def test_query_keeps_empty_keys_and_real_value_fields(view: RepoView) -> None:
+    q = make_query(view)
+    doc = {"packages": {"": {"name": "app"}}}
+    assert pick(doc, 'packages.""') == {"name": "app"}
+    out = run(q, path="values.json", sql="select key, Value from t")
+    assert "a\t42" in out
+    starred = run(q, path="values.json", sql="select * from t")
+    assert "ms" in starred
+    assert "42" in starred
+    listed = run(q, path="list.json", sql="select * from t")
+    assert "secret" in listed
+    assert "bar" in listed
+
+
+def test_read_file_refuses_a_chars_range_that_is_not_one(view: RepoView) -> None:
+    r = make_read_file(view)
+    for bad in ("abc", "200-100", "10-0"):
+        assert "is not a range" in run(r, path="long.txt", chars=bad)
