@@ -180,7 +180,6 @@ def test_review_tools_include_run_check_only_when_checks_exist(ws: tools.ReviewW
         "ListFiles",
         "History",
         "FileDiff",
-        "Query",
         "RunCheck",
         "Complete",
     ]

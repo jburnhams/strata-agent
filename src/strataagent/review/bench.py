@@ -105,7 +105,6 @@ def model_usage(s: Session, pipeline_run_id: int) -> dict[str, Any]:
         "cost_usd": round(sum(r.cost_usd if r.list_cost_usd is None else r.list_cost_usd for r in runs), 6),
         "charged_cost_usd": round(sum(r.cost_usd for r in runs), 6),
         # Of the review's agent runs, how many were to send the model its thinking back, and how many had a request that did.
-        "resend_thinking_runs": sum(bool(r.resend_thinking) for r in runs),
         "thinking_sent_runs": sum(r.thinking_sent > 0 for r in runs),
         "agent_runs": len(runs),
     }
@@ -157,7 +156,6 @@ def run_bench_task(
     sandbox: bool = False,
     tool_shares: dict[str, int] | None = None,
     tool_reveal: dict[str, str] | None = None,
-    compaction: tuple[int, int] | None = None,
     max_findings: int | None = findings_mod.MAX_FINDINGS,
     resume_failed: bool = False,
     split_chars: int = 0,
@@ -185,8 +183,8 @@ def run_bench_task(
         sandbox=sandbox,
         tool_shares=dict(tool_shares or {}),
         tool_reveal=dict(tool_reveal or {}),
-        compaction=compaction,
         max_findings=max_findings,
+        switch_models=False,
         split_chars=split_chars,
         prose=prose,
         effort_free=effort,  # one task has one model, so the bench does not tell a free one from a paid one
@@ -258,7 +256,6 @@ def run_bench_task(
         "sandbox": sandbox,
         "tool_shares": dict(tool_shares or {}),
         "tool_reveal": dict(tool_reveal or {}),
-        "compaction": list(compaction) if compaction else None,
         "max_findings": max_findings,
         "split_chars": split_chars,
         "effort": effort,

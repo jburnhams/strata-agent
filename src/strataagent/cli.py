@@ -18,7 +18,6 @@ from strata_python.tasks import Ticker
 
 from strataagent import __version__, armodds, clients, db, engine, llm, service, settings, store, worker
 from strataagent import slots as slots_module
-from strataagent import thinkingreport as thinking_report
 from strataagent.authoring import submit as authoring_submit
 from strataagent.githubgateway import cli as github_cli
 from strataagent.models import ProblemReport, ReportCluster
@@ -149,13 +148,6 @@ def cmd_runs(args: argparse.Namespace) -> int:
         return 0
     for r in items:
         print(f"  #{r.id:<4} {r.status:<12} {r.priority:<7} {r.model:<20} turns={r.turns} cost=${r.cost_usd:.4f}")
-    return 0
-
-
-def cmd_thinking(args: argparse.Namespace) -> int:
-    with db.session() as s:
-        report = thinking_report.report(s, days=args.days)
-    print(json.dumps(report.model_dump(mode="json"), indent=1) if args.json else thinking_report.text(report))
     return 0
 
 
@@ -1441,11 +1433,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     rs = sub.add_parser("runs", help="list recorded runs")
     rs.add_argument("--json", action="store_true")
     rs.set_defaults(fn=cmd_runs)
-
-    th = sub.add_parser("thinking", help="compare the runs that send a model its thinking back with those that do not")
-    th.add_argument("--days", type=int, default=14, help="runs made in the last this many days (default 14)")
-    th.add_argument("--json", action="store_true")
-    th.set_defaults(fn=cmd_thinking)
 
     tr = sub.add_parser("trace", help="export a run's events as traces.jsonl")
     tr.add_argument("run_id", type=int)

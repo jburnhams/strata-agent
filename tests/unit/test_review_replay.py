@@ -45,7 +45,6 @@ def test_arms_follow_the_review_profiles() -> None:
     assert u.max_comments is None
     assert u.large_max_comments is None
     assert u.report_findings
-    assert table["u-compact-mid"].compaction == (80_000, 4)
     assert "uncapped" in u.config()
     assert "uncapped" not in table["normal"].config()  # an earlier arm keeps its configuration
     assert table["normal"].config()["version"] == replay.ARM_VERSION

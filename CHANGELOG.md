@@ -2,6 +2,21 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-31: switch models near the limit, never edit a sent result; the ended trials removed
+
+Asked (the owner, 2026-12-31): implement the decisions of agent-design #90, starting with these.
+
+- `engine.py`: `ContextPolicy` is a limit, a ladder and `switch_at`; `switch_up_ladder` replaces `cope_with_context`. A switch carries the messages as returned, without the earlier model's thinking. `Compaction`, `compact_history` and the `compaction` event are gone; the fields of stored specs are dropped on reading. Overflow recovery is unchanged.
+- `review/`: every review switches up `review_context_limits` (a requested one has no ladder, its larger models being paid). `review_context_cope`, `review_compaction`, `Query` (**deleted** `review/query.py`) and `LongContext` are gone; `Dependency` and `RunCode` are no longer on a share; `Read` is always offered. `review/policy.py` reads a frozen configuration that still names the retired fields.
+- `thinking.py`, `engine.py`, `settings.py`, `cli.py`: thinking is sent back in every run. The `resend_thinking` setting, the `strata-agent thinking` command and `thinkingreport.py` (**deleted**) are gone; the column is kept for old rows and left out of the API.
+- `reviewdata/`: the `u-compact-*` and `r-light`/`r-mid`/`r-full` replay arms are gone; `resume-failed` keeps `r-plain` and `r-big`.
+- `clarify.py`, `pipelines.py`, `spinoffs.py`, `models.py`: stop passing the thinking draw on; the column is marked as history.
+- `review/followup.py`: a follow-up on the same model keeps the model it had moved up to and the measured size; on another model it drops the earlier thinking.
+- `review/pipeline.py`, `review/bench.py`: no move up from a free group or in the bench.
+- `docs/review.md`, `docs/thinking.md`, `docs/review-data.md`, `docs/implementation-plan.md`: match the above.
+- `tests/unit/`: compaction, Query and thinking-trial tests removed or replaced; switch and resume tests added.
+- `web/src/api.generated.ts`, `web/openapi.json`, `web/src/mocks/`, `web/tests/integration/SettingsScreen.test.tsx`: the removed fields.
+
 ## 2026-12-31: a long read's later ranges count as read
 
 Asked (the owner, 2026-12-31, "continue" on the problem reports).

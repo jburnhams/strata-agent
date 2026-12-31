@@ -114,7 +114,6 @@ def test_frozen_configuration_and_agent_context_survive_changed_settings_and_res
         tmp_path,
         profile_options=("normal", "extended"),
         profile_weights=(0, 100),
-        compaction=(80_000, 4),
         context_limits=(("free", 100_000),),
         tool_reveal={"History": "brief"},
         tool_shares={"SearchManager": 75},
@@ -132,7 +131,6 @@ def test_frozen_configuration_and_agent_context_survive_changed_settings_and_res
         tmp_path,
         **{"model": "ambient-model"},
         passes=9,
-        compaction=None,
         tool_reveal={},
         tool_shares={"SearchManager": 25},
         cfg=config.ReviewConfig(mention_allow=["different-owner"]),
@@ -142,7 +140,6 @@ def test_frozen_configuration_and_agent_context_survive_changed_settings_and_res
     assert inherited["review_config"] == sealed["review_config"]
     assert restored.passes == 2
     assert restored.model == "test-model"
-    assert restored.compaction == (80_000, 4)
     assert restored.context_limits == [("free", 100_000)]
     assert restored.tool_reveal == {"History": "brief"}
     assert restored.tool_shares == {"SearchManager": 75}
@@ -215,8 +212,12 @@ def test_policy_rejects_malformed_freezes_and_unsupported_fields(
             previous={**valid, "review_assignment": None},
             inherit_configuration=False,
         )
+    # A configuration frozen before in-place compaction was retired still restores, without it.
+    old = {**valid["review_config"], "compaction": [80_000, 4], "context_cope": "compact", "context_cope_alts": []}
+    assert (
+        policy.restore(rt, {**valid, "review_config": old}).context_limits == policy.restore(rt, valid).context_limits
+    )
     for field, value, message in [
-        ("compaction", [80_000], "different length"),
         ("context_limits", {}, "frozen list"),
         ("tool_shares", [], "frozen mapping"),
     ]:

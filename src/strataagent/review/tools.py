@@ -54,7 +54,6 @@ from strataagent.repotools import (
 from strataagent.review import batching, findings, images, siblings
 from strataagent.review.config import CheckSpec
 from strataagent.review.diff import ReviewDiff, number_lines
-from strataagent.review.query import make_query
 from strataagent.tools import ToolContext, ToolResult, ToolSpec, make_complete_tool
 
 CHECK_TAIL_CHARS = 8_000
@@ -453,7 +452,6 @@ def review_tools(
     if others is not None:
         reading = [siblings.with_repo(t, others) for t in reading]
     tools = batching.batch_tools([*reading, repogit.make_history(ws), diff])
-    tools.append(make_query(ws))  # offered to the share of reviews that draws it (review/shares.py)
     # Everything so far only reads the checkout. Set here, after the wrappers, which build new specs.
     tools = [dataclasses.replace(t, note_repeats=True) for t in tools]
     if ws.checks:

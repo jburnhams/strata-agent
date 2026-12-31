@@ -152,16 +152,12 @@ class ReviewRuntime:
     # Alternatives for the two above when a setting gives several (`a|b`, review/choice.py): each pull request uses one, drawn per pull request; empty means `tool_shares` / `tool_reveal` as they are.
     tool_shares_alts: list[dict[str, int]] = field(default_factory=list[dict[str, int]])
     tool_reveal_alts: list[dict[str, str]] = field(default_factory=list[dict[str, str]])
-    # How a review copes as its context nears the model's limit (review/context.py): `off`, `compact`, `switch` or `compact+switch`; alternatives are
-    # drawn once per pull request. `context_limits` is the ladder of models and the context each is trusted with; `context_route` weights the model draw.
-    context_cope: str = "off"
-    context_cope_alts: list[str] = field(default_factory=list[str])
     # The engines `run_python` is served by, one drawn per pull request (setting `review_sandbox_runner`); none is `sandbox_runner`.
     sandbox_engines: list[str] = field(default_factory=list[str])
     context_limits: list[tuple[str, int]] = field(default_factory=list[tuple[str, int]])
     context_route: bool = False
-    # (characters, turns kept): compact a review's history as it grows (engine.Compaction); None keeps it whole.
-    compaction: tuple[int, int] | None = None
+    # False for the bench, whose task names one model and whose result is read as that model's: no review there moves up the ladder.
+    switch_models: bool = True
     # The most findings one reviewer may report (`findings.MAX_FINDINGS`); None is no cap, for a benchmark that measures how many it finds.
     max_findings: int | None = findings_mod.MAX_FINDINGS
     # A pull request under the size limits whose diff is longer than this many characters is split between reviewers instead of read by one
@@ -202,14 +198,6 @@ def engine_for(rt: ReviewRuntime, data: dict[str, Any]) -> str:
     return choice.pick(alts, data, "sandbox_engine") if alts else ""
 
 
-def cope_for(rt: ReviewRuntime, data: dict[str, Any]) -> str:
-    """How this pull request's reviews cope with a growing context: its draw among the alternatives, else the one setting."""
-    alts = getattr(rt, "context_cope_alts", None)  # a runtime built without __init__ (tests) lacks the list
-    cope = choice.pick(alts, data, "context_cope") if alts else getattr(rt, "context_cope", "off")
-    # The models above a requested review's free group are paid ones: it compacts where it would have switched up.
-    return "compact" if data.get("requested_model") and "switch" in cope else cope
-
-
 def context_limits(rt: ReviewRuntime) -> list[tuple[str, int]]:
     return rt.context_limits or context.parse_limits(context.DEFAULT_LIMITS)
 
@@ -230,23 +218,18 @@ def effort_choices_for(rt: ReviewRuntime, model: str) -> list[Literal["none", "l
     return cast(list[Literal["none", "low", "medium", "high"]], [e or "low" for e in choice.split(spec)])
 
 
-def context_policy_for(rt: ReviewRuntime, data: dict[str, Any]) -> engine.ContextPolicy | None:
-    """The context policy of this pull request's reviews: its drawn model's limit, the models above it, and the way it copes (None for `off`)."""
+def context_policy_for(rt: ReviewRuntime, data: dict[str, Any]) -> engine.ContextPolicy:
+    """The context policy of this pull request's reviews: its drawn model's limit and the models above it."""
+    # The models above a free group (a requested review's, or one drawn) are paid ones, and a ladder does not cross tiers.
     model = modelshare.pick_for(rt, data)
-    return context.policy_for(model, cope_for(rt, data), limits_for(rt, data, model))
-
-
-def limits_for(rt: ReviewRuntime, data: dict[str, Any], model: str) -> list[tuple[str, int]]:
-    """The context limits this pull request's review is held to (longer for the share that draws `LongContext`)."""
-    limits = context_limits(rt)
-    long = shares.on("LongContext", shares.effective(shares_for(rt, data)), data)
-    return context.lengthened(limits, model) if long else limits
+    free = bool(data.get("requested_model")) or settings.is_free_group(model)
+    return context.policy_for(model, context_limits(rt), switches=rt.switch_models and not free)
 
 
 def context_facts(rt: ReviewRuntime, data: dict[str, Any]) -> dict[str, Any]:
     """What the run records about its context routing: the limit it was held to and the peak the pull request's size predicted for its model."""
     model = modelshare.pick_for(rt, data)
-    facts: dict[str, Any] = {"context_limit": context.limit_of(model, limits_for(rt, data, model))}
+    facts: dict[str, Any] = {"context_limit": context.limit_of(model, context_limits(rt))}
     size = context.size_of(data)
     if size is not None:
         facts["predicted_peak"] = round(math.exp(context.predict(size, model)))
@@ -761,9 +744,6 @@ def review_stage(
             # 500k input budget stopped a large PR at 20 calls (each turn re-reads the growing history). Spend is
             # bounded by `max_cost_usd` and `max_turns`, so the token limits only need to be out of their way.
             max_tokens=REVIEW_MAX_OUTPUT_TOKENS,
-            compaction=engine.Compaction(trigger_chars=rt.compaction[0], keep_turns=rt.compaction[1])
-            if rt.compaction
-            else None,
             context_policy=context_policy_for(rt, data),
             budgets=engine.RunBudgets(
                 max_turns=max_turns,
@@ -782,7 +762,6 @@ def review_stage(
                 ),  # which tools this review was offered, for the runs to be told apart afterwards
                 "tool_shares": shares_for(rt, data),
                 "tool_reveal": reveal_for(rt, data),
-                "context_cope": cope_for(rt, data),
                 # only when it serves this review's `run_python`, so a comparison never counts a review that had no tool
                 **(
                     {"sandbox_engine": sandbox_engine}
@@ -853,8 +832,9 @@ def review_stage(
         )
         if sc is not None and sc.pages and len(sc.pages) > 1:
             tools.insert(-1, large.make_diff_page(sc.pages))  # before `Complete`, which stays last
-        if rt.compaction or cope_for(rt, data) != "off":
-            tools.insert(-1, make_read_tool())  # reads back a compacted result by its artifact ref
+        tools.insert(
+            -1, make_read_tool()
+        )  # reads back a result held as an artifact (a large one, or one stubbed after an overflow)
         if rt.report_findings:
             tools.insert(-1, make_report_findings(ws.diff, max_findings=rt.max_findings))
         now = shares.effective(shares_for(rt, data), force=["run_python"] if rt.sandbox else [])
