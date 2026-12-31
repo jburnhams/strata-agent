@@ -4,7 +4,9 @@ What to build next, as numbered items ready to be picked up, then what is done. 
 
 ## Next
 
-Five phases of numbered items. An item is one piece of work and one pull request, or two when the design changes ([agent-design](https://github.com/jburnhams/agent-design) first, with its decision row). "Needs" names the items that must be merged first, or a decision that is the owner's. Phase 0 (make the record true) was done on 2026-12-31.
+Five phases of numbered items. An item is one piece of work and one pull request, or two when the design changes ([agent-design](https://github.com/jburnhams/agent-design) first, with its decision row). "Needs" names the items that must be merged first, or a decision that is the owner's. An item cites its design text where one exists; the items of phase 2 get theirs from 2.1.
+
+Before these, on 2026-12-31, the record was made true (called phase 0 in the reconciliation): agent-design's pin moved to this repository's `ad81da2` and its feature records were re-read, model sources (`spec/keel/run-spec.md` §3f) and the other code built without design text were written into the design, and [agent-design-gaps.md](agent-design-gaps.md) was made again from those records.
 
 Rules for every item: a change to what Keel does starts in agent-design; a new option is tried as a drawn share of real work with its outcome recorded, not as a benchmark run; bulk authoring goes in batches of ten; a live workload moves to a new path alone, behind a setting, with the old path kept for a week of real runs.
 
@@ -22,15 +24,15 @@ Ends when every ending of a live run has a cause that can be read, and the known
 | 1.6 | Model sources, comparison: a report of outcomes by source for one model family, and a draw per subject between the gateway and a harness. | The review data page shows findings, acted-on share, turns and time by source for the same model. | 1.4 |
 | 1.7 | A parked job keeps a submission key that the run already holds (`spec/keel/triggers-and-runs.md` §10b). Today the handle is stored after the gateway answers. | A test stops the worker between submit and commit, and the run finds its job again. | |
 | 1.8 | `RunCode` is offered only where memory, process and CPU limits can be applied (`spec/review.md` §2b); elsewhere it falls back to process limits or is withdrawn. | A test on a host without the resource scope shows the limits applied or the tool absent. | |
-| 1.9 | Three review gaps: write the `outbound_rewrite` event; compare a note by file kind only across pull requests that could show it; give every arm of a group a minimum share so its findings weight does not go stale. | A test for each. | |
+| 1.9 | Four small gaps: write the `outbound_rewrite` event; compare a note by file kind only across pull requests that could show it; give every arm of a group a minimum share so its findings weight does not go stale; the run contract's `urgent` priority, which does not exist here (build it, or narrow the contract in agent-design). | A test for each, or the decision row for `urgent`. | |
 | 1.10 | Engine guards to the letter of the design: tool error streaks counted by model response on the same failure; overflow ends `budget_exhausted`; the `unknown` cache-collapse class with the read ratio; the `<subagent_report>` wrapper at the lowest trust. | A test named for each clause. | |
 | 1.11 | Read the trials already running, with no new runs: thinking sent back on half of runs, the review abilities on drawn shares, draws weighted by findings. | A decision row in agent-design for each, and the setting changed to match. | |
 | 1.12 | The second-model check of review findings (`spec/review.md` §3a), as an option drawn on a share of pull requests, off by default. | Drawn runs record the check's verdict for each finding. | 1.11 |
-| 1.13 | Context policy: switch to a model with a larger limit by default; compaction only as a new conversation started from a summary that lists every check run. | No code path edits a conversation that was sent. | Owner's decision on compaction |
+| 1.13 | Context policy. The engine's `compact` cope stubs old tool results in a conversation that was sent, and it is a live arm of the `review_context_cope` draw, against the append-only rule of the design. Proposed: switch to a model with a larger limit by default; compaction only as a new conversation started from a summary that lists every check run. | A decision row in agent-design keeps, changes or retires the `compact` arm, read from the draw's own results, and the code matches the row. | Owner's decision on compaction, 1.11 |
 
 ### Phase 2: one authoring platform
 
-A Flashtap round, a 3D model, a world or game level and a code change are the same shape: a brief, an author that revises an artifact, checks that code can run, readers that are other models, a pass bound to the exact content, a draft handed to the application that owns it, and a person's verdict there. Rounds and 3D models run on the authoring engine today ([authoring.md](authoring.md)), and each still runs its checks, its review reader, its draft submission and its verdict in its own code. This phase moves those parts into the engine, with the live kinds as the proof, then adds worlds. The coding use case of the design (Forge) then needs only items 5.1 to 5.3.
+A Flashtap round, a 3D model, a world or game level and a code change are the same shape: a brief, an author that revises an artifact, checks that code can run, readers that are other models, a pass bound to the exact content, a draft handed to the application that owns it, and a person's verdict there. Rounds and 3D models run on the authoring engine today ([authoring.md](authoring.md)), and each still runs its checks, its review reader and its draft submission in its own code. A person's verdict is already recorded in one place (`src/strataagent/authoring/verdicts.py`), beside the gates and not through them. This phase moves those parts into the engine, with the live kinds as the proof, then adds worlds. The coding use case of the design (Forge) then adds only items 5.1 to 5.3 on top of this phase.
 
 | Item | What | Done when | Needs |
 |---|---|---|---|
@@ -39,7 +41,7 @@ A Flashtap round, a 3D model, a world or game level and a code change are the sa
 | 2.3 | Declared checks: a kind lists its checks, where each runs (in process, a sandbox program, a run box command, the owning application over HTTP) and its limits; the engine runs them and stores each result with its candidate. | Round templates and 3D models use declared checks, and a rebuild of ten stored runs of each gives the same gate decisions. | 1.8 |
 | 2.4 | A reader as a run: a reader may be a template at a version, run as a child, its verdict bound to the candidate's hash. The round review becomes the first. | The round template's review reader is declared by template name; stored readings replay without a model call. | |
 | 2.5 | Submission as one declared delivery (target, route, idempotency key, retry while `finalizing`), replacing the Flashtap template, Flashtap overlay and Etch submissions. | One module serves all three; a test shows a target that is down leaves the run `finalizing` until the retry lands. | |
-| 2.6 | A person's verdict through the gate: a submitted draft opens a gate bound to the candidate's hash, and the application's approve, edit or reject answers it. | A verdict from Flashtap and one from Etch each close a gate. | 2.5, owner's decision on verdicts |
+| 2.6 | A person's verdict through the gate: a submitted draft opens a gate bound to the candidate's hash, and the application's approve, edit or reject answers it. The shared verdict record stays and is written from the gate's reply. | A verdict from Flashtap and one from Etch each close a gate. | 2.5, owner's decision on verdicts |
 | 2.7 | Revise from a verdict: a reject or an edit with its reason starts a new run from that candidate, with the reason and any edited text as its first reading. | An API route and a button; the new run records the candidate it came from. | 2.6 |
 | 2.8 | Wants: a run that needs something that does not exist (a picture, a model, a generator fix) proposes it as a spin-off and parks until it arrives, instead of ending `blocked` or `needs_code`. | A round template that wants a picture files a drawing request and resumes when the picture is approved. | 1.2 |
 | 2.9 | Batches: a set of briefs runs in groups of ten at low priority and stops when a group's failure share passes a limit (the design's campaign). | `submit --batch`, a batch page, a test of the stop. | 2.2 |
@@ -47,7 +49,7 @@ A Flashtap round, a 3D model, a world or game level and a code change are the sa
 | 2.11 | The `game_level` kind: levels for one game, checked by the game's own rules and solver, read by a blind player. | Ten levels of one game authored, checked and submitted as drafts. | 2.3, 2.4, 2.5, a play driver in the game |
 | 2.12 | The `world_place` kind: a room or a block of a world model as a tree of files, checked by the world's acceptance tests. | One room authored and drawn in a game. | 2.3, 2.5, 2.10 |
 | 2.13 | A reader for 3D models: a second model looks at the rendered views against the brief, on a drawn share of runs. | The approval share with and without the reader is recorded. | 2.4 |
-| 2.14 | Retire the duplicate loops: the story and lesson commands move onto their engine kinds, and the two older harnesses go after the same spec has passed through both. The diagram paths stay: the matched comparison in [progress.md](progress.md) was mixed. | `stories/harness.py` and `lessons/harness.py` are gone. | |
+| 2.14 | Retire the duplicate loops: the story and lesson commands move onto their engine kinds, and the two older harnesses go after the same spec has passed through both. The diagram paths stay: the matched comparison in [progress.md](progress.md) was mixed. | `src/strataagent/stories/harness.py` and `src/strataagent/lessons/harness.py` are gone. | |
 
 ### Phase 3: the workloads onto the platform
 
@@ -62,7 +64,7 @@ Ends when review, round review and every authoring kind are published templates,
 | 3.5 | Run lifecycle: `provisioning` with a refusal code, `finalizing` and `suspended` in the engine; authoring's own `finalizing` folds in. | Authoring has no status of its own. | 2.5 |
 | 3.6 | A triggers table with providers: the GitHub poller, the mention, a schedule, an HTTP request, the submit queue. | Every run names the trigger that started it. | 3.1 |
 | 3.7 | Sinks: the review post, the status comment and the submissions of 2.5 become declared deliveries; outbound text becomes a harness check on every rendered body; the "Not read" line. | No workload posts its own result. | 2.5 |
-| 3.8 | Declared pipelines for the authoring kinds; pipeline definitions and retry controls in the API. | The authoring runner starts a pipeline, not a bare run. | 3.1 |
+| 3.8 | Declared pipelines for the authoring kinds; pipeline definitions and retry controls in the API. Template retry defaults and budget multipliers remain open and are settled in this item. | The authoring runner starts a pipeline, not a bare run. | 3.1 |
 | 3.9 | Ending tools generated from the completion contract, and finishers that run the gates first. | No template writes `Complete`, `AskUser` or `HandOff` by hand. | 3.1 |
 | 3.10 | Egress grants of host, methods and paths, with an `egress_refused` event. | A tool call outside its grant is refused and recorded. | |
 
@@ -83,10 +85,10 @@ Not scheduled; each starts when the owner asks.
 
 | Item | What | Reuses | Needs |
 |---|---|---|---|
-| 5.1 | A writable workspace: a checkout as a tree artifact with a write scope and a one-writer lease; each commit is a candidate. | 2.10, the review's exact-head checkout and run box | 1.8, 2.10 |
-| 5.2 | The `code_change` kind: checks are the repository's named checks in the run box; the reader is the existing reviewer over the working diff; the submission is a pull request opened by the pipeline, never by the author; the verdict is the merge. | 2.3, 2.4, 2.5, 2.6 | 5.1 |
+| 5.1 | A writable workspace: a checkout as a tree artifact with a write scope and a one-writer lease; each commit is a candidate. Sub-agent workspace modes come with it. | 2.10, the review's exact-head checkout and run box | 1.8, 2.10 |
+| 5.2 | The `code_change` kind: checks are the repository's named checks in the run box; the reader is the existing reviewer over the working diff; the submission is a pull request opened by the pipeline, never by the author; the verdict is the merge. | The parts named under Needs | 2.3, 2.4, 2.5, 2.6, 5.1 |
 | 5.3 | The `plan` kind: a plan is an authored brief, and the edge to the work is gated on the plan's hash. | 2.6 | 2.6 |
-| 5.4 | Lens: data questions over a warehouse, every figure citing its query and row count. | 4.1 | Owner's decision |
+| 5.4 | Lens: data questions over a warehouse, every figure citing its query and row count. The query DSL extensions (`spec/keel/query-dsl.md` §19: metric definitions, joins, the query as provenance) are built with it. | 4.1 | Owner's decision |
 | 5.5 | Views, skills served by MCP servers, MCP events. | 3.3 | A use that asks for one |
 | 5.6 | More than one person: principals, delegations, permissions. | | A second person who must run or approve work |
 
