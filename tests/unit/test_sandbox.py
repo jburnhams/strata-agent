@@ -394,6 +394,17 @@ def test_eryx_keeps_its_host_functions_after_a_failed_first_call(
     s.close()
 
 
+def test_quickjs_says_where_the_code_failed(monkeypatch: pytest.MonkeyPatch) -> None:
+    s = _only("quickjs", monkeypatch)
+    try:
+        error = s.run("var a = 1;\nfunction fail() { null.x }\nfail()").error
+    finally:
+        s.close()
+    assert "TypeError" in error
+    assert "at fail (" in error
+    assert ":2:" in error
+
+
 def test_quickjs_undoes_a_failed_call(monkeypatch: pytest.MonkeyPatch) -> None:
     s = _only("quickjs", monkeypatch)
     assert s.run("var keep = 1; keep").ok

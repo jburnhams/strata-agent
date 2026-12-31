@@ -64,12 +64,23 @@ def safe_path(root: Path, raw: str) -> tuple[Path, str] | str:
     return full, str(rel)
 
 
+# Only the comment a build tool writes (`//#` or `/*#`, not right after a quote), and never the `*/` that closes it.
+_SOURCE_MAP = re.compile(r"((?<!['\"`])/[/*][#@] ?sourceMappingURL=data:)(?:(?!\*/)[^\s'\"]){40,}")
+
+
+def drop_source_map(line: str) -> str:
+    """An inline source map is one base64 blob of the whole file: nothing a reader can use, and it fills the result."""
+    return _SOURCE_MAP.sub(r"\1[source map left out]", line)
+
+
 def clip(line: str) -> str:
+    line = drop_source_map(line)
     return line if len(line) <= MAX_LINE_CHARS else line[:MAX_LINE_CHARS] + f" [+{len(line) - MAX_LINE_CHARS} chars]"
 
 
 def clip_around(row: str, rx: "re.Pattern[str] | None") -> str:
     """`clip` for a search result: a long line (minified JSON, a one-line SVG) keeps the part that matched, not its first characters."""
+    row = drop_source_map(row)
     if len(row) <= MAX_LINE_CHARS or rx is None:
         return clip(row)
     head = re.match(r"(.*?[:-]\d+[:-])", row)  # `path:line:`
@@ -96,12 +107,18 @@ def _chars(line: str, window: tuple[int, int | None]) -> str:
     return part + (f" [+{rest} chars]" if rest > 0 else "")
 
 
-def _suggest_paths(ws: RepoView, rel: str) -> list[str]:
-    """Tracked files that look like the path the model asked for: the same file name elsewhere, or a close spelling."""
+def _tracked(ws: RepoView, rev: str = "HEAD") -> list[str]:
+    """Every file of the checkout, or of another revision."""
+    argv = ["ls-files"] if rev == "HEAD" else ["ls-tree", "-r", "--name-only", rev]
     try:
-        listed = [r for r in ws.co.git("ls-files", check=False, timeout=30).split("\n") if r]
+        return [r for r in ws.co.git(*argv, check=False, timeout=30).split("\n") if r]
     except CheckoutError:
         return []
+
+
+def _suggest_paths(ws: RepoView, rel: str, listed: list[str] | None = None) -> list[str]:
+    """Tracked files that look like the path the model asked for: the same file name elsewhere, or a close spelling."""
+    listed = _tracked(ws) if listed is None else listed
     base = PurePosixPath(rel).name
     same = [f for f in listed if PurePosixPath(f).name == base]
     close = difflib.get_close_matches(rel, listed, n=3, cutoff=0.6)
@@ -301,18 +318,39 @@ def _expand_globs(ws: RepoView, args: dict[str, Any]) -> dict[str, Any] | ToolRe
 MAX_READ_BYTES = (
     20_000_000  # ReadFile shows a window, so a large data file costs no more to the reader than a small one
 )
-_PATH_WINDOW = re.compile(r"^(?P<path>.+?)(?:\s*,\s*lines?\s+|:|#)L?(?P<lines>\d+(?:\s*-\s*L?\d+)?)\s*$")
+_PATH_WINDOW = re.compile(
+    r"^(?P<path>.+?)(?:\s*,\s*lines?\s+|:|#)(?P<lines>L?\d+(?:\s*-\s*L?\d+)?(?:\s*[,;]\s*L?\d+(?:\s*-\s*L?\d+)?)*)\s*$"
+)
+
+
+_OPEN_WINDOW = re.compile(r"\d\s*(?:-|:|\.\.|\u2013|to)\s*[\])]?\s*$", re.IGNORECASE)  # `40-`: to the window's end
 
 
 def _several_windows(args: dict[str, Any]) -> list[str] | None:
-    """`lines: "10-20, 40-50"` (or `;`): each range, when there are two or more and every one is a window."""
+    """`lines: "10-20, 40, 55-60"` (or `;`, or a list of strings): each range, when there are two or more, every one a window in any spelling
+    `lines` takes, and at least one is a range (`5,9` alone stays the window 5 to 9, and `[5, 9]` too)."""
     raw = args.get("lines")
-    if not isinstance(raw, str):
+    if isinstance(raw, list):
+        items = cast(list[Any], raw)
+        if not all(isinstance(i, str) for i in items):
+            return None
+        parts = [str(i).strip() for i in items if str(i).strip()]
+    elif isinstance(raw, str):
+        parts = [p.strip() for p in re.split(r"[;,]", raw) if p.strip()]
+    else:
         return None
-    parts = [p.strip() for p in re.split(r"[;,]", raw) if p.strip()]
-    if len(parts) < 2 or not all("-" in p and repogit.parse_window(p) is not None for p in parts):
+    windows = [repogit.parse_window(p) for p in parts]
+    if len(parts) < 2 or any(w is None for w in windows):
         return None
-    return parts
+    out: list[str] = []
+    ranged = False
+    for part, window in zip(parts, windows, strict=True):
+        first, last = cast(tuple[int, int | None], window)
+        open_ended = bool(_OPEN_WINDOW.search(part))
+        ranged = ranged or last is not None or open_ended
+        # A lone number is that one line, not "from here on" as `lines: "40"` is by itself.
+        out.append(part if last is not None or open_ended else f"{first}-{first}")
+    return out if ranged else None
 
 
 def _same_file_elsewhere(ws: RepoView, rel: str) -> str | None:
@@ -340,6 +378,10 @@ def make_read_file(ws: RepoView) -> ToolSpec:
         many = _many(args, "paths", lambda a: handle(_ctx, a))
         if many is not None:
             return many
+        raw_path = str(args.get("path") or args.get("file") or "")
+        suffixed = _PATH_WINDOW.match(raw_path)  # `a.json, lines 1-20` and `a.py:10-40,60-70` given as the path
+        if suffixed and not (ws.co.path / raw_path).exists():
+            args = {**args, "path": suffixed["path"], "file": None, "lines": args.get("lines") or suffixed["lines"]}
         windows = _several_windows(args)
         if windows is not None:
             parts = [handle(_ctx, {**args, "lines": w, "start_line": None, "end_line": None}) for w in windows]
@@ -354,10 +396,6 @@ def make_read_file(ws: RepoView) -> ToolSpec:
             return err(
                 f"ReadFile takes `path` or `paths`, relative to the repository root, with `start_line`/`end_line` or `lines`; you sent {sent}."
             )
-        suffixed = _PATH_WINDOW.match(raw_path)  # `a.json, lines 1-20` and `a.py:10-40` given as the path
-        if suffixed and not (ws.co.path / raw_path).exists():
-            raw_path = suffixed["path"]
-            args = {**args, "path": raw_path, "lines": args.get("lines") or suffixed["lines"]}
         got = safe_path(ws.co.path, raw_path)
         if isinstance(got, str):
             return err(got)
@@ -480,7 +518,7 @@ def make_read_file(ws: RepoView) -> ToolSpec:
             return ToolResult(
                 text=f"Error: chars={asked!r} is not a range: give it as `200-600` or `200-`.", is_error=True
             )
-        parts = [clip(t) if chars is None else _chars(t, chars) for t in shown]
+        parts = [clip(t) if chars is None else _chars(drop_source_map(t), chars) for t in shown]
         body = "\n".join(t if plain else f"{n:>6}  {t}" for n, t in enumerate(parts, start=start))
         more = f"\n[{len(lines) - end} more lines: pass start_line={end + 1}]" if end < len(lines) else ""
         head = f"{rel} @ {label}, lines {start}-{start + len(shown) - 1} of {len(lines)}"
@@ -511,8 +549,8 @@ def make_read_file(ws: RepoView) -> ToolSpec:
                 "start_line": {"type": "integer"},
                 "end_line": {"type": "integer"},
                 "lines": {
-                    "type": "string",
-                    "description": "A window as one value: `120-160`, `120:160`, `L120-L160`, `120-` (to the window's end) or `120`.",
+                    "anyOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}],
+                    "description": "`120-160`, `120:160`, `L120-L160`, `120-` (to the window's end) or `120`; several windows as `10-20,40,80-95` or a list of them.",
                 },
                 "match": {
                     "type": "string",
@@ -675,7 +713,9 @@ def make_definition(ws: RepoView) -> ToolSpec:
             rf"(^|[^A-Za-z0-9_$]){_DEF_WORDS}[^\n]*[^A-Za-z0-9_$.]{name}([^A-Za-z0-9_$]|$)|^\s*{name}\s*(:=|=|\(|:)"
         )
         try:
-            out = ws.co.git("grep", "-n", "-I", "--no-color", "-E", "-e", pattern, check=False, timeout=30)
+            # A `.map` file is one line of JSON holding every source: it matches any name and defines none.
+            argv = ["grep", "-n", "-I", "--no-color", "-E", "-e", pattern, "--", ":(exclude,glob)**/*.map"]
+            out = ws.co.git(*argv, check=False, timeout=30)
         except CheckoutError as e:
             return err(str(e))
         found: list[tuple[str, int, str]] = []
@@ -908,7 +948,7 @@ def _elsewhere(ws: RepoView, flags: list[str], pattern: str, rev: str, narrowed:
 
 
 def _empty_filters(ws: RepoView, filters: list[tuple[str, list[str]]], rev: str, label: str) -> list[str]:
-    """A note for each path or glob that names no file at all, so that it does not read as a search with no hits."""
+    """The paths and globs (as asked) that name no file at all, so that one does not read as a search with no hits."""
     empty: list[str] = []
     for asked, specs in filters:
         try:
@@ -916,9 +956,8 @@ def _empty_filters(ws: RepoView, filters: list[tuple[str, list[str]]], rev: str,
         except CheckoutError:
             continue  # the search itself reports what git makes of it
         if not found.strip():
-            empty.append(repr(asked))
-    others = "; any results below are from the other paths only" if len(empty) < len(filters) else ""
-    return [f"[no file at {label} matches {', '.join(empty)}: nothing was searched there{others}]"] if empty else []
+            empty.append(asked)
+    return empty
 
 
 PATHSPEC_BATCH = 500
@@ -995,7 +1034,23 @@ def make_grep(ws: RepoView) -> ToolSpec:
             if isinstance(ref, str):
                 return err(ref)
             rev, label = ref
-        notes += _empty_filters(ws, filters, ws.co.head_sha if rev == "HEAD" else rev, label)
+        empty = _empty_filters(ws, filters, ws.co.head_sha if rev == "HEAD" else rev, label)
+        if empty:
+            named = ", ".join(repr(e) for e in empty)
+            if len(empty) == len(filters):  # nothing to search: "No matches" would read as "it is not there"
+                # From the revision searched, listed once; no further than the four that are shown.
+                listed = _tracked(ws, rev)
+                near: list[str] = []
+                for e in empty:
+                    if len(near) < 4 and not any(c in e for c in "*?[{"):
+                        near += [p for p in _suggest_paths(ws, e.rstrip("/"), listed) if p not in near]
+                hint = f" Did you mean: {', '.join(near[:4])}?" if near else " Check it with ListFiles."
+                return err(
+                    f"nothing was searched: no file at {label} matches {named} (a path that is not there).{hint}"
+                )
+            notes.append(
+                f"[no file at {label} matches {named}: nothing was searched there; any results below are from the other paths only]"
+            )
         excludes = [x for x in pathspec if x.startswith(":(exclude")]
         includes = [x for x in pathspec if x.startswith(":(glob)")]
         paths = [x for x in pathspec if x not in excludes and x not in includes]
