@@ -838,7 +838,8 @@ def review_stage(
                     if f.elided is None and (first is None or f.path in first)
                 }
         if fu is not None:
-            for v in cast(dict[str, dict[str, Any]], fu.get("reconcile_threads") or {}).values():
+            for tid in reconcile_ids:  # a group reviewer's own threads: the others' code was not in its message
+                v = cast(dict[str, dict[str, Any]], fu.get("reconcile_threads") or {}).get(tid) or {}
                 if span := cast(list[int] | None, v.get("now_lines")):
                     path = str(v.get("path") or "")
                     shown[path] = shown.get(path, frozenset()) | frozenset(range(span[0], span[1] + 1))
