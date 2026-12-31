@@ -82,7 +82,9 @@ def test_switch_moves_up_the_ladder_one_rung_at_a_time_without_editing_or_carryi
     move(db_session, run, state, p)
     assert state["model_now"] == "small"
     state["ctx_last"] = 199_000
-    assert move(db_session, run, state, p) == "context limit (200000 tokens) reached"  # top of the ladder: nowhere to go
+    assert (
+        move(db_session, run, state, p) == "context limit (200000 tokens) reached"
+    )  # top of the ladder: nowhere to go
     assert state["model_now"] == "small"
     assert len(events(db_session, run, "context_switch")) == len(state["switches"]) == 2
 
