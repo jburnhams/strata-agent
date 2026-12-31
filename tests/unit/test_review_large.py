@@ -242,8 +242,10 @@ def test_a_group_with_several_pages_fetches_them_and_a_finding_on_the_whole_diff
     monkeypatch.setattr(large, "PAGE_CHARS", 500)
     monkeypatch.setattr(large, "MAX_GROUPS", 1)
     fetch = llm.LlmResponse(tool_calls=[llm.LlmToolCall(id="p2", name="DiffPage", arguments={"page": 2})])
-    fake = FakeLlm([fetch, done([at(13)])])
+    fake = FakeLlm([fetch, done([at(13)]), done([at(13)])])
     out = run(remote, tmp_path, db_session, fake)
+    # It skipped later pages: asked for those files once, then its ending stands.
+    assert "you have not opened them" in str(fake.requests[2].messages[-1]["content"])
     [group] = out["large"]["groups"]
     assert group["pages"] > 1
     assert "[" + str(group["pages"] - 1) + " more pages" in text_of(fake.requests[0])

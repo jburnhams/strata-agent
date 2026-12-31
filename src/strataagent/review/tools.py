@@ -14,6 +14,7 @@ line prefixed with its line number, which is what a finding must cite, or git's 
 import copy
 import dataclasses
 import functools
+import json
 import os
 import re
 import shutil
@@ -28,6 +29,7 @@ from typing import Any, cast
 from strata_python import oslib
 
 from strataagent import repogit
+from strataagent.models import AgentRun
 from strataagent.repotools import (
     DEFAULT_WINDOW as DEFAULT_WINDOW,
 )
@@ -164,6 +166,8 @@ def make_file_diff(ws: ReviewWorkspace) -> ToolSpec:
 
     return ToolSpec(
         name="FileDiff",
+        aliases={"file": "path", "file_path": "path"},
+        also_takes=frozenset(),
         description=(
             "The PR's change to one file with more surrounding lines than the diff in your first message (default 20). "
             "Use it to see a changed function whole. With no `path` it lists the changed files. `lines` keeps only the hunks "
@@ -300,7 +304,9 @@ def make_review_complete(
     max_findings: int | None = findings.MAX_FINDINGS,
     carried: Mapping[int, dict[str, Any]] | None = None,
     threads: Mapping[str, str] | None = None,
-    shown: frozenset[str] = frozenset(),
+    thread_lines: Mapping[str, int] | None = None,
+    shown: Mapping[str, frozenset[int]] | None = None,
+    not_shown: frozenset[str] = frozenset(),
 ) -> ToolSpec:
     """Keel's `Complete` ending with the review's findings and the completion gate (`findings.gate` / `followup.gate_followup`)."""
     from strataagent.review import followup
@@ -321,15 +327,19 @@ def make_review_complete(
         inner = spec.handler
 
         def read_first(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
-            claims = followup.claimed_paths(args, threads or {}, carried or {})
-            if str(args.get("status")) == "done" and (
-                unread := followup.unread_claims(ctx.session, ctx.run_id, claims, shown)
-            ):
+            if str(args.get("status")) != "done":
+                return inner(ctx, args)
+            args = followup.with_kept(ctx.session, ctx.run_id, args)
+            claims = followup.claimed_paths(args, threads or {}, carried or {}, thread_lines)
+            if unread := followup.unread_claims(ctx.session, ctx.run_id, claims, shown or {}):
                 # With whatever else is wrong, so that one refusal says all of it. `check` edits its argument, hence the copy.
-                return ToolResult(text="Error: " + "\n- ".join([*unread, *check(copy.deepcopy(args))]), is_error=True)
+                problems = [*unread, *check(copy.deepcopy(args)), followup.KEPT_NOTE]
+                return ToolResult(text="Error: " + "\n- ".join(problems), is_error=True)
             return inner(ctx, args)
 
         spec = dataclasses.replace(spec, handler=read_first)
+    if not_shown:
+        spec = _read_the_rest(spec, not_shown)
     spec.parameters["properties"]["findings"] = findings.findings_schema(max_findings)
     spec.parameters["required"] = [*spec.parameters["required"], "findings"]
     if reconcile_ids or carried:
@@ -350,6 +360,41 @@ def make_review_complete(
             "`findings`, each anchored to a line of the diff (one that is not is moved to the nearest line, or to the file)."
         )
     return spec
+
+
+_NOT_READ = "changed files were not in what you were shown and you have not opened them"
+
+
+def _read_the_rest(spec: ToolSpec, not_shown: frozenset[str]) -> ToolSpec:
+    """Ask once for the changed files the review never saw (too large for its message, or a later page of its diff). Only
+    once, and not on the last turn: the review ends whatever it answers, so this can neither fail a run nor hold it."""
+    from strataagent.review import followup
+
+    inner = spec.handler
+
+    def handle(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+        if str(args.get("status")) != "done":
+            return inner(ctx, args)
+        run = ctx.session.get(AgentRun, ctx.run_id)
+        if run is None or json.loads(run.state_json or "{}").get("final_turn_steered"):
+            return inner(ctx, args)
+        missed = set(not_shown)
+        for name, asked, text, failed in followup.calls_of(ctx.session, ctx.run_id):
+            if name == "Complete" and _NOT_READ in text:
+                return inner(ctx, args)
+            if not failed:
+                missed = {p for p in missed if not followup.sees(name, asked, text, p)}
+        if not missed:
+            return inner(ctx, args)
+        listed = sorted(missed)
+        more = f" and {len(listed) - 20} more" if len(listed) > 20 else ""
+        return ToolResult(
+            text=f"Error: {len(listed)} {_NOT_READ}: {', '.join(listed[:20])}{more}. Read them (FileDiff or ReadFile), then call "
+            "Complete again. If you mean to finish without them, call it again as it is and say so in `summary`.",
+            is_error=True,
+        )
+
+    return dataclasses.replace(spec, handler=handle)
 
 
 def make_report_findings(diff: ReviewDiff, *, max_findings: int | None = None) -> ToolSpec:
@@ -397,7 +442,9 @@ def review_tools(
     pictures: bool = False,
     others: siblings.Siblings | None = None,
     threads: Mapping[str, str] | None = None,
-    shown: frozenset[str] = frozenset(),
+    thread_lines: Mapping[str, int] | None = None,
+    shown: Mapping[str, frozenset[int]] | None = None,
+    not_shown: frozenset[str] = frozenset(),
 ) -> list[ToolSpec]:
     """`pictures`: the reviewer's model takes images, so ReadFile and FileDiff show them. `others`: the owner's other repositories,
     which the reading tools take with `repo`."""
@@ -422,7 +469,9 @@ def review_tools(
             carried=carried,
             max_findings=max_findings,
             threads=threads,
+            thread_lines=thread_lines,
             shown=shown,
+            not_shown=not_shown,
         )
     )
     return tools

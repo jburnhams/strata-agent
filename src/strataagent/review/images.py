@@ -6,6 +6,7 @@ otherwise the tools answer as they did."""
 
 import io
 import tempfile
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, cast
 
@@ -173,14 +174,7 @@ def with_pictures(spec: ToolSpec, ws: RepoView, *, compare: bool, says: str) -> 
             "properties": {k: {"type": "integer"} for k in ("x", "y", "width", "height")},
         },
     }
-    return ToolSpec(
-        name=spec.name,
-        aliases=spec.aliases,
-        description=f"{spec.description} {says}",
-        parameters=params,
-        handler=handle,
-        read_only=spec.read_only,
-    )
+    return replace(spec, description=f"{spec.description} {says}", parameters=params, handler=handle)
 
 
 READ_SAYS = "A picture (png, jpeg, gif, webp) is shown to you, visible for one turn: note what you see."

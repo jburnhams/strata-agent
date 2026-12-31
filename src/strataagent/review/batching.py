@@ -110,14 +110,7 @@ def _batched(
         key: {"type": "array", "items": item_schema, "description": describe},
     }
     params: dict[str, Any] = {**spec.parameters, "properties": props, "required": []}
-    return ToolSpec(
-        name=spec.name,
-        aliases=spec.aliases,
-        description=spec.description + " " + describe,
-        parameters=params,
-        handler=handle,
-        read_only=spec.read_only,
-    )
+    return replace(spec, description=spec.description + " " + describe, parameters=params, handler=handle)
 
 
 def _no_repo(
