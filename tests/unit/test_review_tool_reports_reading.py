@@ -142,4 +142,4 @@ def test_a_traceback_tells_earlier_calls_from_this_one() -> None:
     finally:
         session.close()
     assert '<this code>", line 2' in error
-    assert "<earlier call " in error
+    assert "<an earlier call>" in error

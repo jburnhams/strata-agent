@@ -446,7 +446,7 @@ def _monty_error(e: Any) -> str:
     current = re.search(r"<python-input-(\d+)>", trace)
 
     def label(m: re.Match[str]) -> str:
-        return "<this code>" if current and m[1] == current[1] else f"<earlier call {m[1]}>"
+        return "<this code>" if current and m[1] == current[1] else "<an earlier call>"
 
     lines = [ln for ln in re.sub(r"<python-input-(\d+)>", label, trace).splitlines() if ln.startswith(" ")]
     if not lines:
