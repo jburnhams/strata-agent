@@ -32,10 +32,10 @@ export GITHUB_TOKEN=...                       # read PRs; also needed to post (n
 - **Vectorisation of scanned illustrations** ([agentic-vectorisation-research-spec.md](agentic-vectorisation-research-spec.md)): a hybrid deterministic-controller + bounded-VLM harness pairing cheap vision-language models with geometric fitters and contour fallbacks. In the comparison gallery, Haiku runs open a review bound to the exact SVG digest; approve to record the artifact as pipeline output, or reject to block it (open reviews expire after seven days; API callers can request the same flow with `require_approval: true`).
 - **Lessons from the curriculum** ([docs/lessons.md](docs/lessons.md)): `strata-agent lesson-specs` turns a curriculum export into one spec per factual or conceptual skill, and `strata-agent lesson` has an author model write each lesson until the code checks, a judge that reads each claim against the programme's own passages, and a sanity reader (three different models) all pass.
 - **Listening stories** ([docs/stories.md](docs/stories.md)): an author model writes a short read-aloud story to a spec and iterates until the code checks, a blind judge (another model) and a sanity reader (a third) all pass the exact text; `strata-agent story spec.json`.
-- **Code sandbox** (`sandbox.py`): any run can be given `run_python` (a persistent REPL: state survives between calls) and `get_python_docs`, running in a sandbox (Monty, else a bubblewrap subprocess; swappable behind `Runner`, setting `sandbox_runner`), with the output handed to the task. Diagrams use it first.
+- **Code sandbox** (`sandbox.py`): any run can be given `run_python` (a persistent REPL: state survives between calls) and `get_python_docs`, running in a sandbox (by default Monty, else a bubblewrap subprocess; eryx or QuickJS by setting; swappable behind `Runner`, setting `sandbox_runner`), with the output handed to the task. Diagrams use it first.
 - **Diagrams from a brief** ([docs/diagrams.md](docs/diagrams.md)): draws a picture from a written brief (elements, labels, palette, positions, requirements) with named shapes; code checks the render, a second model judges each step.
 - **Colour still redraw** ([docs/still-redraw.md](docs/still-redraw.md)): builds a clean SVG from a video still step by step, using a second model to judge whether each edit improves the render (`strata-agent author redraw`, a kind of the authoring engine).
-- **3D models** ([docs/asset-models.md](docs/asset-models.md)): a model, fixed or with moving parts and physics, written as a program against the model kit (`modelkit/`) and built in bubblewrap (`strata-agent submit asset_model`).
+- **3D models** ([docs/asset-models.md](docs/asset-models.md)): a model, fixed or with moving parts and physics, written as a program against the model kit (`modelkit/`) and built in a Monty or eryx sandbox (`strata-agent submit asset_model`).
 
 ## Quick start
 
@@ -55,7 +55,7 @@ For hot-reload frontend development, run `./strata-agent serve` in one terminal 
 |---|---|
 | [agent-design](https://github.com/jburnhams/agent-design) | The Keel design: requirements, decisions with rejected alternatives, evaluations, and which features exist in this repo. |
 | [docs/overview.md](docs/overview.md) | The design brief: Keel Core architecture, `strata-models` seam, layout. |
-| [docs/implementation-plan.md](docs/implementation-plan.md) | Milestones (M0–M3) and what to build next, in order. |
+| [docs/implementation-plan.md](docs/implementation-plan.md) | What to build next, in order, and the milestones already done (M0–M3). |
 | [agentic-vectorisation-research-spec.md](agentic-vectorisation-research-spec.md) | First workload research review and experimental specification. |
 | [docs/review.md](docs/review.md) | Reviewing GitHub pull requests: the pipeline, the tools, the formats, posting, ReviewBench, what is not built. |
 | [docs/github-gateway.md](docs/github-gateway.md) | The shared gateway to GitHub: caching, the reserve for interactive work, who spends the allowance. |

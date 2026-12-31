@@ -2,6 +2,15 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-31: the docs say what is built and what is next
+
+Asked (the owner, 2026-12-30): reconcile this code with agent-design and plan the way forward. This is the docs half; no code changes behaviour.
+
+- `docs/implementation-plan.md`: a "Next" section ahead of the done milestones, in the order of the reconciliation.
+- `docs/agent-design-gaps.md`, `site/src/content/*.generated.json`: made again from agent-design's records, which were re-read at `ad81da2` (42 features, 33 evaluations, 51 decisions). The hand-written bullets for model sources, continuations, approval inputs, MCP events and egress were checked again and say so.
+- `site/scripts/build_data.py`: the gaps intro no longer carries a fixed "last checked" date.
+- `AGENTS.md`: the strata-python range as `pyproject.toml` has it; the "open conflict" over "completion gate" is gone, since agent-design uses the glossary's word. `README.md`: `asset_model` builds in Monty or eryx; the sandbox engines as the setting lists them. `docs/still-redraw.md`.
+
 ## 2026-12-30: a repeated reading call is not shown twice
 
 Asked (the owner, approving a change earlier held as a design decision): reviewers report making the same call again later in a run ("The identical Definition call was made twice, four turns apart").
