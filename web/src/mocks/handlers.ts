@@ -612,6 +612,8 @@ export const handlers = [
           max_seconds: null,
           overflow_stub_floor: 200,
           consecutive_error_note_threshold: 3,
+          context_restarts: 0,
+          context_high_water_tokens: null,
         },
         criteria: [],
       },
