@@ -478,3 +478,19 @@ def test_the_restart_setting_takes_zero_to_two_and_alternatives() -> None:
         settings._context_restarts("3")
     assert review_policy.ADDED_FIELDS["context_restarts"] == "0"
     assert "context_restarts=0" in " ".join(compare.arm_of(json.dumps({"context_restarts": 0})))
+
+
+def test_a_restart_starts_a_new_cache_baseline_and_a_fork_keeps_the_archived_results(
+    db_session: Session, tmp_path: Path
+) -> None:
+    first = llm.LlmResponse(
+        usage=llm.LlmUsage(tokens_in=95_000, cache_read=90_000),
+        tool_calls=[llm.LlmToolCall(id="w", name="work", arguments={})],
+    )
+    summary = llm.LlmResponse(
+        text="S", usage=llm.LlmUsage(tokens_in=93_000, cache_read=91_000)
+    )  # the old one, still cached
+    run, _, state = _drive(db_session, tmp_path, _spec(), [first, summary, _done(20_000)])
+    assert not events(db_session, run, "cache_collapse")
+    child = engine.spawn_subagent(db_session, run.id, "Look again.", mode="fork")
+    assert json.loads(child.state_json)["restart_results"] == state["restart_results"]

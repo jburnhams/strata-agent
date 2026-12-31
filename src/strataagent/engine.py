@@ -663,6 +663,7 @@ def _restart_from_summary(
     ]
     state["restarts"] = int(state.get("restarts") or 0) + 1
     state["ctx_last"] = 0
+    state["cache_established"] = 0  # the new conversation has nothing cached yet: its first reads are no collapse
     state["described_tools"] = []  # a description given with a tool's first result went with the old conversation
     state["restarted"] = {"tokens_before": before, "transcript": f"artifact://{transcript.sha256}"}
 
@@ -963,12 +964,12 @@ def spawn_subagent(
             initial_messages=messages,
             effective_system_prompt=parent_effective,
         )
-        if parent_state.get(
-            "served_by"
-        ):  # the fork carries the parent's conversation, so it stays on the model that served it
+        # The fork carries the parent's conversation: it stays on the model that served it, and a restart of it still lists
+        # the results the parent's restarts archived.
+        inherited = {key: parent_state[key] for key in ("served_by", "restart_results") if parent_state.get(key)}
+        if inherited:
             child_state: dict[str, Any] = json.loads(child.state_json)
-            child_state["served_by"] = parent_state["served_by"]
-            child.state_json = json.dumps(child_state)
+            child.state_json = json.dumps({**child_state, **inherited})
             s.commit()
         return child
 
