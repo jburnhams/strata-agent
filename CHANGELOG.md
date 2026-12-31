@@ -39,6 +39,20 @@ Asked (the owner, 2026-12-30): reconcile this code with agent-design and plan th
 - `site/scripts/build_data.py`: the gaps intro no longer carries a fixed "last checked" date.
 - `AGENTS.md`: the strata-python range as `pyproject.toml` has it; the "open conflict" over "completion gate" is gone, since agent-design uses the glossary's word. `README.md`: `asset_model` builds in Monty or eryx; the sandbox engines as the setting lists them. `docs/still-redraw.md`.
 
+## 2026-12-31: the site's snapshot date follows the regenerated records
+
+Asked (the owner, 2026-12-31): the project sites are out of date. This site's generated records dated from 2026-12-18.
+
+- `site/src/content/siteData.ts`: `SNAPSHOT_DATE` is 2026-12-31, the newest checked date in the records main now holds (42 features, 33 evaluations, 55 decisions). This branch had regenerated them from agent-design `bc10a33`; main regenerated from a later revision first, and the merge keeps main's files.
+
+## 2026-12-30: the site's first tile counts features with code
+
+Asked (the owner, 2026-12-30): reshape the public pages so a visitor sees what is there. The overview's first tile read "Keel features fully built: 0 / 29", true under agent-design's strict status and read by a skimmer as "nothing built".
+
+- `site/src/pages/OverviewPage.tsx`: the strip opens with the two-review-passes finding; the feature tile is "Designed features with code" (implemented + partial + prototype over the total), with the strict count kept in its note; the diagram's engine badge says the same. Architecture still lists every feature's strict status.
+- `site/tests/site.test.tsx`: the tile, its note, the engine badge and which of the five tiles comes first.
+- Follow-up (review): the "core built" figure counts implemented features as well as partial ones, so it does not fall when a feature is finished.
+
 ## 2026-12-30: a repeated reading call is not shown twice
 
 Asked (the owner, approving a change earlier held as a design decision): reviewers report making the same call again later in a run ("The identical Definition call was made twice, four turns apart").

@@ -18,6 +18,14 @@ const STAGE_NOTES: Record<string, string> = {
     "Outcomes feed back into merged-PR back-tests, ReviewBench imports, ReportProblem triage, and Retrospect A/B tests.",
 };
 
+// A visitor reads the first tile and stops. "0 / 29 fully built" is true under agent-design's strict
+// status (implemented = every clause of the accepted design, with a named test) and reads as
+// "nothing exists". So the count shown is features with code, the strict count stays in the note
+// and on Architecture, and the strip opens with a measured finding.
+const WITH_CODE = FEATURE_COUNTS.implemented + FEATURE_COUNTS.partial + FEATURE_COUNTS.prototype;
+// An implemented feature still has its core built, so it stays in this figure when it leaves `partial`.
+const CORE_BUILT = FEATURE_COUNTS.implemented + FEATURE_COUNTS.partial;
+
 const PLATFORM_STEPS: PipelineStep[] = [
   {
     id: "trigger",
@@ -29,7 +37,7 @@ const PLATFORM_STEPS: PipelineStep[] = [
     id: "engine",
     label: "Keel Core Engine",
     subtitle: "Resumable turns · DB leases",
-    status: { label: `${FEATURE_COUNTS.implemented}/${FEATURE_COUNTS.total} features`, tone: "info" },
+    status: { label: `${WITH_CODE}/${FEATURE_COUNTS.total} with code`, tone: "info" },
     edgeLabel: "tool / model step",
   },
   {
@@ -111,9 +119,9 @@ export function OverviewPage() {
 
       <section aria-label="Recorded snapshot figures" className="space-y-2">
         <MetricStrip label="Recorded snapshot figures">
-          <Metric label="Keel features fully built" value={`${FEATURE_COUNTS.implemented} / ${FEATURE_COUNTS.total}`} note={`${FEATURE_COUNTS.partial} partial, ${FEATURE_COUNTS.prototype} prototypes, ${FEATURE_COUNTS.notStarted} not started`} />
           <Metric label="Two review passes*" value="+10.3 pts" note="recall, 57 PRs (41.6% to 52.4%), 1.9x cost" />
           <Metric label="Diagram agent*" value="27 / 30" note="briefs met, strict fidelity 0.855" />
+          <Metric label="Designed features with code" value={`${WITH_CODE} / ${FEATURE_COUNTS.total}`} note={`${CORE_BUILT} with the core built, ${FEATURE_COUNTS.prototype} prototypes; ${FEATURE_COUNTS.implemented} yet pass every clause of the design`} />
           <Metric label="Evaluation records" value={String(EVALS.length)} note="all on the Evals page" />
           <Metric label="PR reviewer shell" value="None" note="Confined reads + unshare -rn checks" />
         </MetricStrip>

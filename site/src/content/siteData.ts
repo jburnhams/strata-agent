@@ -9,7 +9,7 @@ export const STRATA_REACT_URL = "https://github.com/jburnhams/strata-react";
 export const STRATA_VOICE_URL = "https://github.com/jburnhams/strata-voice";
 export const TAXONOMIES_URL = "https://github.com/jburnhams/taxonomies";
 
-export const SNAPSHOT_DATE = "2026-12-18";
+export const SNAPSHOT_DATE = "2026-12-31";
 
 
 /**

@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { ThemeProvider } from "strata-react";
 import { afterEach, describe, expect, it } from "vitest";
@@ -23,8 +23,20 @@ describe("strata-agent documentation site", () => {
   it("renders the overview page with snapshot metrics and findings", () => {
     renderAt("/");
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(/local-first agent platform/i);
-    const done = FEATURE_COUNTS.implemented;
-    expect(screen.getByText(`${done} / ${FEATURE_COUNTS.total}`)).toBeInTheDocument();
+    // The tile counts features with code; the strict "passes every clause" count is in its note.
+    const withCode = FEATURE_COUNTS.implemented + FEATURE_COUNTS.partial + FEATURE_COUNTS.prototype;
+    expect(screen.getByText("Designed features with code")).toBeInTheDocument();
+    expect(screen.getByText(`${withCode} / ${FEATURE_COUNTS.total}`)).toBeInTheDocument();
+    expect(screen.getByText(new RegExp(`${FEATURE_COUNTS.implemented} yet pass every clause of the design`))).toBeInTheDocument();
+    const coreBuilt = FEATURE_COUNTS.implemented + FEATURE_COUNTS.partial;
+    expect(screen.getByText(new RegExp(`^${coreBuilt} with the core built`))).toBeInTheDocument();
+    // The diagram's engine badge gives the same count as the tile.
+    expect(screen.getByText(`${withCode}/${FEATURE_COUNTS.total} with code`)).toBeInTheDocument();
+    // A measured finding opens the strip, not the status count: the first of all five tiles.
+    const strip = screen.getByRole("region", { name: "Recorded snapshot figures" });
+    const tiles = within(strip).getAllByText(/^(Two review passes\*|Diagram agent\*|Designed features with code|Evaluation records|PR reviewer shell)$/);
+    expect(tiles).toHaveLength(5);
+    expect(tiles[0]).toHaveTextContent("Two review passes");
     expect(screen.getByText(/Recent recorded evaluation findings/i)).toBeInTheDocument();
     expect(screen.getByText(/Agentic-coded repository/i)).toBeInTheDocument();
   });
