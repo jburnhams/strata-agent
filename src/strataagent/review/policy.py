@@ -264,6 +264,10 @@ def seal(rt: ReviewRuntime, data: Mapping[str, Any], *, admission: Admission) ->
 RETIRED_FIELDS = frozenset({"compaction", "context_cope", "context_cope_alts"})
 
 
+# Fields added since configurations were first frozen, with what an older one meant by leaving them out.
+ADDED_FIELDS: dict[str, Any] = {"switch_models": True}
+
+
 def restore(rt: ReviewRuntime, input_json: str | Mapping[str, Any]) -> ReviewRuntime:
     """Restore immutable behavior settings, retaining credentials, checkout root and display state."""
     raw = json.loads(input_json) if isinstance(input_json, str) else dict(input_json)
@@ -275,7 +279,7 @@ def restore(rt: ReviewRuntime, input_json: str | Mapping[str, Any]) -> ReviewRun
     raw_config = raw.get("review_config")
     if not isinstance(raw_config, dict):
         raise ValueError("Frozen review configuration must be a JSON object.")
-    config = cast(dict[str, Any], raw_config)
+    config = {**ADDED_FIELDS, **cast(dict[str, Any], raw_config)}
     required = set(_runtime_configuration(rt, assignment.profile))
     if missing := required - set(config):
         raise ValueError(f"Unsupported frozen review configuration: missing {sorted(missing)!r}")

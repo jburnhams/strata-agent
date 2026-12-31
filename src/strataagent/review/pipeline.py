@@ -156,6 +156,8 @@ class ReviewRuntime:
     sandbox_engines: list[str] = field(default_factory=list[str])
     context_limits: list[tuple[str, int]] = field(default_factory=list[tuple[str, int]])
     context_route: bool = False
+    # False for the bench, whose task names one model and whose result is read as that model's: no review there moves up the ladder.
+    switch_models: bool = True
     # The most findings one reviewer may report (`findings.MAX_FINDINGS`); None is no cap, for a benchmark that measures how many it finds.
     max_findings: int | None = findings_mod.MAX_FINDINGS
     # A pull request under the size limits whose diff is longer than this many characters is split between reviewers instead of read by one
@@ -218,9 +220,10 @@ def effort_choices_for(rt: ReviewRuntime, model: str) -> list[Literal["none", "l
 
 def context_policy_for(rt: ReviewRuntime, data: dict[str, Any]) -> engine.ContextPolicy:
     """The context policy of this pull request's reviews: its drawn model's limit and the models above it."""
-    # The models above a requested review's free group are paid ones, and a ladder does not cross tiers.
+    # The models above a free group (a requested review's, or one drawn) are paid ones, and a ladder does not cross tiers.
     model = modelshare.pick_for(rt, data)
-    return context.policy_for(model, context_limits(rt), switches=not data.get("requested_model"))
+    free = bool(data.get("requested_model")) or settings.is_free_group(model)
+    return context.policy_for(model, context_limits(rt), switches=rt.switch_models and not free)
 
 
 def context_facts(rt: ReviewRuntime, data: dict[str, Any]) -> dict[str, Any]:

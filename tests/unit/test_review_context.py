@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from strataagent import engine, llm, settings, thinking
 from strataagent.models import AgentRun, RunEvent
-from strataagent.review import choice, context, modelshare, status
+from strataagent.review import choice, context, followup, modelshare, pipeline, status
 from tests.unit.test_review_reported import new_run
 
 LIMITS = context.parse_limits(context.DEFAULT_LIMITS)
@@ -243,3 +243,32 @@ def test_a_continued_or_retried_run_keeps_the_model_it_moved_to() -> None:
     engine.carry_context(old, new)
     assert new["model_now"] == "big"
     assert new["switches"] == [{"to": "big"}]
+
+
+def test_a_follow_up_keeps_the_model_it_moved_up_to_and_another_model_gets_no_thinking(db_session: Session) -> None:
+    run = new_run(db_session)
+    messages = [{"role": "assistant", "content": "a", thinking.FIELD: {"data": "t"}, thinking.PREFIX: "h"}]
+    run.state_json = json.dumps({"messages": messages, "model_now": "big", "limit_now": 200_000, "ctx_last": 7})
+    db_session.commit()
+    same = followup.resume_start(db_session, run.id, "More.", model=run.model)
+    assert (same.state["model_now"], same.state["limit_now"], same.state["ctx_last"]) == ("big", 200_000, 7)
+    assert thinking.FIELD in same.messages[0]
+    other = followup.resume_start(db_session, run.id, "More.", model="another")
+    assert "model_now" not in other.state
+    assert thinking.FIELD not in other.messages[0]
+
+
+def test_no_review_moves_up_from_a_free_group_or_in_the_bench() -> None:
+    class Rt:
+        model = "free"
+        context_route = False
+        context_limits = LIMITS
+        switch_models = True
+
+    data = {"repo": "r", "number": 1}
+    assert pipeline.context_policy_for(Rt(), data).ladder == []  # type: ignore[arg-type]
+    rt = Rt()
+    rt.model = "claude-haiku-5-5-api"
+    assert pipeline.context_policy_for(rt, data).ladder  # type: ignore[arg-type]
+    rt.switch_models = False
+    assert pipeline.context_policy_for(rt, data).ladder == []  # type: ignore[arg-type]

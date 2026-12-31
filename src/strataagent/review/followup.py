@@ -27,6 +27,7 @@ from sqlalchemy.orm import Session
 from strata_python.contracts import ApiModel
 from strata_python.github import IssueComment, PullRequest
 
+from strataagent import engine, thinking
 from strataagent.models import AgentRun, PipelineRun, PrReview, PrReviewThread, RunEvent
 from strataagent.pipelines import StageStart
 from strataagent.review import findings as findings_mod
@@ -243,8 +244,14 @@ def resume_start(s: Session, run_id: int, message: str, *, model: str) -> StageS
     messages = [dict(m) for m in cast(list[dict[str, Any]], old.get("messages") or [])]
     messages.append({"role": "user", "content": message})
     state: dict[str, Any] = {"resumed_from": run_id}
-    if run.model == model and old.get("served_by"):
-        state["served_by"] = old["served_by"]
+    if run.model == model:
+        # Where the conversation had got to: the model it moved up to, and how large it is, so it does not go back to one it has outgrown.
+        engine.carry_context(old, state)
+        if old.get("served_by"):
+            state["served_by"] = old["served_by"]
+    else:
+        for m in messages:  # no other model can take the earlier one's thinking
+            thinking.drop(m)
     return StageStart(
         messages=messages,
         system_prompt=str(old.get("effective_system_prompt") or "") or None,

@@ -184,6 +184,7 @@ def run_bench_task(
         tool_shares=dict(tool_shares or {}),
         tool_reveal=dict(tool_reveal or {}),
         max_findings=max_findings,
+        switch_models=False,
         split_chars=split_chars,
         prose=prose,
         effort_free=effort,  # one task has one model, so the bench does not tell a free one from a paid one

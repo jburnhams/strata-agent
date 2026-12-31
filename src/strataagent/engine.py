@@ -671,9 +671,7 @@ def create_run(
     effective_system_prompt: str | None = None,
     commit: bool = True,
 ) -> AgentRun:
-    """Create a new queued `AgentRun` and emit its `run_started` event. `resend_thinking` is what the run this one carries on has on its
-    row (None, from before the column, stays None: none is sent and it is in neither half); by default it is drawn by the setting (`thinking.draw`).
-    Either way it holds for the whole run."""
+    """Create a new queued `AgentRun` and emit its `run_started` event."""
     now = datetime.datetime.now(datetime.UTC)
     if effective_system_prompt is not None:
         resolved_system_prompt = effective_system_prompt
