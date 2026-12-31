@@ -11,6 +11,7 @@ When a PR receives new commits after an earlier review completed:
 4. Deterministically enforce the one-standing-firm-reply cap per thread across all sessions, rewrite
    outbound reply text, post replies/resolutions, and persist thread state in `pr_review_threads`."""
 
+import dataclasses
 import datetime
 import hashlib
 import json
@@ -19,6 +20,7 @@ import re
 import secrets
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Literal, cast
 
 from pydantic import ValidationError
@@ -30,6 +32,7 @@ from strata_python.github import IssueComment, PullRequest
 from strataagent import engine, thinking
 from strataagent.models import AgentRun, PipelineRun, PrReview, PrReviewThread, RunEvent
 from strataagent.pipelines import StageStart
+from strataagent.repotools import clip
 from strataagent.review import findings as findings_mod
 from strataagent.review.diff import HEADER, ReviewDiff, hunks_overlapping
 from strataagent.review.envelope import SYSTEM_PROMPT
@@ -107,6 +110,8 @@ class ThreadCandidate:
     standing_firm_count: int = 0
     fingerprint: str = ""
     current_line: int | None = None  # `line` at the head; None for an outdated thread, where `line` is the original one
+    code_now: str = ""  # the head's lines around `current_line`, numbered, when the message shows them
+    now_lines: tuple[int, int] | None = None  # the first and last line of `code_now`
 
     def to_state(self) -> dict[str, Any]:
         return {
@@ -115,6 +120,7 @@ class ThreadCandidate:
             "path": self.path,
             "line": self.line,
             "current_line": self.current_line,
+            "now_lines": list(self.now_lines) if self.now_lines else None,
             "at_sha": self.at_sha,
             "root_body": self.root_body[:300],
             "kind": self.kind,
@@ -197,7 +203,8 @@ CUT_NOTE = (
 RESUME_INTRO = """<update>
 This is the pull request you reviewed above, now at a newer state. What you read earlier may no longer be true: the files, the line
 numbers and the diff you were shown are from the earlier head. Read again before you rely on any of it. Your tools now read the
-current head. `FileDiff` with `since` set to the earlier head's sha lists what changed since."""
+current head. What changed since the earlier head is in the diff below, and the code at each open thread is shown with it
+(<code_now>): read further only for what those do not show."""
 
 RETRIGGER_INTRO = """<update>
 The review above was asked for again on the same head, with nothing pushed since. Look again with fresh eyes: whatever was said
@@ -390,6 +397,33 @@ def _extract_title_from_body(body: str) -> tuple[str, str]:
     if m:
         return m.group(1), m.group(2).strip()
     return "", first[:140]
+
+
+CODE_NOW_AROUND = 12  # lines shown each side of a thread's line at the head
+CODE_NOW_MAX_CHARS = 16_000  # for all the threads of one review; a thread past it is read with a tool
+
+
+def with_code_now(root: Path, candidates: Sequence[ThreadCandidate]) -> list[ThreadCandidate]:
+    """Each thread to reconcile that still has a line at the head, with the code around it: the reviewer then need not find
+    and read every anchor again, and `Complete` counts those lines as read."""
+    out: list[ThreadCandidate] = []
+    used = 0
+    for c in candidates:
+        shown = c
+        if c.kind in ("code_changed", "replied") and c.current_line is not None:
+            file = root / c.path
+            if file.is_file() and file.resolve().is_relative_to(root.resolve()):
+                lines = file.read_text(encoding="utf-8", errors="replace").split("\n")
+                if lines and lines[-1] == "":
+                    lines.pop()
+                first = max(1, c.current_line - CODE_NOW_AROUND)
+                last = min(len(lines), c.current_line + CODE_NOW_AROUND)
+                block = "\n".join(f"{n:>6}  {clip(lines[n - 1])}" for n in range(first, last + 1))
+                if first <= c.current_line <= last and used + len(block) <= CODE_NOW_MAX_CHARS:
+                    used += len(block)
+                    shown = dataclasses.replace(c, code_now=block, now_lines=(first, last))
+        out.append(shown)
+    return out
 
 
 def classify_threads(
@@ -847,6 +881,13 @@ def unread_claims(
             else f'ReadFile path="{path}" lines="{max(1, line - 20)}-{line + 20}", or FileDiff; if the code moved, give its `line`'
         )
         out.append(f"{what}: you have not read {where} at the new head in this run. Read it ({how}), then decide.")
+    if len(out) > 1:
+        reads = [
+            {"path": path} if line is None else {"path": path, "lines": f"{max(1, line - 20)}-{line + 20}"}
+            for path, line in claims.values()
+            if (path, line) in wanted
+        ]
+        out.append(f"One call reads them all: ReadFile reads={json.dumps(reads)}")
     return out
 
 
@@ -1032,6 +1073,8 @@ def build_followup_envelope(
                 lines.append(f"<code_then>\n{c.code_then}\n</code_then>")
             if c.changed_since:
                 lines.append(f"<changed_since>\n{c.changed_since}\n</changed_since>")
+            if c.code_now:
+                lines.append(f'<code_now path="{c.path}" at="head">\n{c.code_now}\n</code_now>')
             lines.append("</thread_to_reconcile>")
             blocks.append("\n".join(lines))
         parts += [
@@ -1046,7 +1089,7 @@ def build_followup_envelope(
     if anchored:
         parts.append(
             "Before you call a thread or an earlier finding fixed (or a finding still valid), read its file at this head in this run "
-            f"(ReadFile or FileDiff), unless this message shows its new lines; Complete refuses otherwise. Files: {', '.join(anchored)}."
+            f"(ReadFile or FileDiff), unless this message shows its lines (the diff or <code_now>); Complete refuses otherwise. Files: {', '.join(anchored)}."
         )
 
     if issue_comments:

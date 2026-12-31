@@ -2,6 +2,12 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-31: a follow-up review is shown the code it is asked about
+
+Asked (the owner, 2026-12-31, "yes please" to the follow-up review reports).
+
+- `review/followup.py`, `review/pipeline.py`: each thread to reconcile that has a line at the head is sent with the code around it (`<code_now>`), and `Complete` counts it as read. A resumed review's diff counts too (it was sent, but the check ignored it). The update says the diff and code are there; a refusal for several unread places gives the one `ReadFile` call that reads them.
+
 ## 2026-12-31: switch models near the limit, never edit a sent result; the ended trials removed
 
 Asked (the owner, 2026-12-31): implement the decisions of agent-design #90, starting with these.

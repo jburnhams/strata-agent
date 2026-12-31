@@ -420,6 +420,7 @@ def follow_up_context(
             {**c, "path": repogit.renamed_to(co, prior.last_head_sha, str(c.get("path") or ""))} for c in prior.carried
         ),
     )
+    candidates = followup.with_code_now(co.path, candidates)
     to_reconcile = [c for c in candidates if c.kind in ("code_changed", "replied")]
     unchanged = scope is not None and not scope.files
     if unchanged and not to_reconcile and not prior.carried:
@@ -806,8 +807,8 @@ def review_stage(
             thread_lines = {
                 str(k): int(v["current_line"]) for k, v in to_reconcile.items() if v.get("current_line") is not None
             }
-            # A fresh, not rebased review was shown the new lines in its first message; a resumed or rebased one must read.
-            if interdiff is not None and not fu.get("resume_run_id") and not fu.get("rebased"):
+            # The run's opening message holds the new lines (a resumed review's too); after a rebase it has to read.
+            if interdiff is not None and not fu.get("rebased"):
                 # A split review's opening holds only the first page of its diff.
                 first = sc.pages[0] if sc is not None and sc.pages and len(sc.pages) > 1 else None
                 shown = {
@@ -815,6 +816,12 @@ def review_stage(
                     for f in interdiff.files
                     if f.elided is None and (first is None or f.path in first)
                 }
+        if fu is not None:
+            for tid in reconcile_ids:  # a group reviewer's own threads: the others' code was not in its message
+                v = cast(dict[str, dict[str, Any]], fu.get("reconcile_threads") or {}).get(tid) or {}
+                if span := cast(list[int] | None, v.get("now_lines")):
+                    path = str(v.get("path") or "")
+                    shown[path] = shown.get(path, frozenset()) | frozenset(range(span[0], span[1] + 1))
         tools = review_tools(
             ws,
             threads=threads,
