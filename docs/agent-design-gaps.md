@@ -87,4 +87,4 @@ These come from `spec/keel/decisions.md` §14a. Each row is a platform behaviour
 
 ## What to do next
 
-The order is in [implementation-plan.md](implementation-plan.md), "Next". In short: finish the model source gaps above, put the live workloads (review, round review, authoring) onto published templates and declared pipelines, then build memory and telemetry.
+The order is in [implementation-plan.md](implementation-plan.md), "Next", as numbered items. In short: steady the live workloads (phase 1), build the one authoring platform (phase 2), put the workloads onto published templates, triggers and sinks (phase 3), then memory and telemetry (phase 4).
