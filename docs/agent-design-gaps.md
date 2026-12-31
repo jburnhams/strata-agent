@@ -1,6 +1,6 @@
 # Gaps between strata-agent and the agent design
 
-**Short answer: no, strata-agent does not implement the whole design.** Of the 42 feature records in `agent-design`, 0 are implemented, 20 are partial, 12 are prototypes and 10 have not started (counted from the records, newest verified 2026-12-31; `site/scripts/build_data.py --gaps-doc` rewrites this paragraph and the table). The decisions section below is written by hand and is older than the table: each bullet says when it was last checked.
+**Short answer: no, strata-agent does not implement the whole design.** Of the 42 feature records in `agent-design`, 0 are implemented, 20 are partial, 12 are prototypes and 10 have not started (counted from the records, newest verified 2026-12-31; `site/scripts/build_data.py --gaps-doc` rewrites this paragraph and the table). The decisions section below is written by hand and is older than the table: a bullet that names a check date was re-read then, and the others are carried from the pass of 2026-12-06.
 
 - Source: `jburnhams/agent-design`, `data/implementation/FEAT-*.yaml` (status, evidence and the notes behind each "not found").
 - Design text: `spec/keel/` and the decision log in `spec/keel/decisions.md` §14a.
@@ -80,7 +80,7 @@ These come from `spec/keel/decisions.md` §14a. Each row is a platform behaviour
 
 ## Not verified
 
-- Most of the decision log was not checked row by row against the code. The bullets above are the rows that name a strata-agent behaviour.
+- Most of the decision log was not checked row by row against the code. The bullets above are the rows that name a strata-agent behaviour. Bullets without a check date were last read on 2026-12-06.
 - The feature records were re-read at `ad81da2` on 2026-12-31 by search and change history, not by running the code. Each record's `verified_by` says what was read.
 - Telemetry, views, the query DSL and memory stores are adopted design with no code here (FEAT-TELEMETRY, FEAT-VIEWS, FEAT-QUERY-DSL, FEAT-MEMORY-STORES).
 - Evaluation: the design's rule is that a feature is only "confirmed" with a controlled evaluation. Every feature here is `untested` or `exploratory`, so the table above overstates confidence even where code exists.

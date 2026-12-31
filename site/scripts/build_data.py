@@ -216,7 +216,7 @@ def write_gaps_doc(path: Path, features: Path) -> None:
         f"**Short answer: no, strata-agent does not implement the whole design.** Of the {len(rows)} feature records in `agent-design`, "
         f"{count['implemented']} are implemented, {count['partial']} are partial, {count['prototype']} are prototypes and {count['not-started']} have not started "
         f"(counted from the records, newest verified {newest}; `site/scripts/build_data.py --gaps-doc` rewrites this paragraph and the table). "
-        "The decisions section below is written by hand and is older than the table: each bullet says when it was last checked.\n\n"
+        "The decisions section below is written by hand and is older than the table: a bullet that names a check date was re-read then, and the others are carried from the pass of 2026-12-06.\n\n"
     )
     start = text.index("## Feature status")
     end = text.index("## Decisions that depend on missing features")
