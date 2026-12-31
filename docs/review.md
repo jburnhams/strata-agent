@@ -90,7 +90,7 @@ A review that fails on something outside it (strata-models or a provider down, a
 
 ## Findings and the completion gate
 
-A finding is `path`, `line`, optional `end_line`, `severity` (blocker, major, minor), `category`, `title`, `body`, `evidence`, `confidence`, optional `suggestion`. `Complete(done)` is refused (and the model told why) unless `findings` is present, at most 15, each well formed, in a changed file and not a duplicate. A line the diff does not show is not refused (2026-12-28): it moves to the nearest shown line within 5 (the body says the real one), else the finding goes on the file, and a range end that cannot be posted is dropped. On a follow-up a non-blocker outside the delta is kept in the outcome as `out_of_scope` and not posted. This is the design's completion check; this repository says completion gate (see the open conflict in `AGENTS.md`).
+A finding is `path`, `line`, optional `end_line`, `severity` (blocker, major, minor), `category`, `title`, `body`, `evidence`, `confidence`, optional `suggestion`. `Complete(done)` is refused (and the model told why) unless `findings` is present, at most 15, each well formed, in a changed file and not a duplicate. A line the diff does not show is not refused (2026-12-28): it moves to the nearest shown line within 5 (the body says the real one), else the finding goes on the file, and a range end that cannot be posted is dropped. On a follow-up a non-blocker outside the delta is kept in the outcome as `out_of_scope` and not posted. This is the design's completion gate (`completion.checks` in its schema).
 
 ## Posting
 

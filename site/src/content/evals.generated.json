@@ -1,5 +1,267 @@
 [
  {
+  "id": "EVAL-ACP-SOURCE-OBSERVED",
+  "area": "other",
+  "title": "Live reviews by one model family found as much through an outside harness as through the gateway, in fewer turns (observational)",
+  "headline": "On the owner's live code reviews, Haiku reached through Claude Code over ACP recorded 1.21 findings a review over 580 reviews (2026-12-24 to 2026-12-30) and Haiku reached through the model gateway 1.20 over 414 (2026-12-17 to 2026-12-23); 1.01 and 1.03 of those were posted. The ACP reviews took 3.5 turns against 5.7. The two sets are different weeks and different pull requests, nothing was drawn, and a finding is counted, not judged.",
+  "status": "executed",
+  "maturity": "exploratory",
+  "run_date": "2026-12-30",
+  "hypothesis": "HYP-ACP-SOURCE-PARITY",
+  "dataset": "every live review of the owner's pull requests recorded between 2026-12-17 and 2026-12-30 whose review stage was served by Haiku, by either source",
+  "n": 994,
+  "split": "not drawn: the gateway served the first week and the outside harness the second, as the configuration changed",
+  "model": "Haiku 5.5: claude-haiku-5-5 through the gateway, claude-code/haiku through Claude Code over ACP",
+  "arms": [
+   "gateway",
+   "harness_claude_code"
+  ],
+  "intervention": "The same review pipeline, prompt and tools. In the harness arm the model turns come from Claude Code started with no tools of its own, the reviewer's tools offered over MCP and the reviewer's system prompt in place of its own; in the gateway arm they are plain model calls. Other settings (effort, tool shares, the four abilities on a 25 percent share from 2026-12-28) changed over the fortnight and are not held equal.",
+  "results": [
+   {
+    "metric": "findings_per_review",
+    "unit": "findings recorded per review, mean",
+    "direction": "higher",
+    "values": {
+     "gateway": 1.2,
+     "harness_claude_code": 1.21
+    },
+    "derived": "gateway n=414, harness n=580. Findings posted per review: 1.03 and 1.01. Reviews recorded done: 397 of 414 and 562 of 580 (calculated from the status counts: failed 3 and 2, stale 14 and 9, skipped 0 and 7)."
+   },
+   {
+    "metric": "turns_per_review",
+    "unit": "turns, mean",
+    "direction": "lower",
+    "values": {
+     "gateway": 5.7,
+     "harness_claude_code": 3.5
+    },
+    "derived": "A turn is whatever tool calls arrive together; the outside harness batches calls differently and runs model requests of its own inside a turn, so turns are not like for like. Tokens read per review (input plus cache read), thousands: 449 and 291; tokens written, thousands: 17.0 and 7.8."
+   }
+  ],
+  "failures": "",
+  "limitations": [
+   "Observational: the arms are successive weeks with different pull requests, repositories active and settings; a difference or its absence may be the week, not the source.",
+   "Findings are counted as recorded and posted. Whether they were right, or acted on, was not read; acted-on data for these weeks is not mature.",
+   "One model family, one outside harness, one workload. Antigravity, Codex and OpenCode, and the authoring kinds, are not covered.",
+   "The harness arm has no money cost and its list cost is not recorded, so the arms cannot be set at matched spend.",
+   "One reading of a live database by an AI assistant; the queries are not in a repository."
+  ],
+  "reproducibility": "Group rd_review_runs by the model of the review stage's run (runs.resolved_model, else runs.model) for rows created from 2026-12-17 to 2026-12-30, in the owner's deployed database; the table definitions are in strata-agent at the origin revision."
+ },
+ {
+  "id": "EVAL-DIAGRAM-AUTHORING-CORPUS",
+  "area": "drawing",
+  "title": "On 30 briefs drawn twice, shared SVG authoring finished more of the hard ones and was slightly less faithful on the easy ones",
+  "headline": "Shared authoring met 59 of 60 runs against 53 of 60 for the legacy loop. Mean fidelity was 0.8505 against 0.8174, but the median paired difference was -0.0083 and the bootstrap interval of the mean difference includes zero (-0.0236 to +0.1054). The gain is on the hardest tier; tiers 1 to 3 slightly favour the legacy loop.",
+  "status": "executed",
+  "maturity": "exploratory",
+  "run_date": "2026-12-21",
+  "hypothesis": "HYP-AUTHORING-PARITY",
+  "dataset": "the 30 public diagram briefs of strata-agent, five tiers of difficulty",
+  "n": 60,
+  "split": "two runs per brief per arm (120 runs, 60 per arm), alternated within each brief",
+  "model": "author `free:muse-ember-1.1-api`; reviewing judge and fidelity scorer `free:nemotron-3.5-super-vl-free-opencode`; no paid model calls",
+  "arms": [
+   "original `svg:direct_xml` harness",
+   "shared authoring `DIAGRAM_SVG`, named `author_svg` in the comparison"
+  ],
+  "intervention": "The same briefs, prompt, font, models and budgets run through the legacy loop and the shared authoring lifecycle. The tool surface and reviewing lifecycle changed together.",
+  "results": [
+   {
+    "metric": "briefs_met",
+    "unit": "runs out of 60 completed with no code problems",
+    "direction": "higher",
+    "values": {
+     "legacy_svg_direct_xml": 53,
+     "shared_author_svg": 59
+    }
+   },
+   {
+    "metric": "mean_strict_fidelity",
+    "unit": "model-scored fidelity (0 to 1), every planned run counted, zero where no valid drawing existed",
+    "direction": "higher",
+    "values": {
+     "legacy_svg_direct_xml": 0.8174,
+     "shared_author_svg": 0.8505
+    }
+   },
+   {
+    "metric": "median_strict_fidelity",
+    "unit": "model-scored fidelity (0 to 1)",
+    "direction": "higher",
+    "values": {
+     "legacy_svg_direct_xml": 0.8633,
+     "shared_author_svg": 0.8469
+    }
+   },
+   {
+    "metric": "universal_quality",
+    "unit": "universal-checks quality (0 to 1)",
+    "direction": "higher",
+    "values": {
+     "legacy_svg_direct_xml": 0.9372,
+     "shared_author_svg": 0.8182
+    }
+   },
+   {
+    "metric": "mean_fidelity_tier_5",
+    "unit": "model-scored fidelity (0 to 1), 12 pairs on the hardest briefs",
+    "direction": "higher",
+    "values": {
+     "legacy_svg_direct_xml": 0.5964,
+     "shared_author_svg": 0.7781
+    }
+   },
+   {
+    "metric": "author_turns",
+    "unit": "mean turns of the authoring run",
+    "direction": "lower",
+    "values": {
+     "legacy_svg_direct_xml": 6.917,
+     "shared_author_svg": 4.9
+    }
+   },
+   {
+    "metric": "run_tree_tokens",
+    "unit": "mean tokens over the author and child runs, excluding scoring",
+    "direction": "lower",
+    "values": {
+     "legacy_svg_direct_xml": 104438,
+     "shared_author_svg": 90646
+    }
+   },
+   {
+    "metric": "list_cost_usd",
+    "unit": "mean USD at list price per run, excluding scoring ($0 charged)",
+    "direction": "lower",
+    "values": {
+     "legacy_svg_direct_xml": 0.011668,
+     "shared_author_svg": 0.011658
+    }
+   }
+  ],
+  "failures": "Four legacy runs ended with no valid SVG and count as zero fidelity; two more used up their turns with an unapproved fallback; one legacy run blocked on judge timeouts. One shared run blocked when its judge stopped without an ending. None was recorded as stalled.",
+  "limitations": [
+   "Fidelity is one free model's score against each brief's checks, not a person's judgement; 14 pairs favour shared authoring by at least 0.05 and 18 favour the legacy loop.",
+   "Universal quality was lower for shared authoring and is not explained by the record.",
+   "Prompt surface, tools and reviewing lifecycle changed together, so no effect is attributed to the shared lifecycle alone.",
+   "Eleven fidelity scores were missing at first and were scored afterwards by the same free scorer; the repeat labels of two shared runs are not certain, which does not change the arm or tier means.",
+   "Free-group model aliases are not frozen weights, and wall time mostly shows the free queues."
+  ],
+  "reproducibility": "`strata-agent diagram-arms` over the public briefs with `--arms svg:direct_xml,author_svg --runs 2 --parallel 2 --max-turns 20 --experiment authoring-corpus-parity-20261221`; `diagram-report` reads the stored runs back without calling a model."
+ },
+ {
+  "id": "EVAL-DIAGRAM-AUTHORING-PARITY-SMOKE",
+  "area": "drawing",
+  "title": "Legacy and shared SVG authoring both meet one smoke brief",
+  "headline": "On one hen/barn brief with one run per arm, both legacy `svg:direct_xml` and shared `author_svg` finished `done` with no code problems in 3 author turns. Fidelity was 0.8700 against 0.8467, whole-tree tokens 20,152 against 26,103, and list cost $0.002964 against $0.003422. This is an n=1 smoke of mechanism and readback, not a parity or quality win.",
+  "status": "executed",
+  "maturity": "exploratory",
+  "run_date": "2026-12-20",
+  "hypothesis": "HYP-AUTHORING-PARITY",
+  "dataset": "strata-agent docs/diagram-briefs/hen-and-barn.json, A hen beside a barn; one valid drawing and render read back per arm",
+  "n": 2,
+  "split": "one run per arm on the same brief, concurrent (`--parallel 2`); a different prompt/tool surface accompanies the different lifecycle, so this is a path comparison rather than isolation of one prompt or tool change",
+  "model": "configured author `free:muse-ember-1.1-api`; reviewing judge and strict fidelity scorer `free:nemotron-3.5-super-vl-free-opencode`; no paid model calls",
+  "arms": [
+   "original `svg:direct_xml` harness",
+   "shared authoring `DIAGRAM_SVG`, named `author_svg` in the comparison"
+  ],
+  "intervention": "The same brief, configured models, custom-font resolution, answer/input limits and fidelity/cost accounting run through the legacy loop and the shared candidate ledger; `diagram-report` and final rereads use stored candidates and ledger results without repeating author or judge calls.",
+  "results": [
+   {
+    "metric": "briefs_met",
+    "unit": "briefs met out of 1 in each arm (status done, with a judge-approved drawing that passed the brief's code checks, and no stall)",
+    "direction": "higher",
+    "values": {
+     "legacy_svg_direct_xml": 1,
+     "shared_author_svg": 1
+    }
+   },
+   {
+    "metric": "strict_fidelity",
+    "unit": "model-scored fidelity against the brief's checks (0 to 1)",
+    "direction": "higher",
+    "values": {
+     "legacy_svg_direct_xml": 0.87,
+     "shared_author_svg": 0.8467
+    }
+   },
+   {
+    "metric": "universal_quality",
+    "unit": "universal-checks quality (0 to 1)",
+    "direction": "higher",
+    "values": {
+     "legacy_svg_direct_xml": 1.0,
+     "shared_author_svg": 1.0
+    }
+   },
+   {
+    "metric": "run_tree_tokens",
+    "unit": "tokens over the author and all child runs including judging, excluding fidelity scoring",
+    "direction": "lower",
+    "values": {
+     "legacy_svg_direct_xml": 20152,
+     "shared_author_svg": 26103
+    }
+   },
+   {
+    "metric": "run_tree_steps",
+    "unit": "agent steps over the run tree",
+    "direction": "lower",
+    "values": {
+     "legacy_svg_direct_xml": 4,
+     "shared_author_svg": 5
+    }
+   },
+   {
+    "metric": "run_tree_tool_calls",
+    "unit": "tool calls over the run tree",
+    "direction": "lower",
+    "values": {
+     "legacy_svg_direct_xml": 5,
+     "shared_author_svg": 6
+    }
+   },
+   {
+    "metric": "list_cost_usd",
+    "unit": "USD at list price over the run tree excluding fidelity scoring ($0 charged for both)",
+    "direction": "lower",
+    "values": {
+     "legacy_svg_direct_xml": 0.002964,
+     "shared_author_svg": 0.003422
+    }
+   },
+   {
+    "metric": "author_turns",
+    "unit": "turns of the authoring run",
+    "direction": "lower",
+    "values": {
+     "legacy_svg_direct_xml": 3,
+     "shared_author_svg": 3
+    }
+   },
+   {
+    "metric": "wall_seconds",
+    "unit": "seconds over the run tree while both arms ran concurrently",
+    "direction": "lower",
+    "values": {
+     "legacy_svg_direct_xml": 59.6,
+     "shared_author_svg": 63.4
+    }
+   }
+  ],
+  "failures": "None: both runs finished done and met the brief, with one judge verdict each and no code problems. Both charged $0; the list price is retained so free-group comparisons have a cost axis. There was no repeated-complaint or unapproved-fallback live case in this smoke.",
+  "limitations": [
+   "One easy brief with one run per arm cannot rank quality, utility or cost; a repeated corpus comparison is required before migration or retirement decisions.",
+   "The legacy and shared arms use their real prompts/tool surfaces and lifecycles, so observed differences are path observations, not an isolated causal effect of the shared candidate ledger.",
+   "The free judge/scorer is queued behind other jobs and the arms ran concurrently; the wall-clock values are descriptive only. Fidelity is a model's score, not blind human judging.",
+   "The two drawings are valid but different; equal acceptance does not imply output identity or broad parity. No live restart or stalled case was exercised."
+  ],
+  "reproducibility": "The table is published in strata-agent docs/progress.md at the pinned revision. Against the retained private run store, `strata-agent diagram-report --experiment authoring-parity-smoke` prints both rows and `artifacts.read_bytes` returns the SVG and PNG output. Raw `rows.json` and that isolated SQLite/artifact store are kept with the owner evaluation artifacts; the public command is `uv run strata-agent diagram-arms docs/diagram-briefs/hen-and-barn.json --arms svg:direct_xml,author_svg --runs 1 --parallel 2 --max-turns 20 --experiment authoring-parity-smoke` with an isolated HOME and the configured free models."
+ },
+ {
   "id": "EVAL-DIAGRAM-LAYOUT-START",
   "area": "drawing",
   "title": "Giving the diagram author a plan first (a layout sketch, a specialist's drawing of the layout, an overview in the brief, or a layout taken from its own finished drawing) did not beat the author starting from a blank picture",

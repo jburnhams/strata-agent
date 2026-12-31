@@ -1,5 +1,41 @@
 # Implementation plan
 
+What to build next, in order, then what is done. The order comes from reconciling this code with [agent-design](https://github.com/jburnhams/agent-design) on 2026-12-31; the feature-by-feature status is in [agent-design-gaps.md](agent-design-gaps.md). Each item names the design text it implements. A step that changes behaviour the design does not describe starts with a change to the design.
+
+## Next
+
+### 1. The live workloads (code review, round review, authoring)
+
+- [ ] **Model sources** (`spec/keel/run-spec.md` §3f): record a list cost for each turn served over ACP; write a `conversation_restart` event when a conversation is restarted from its transcript; report a run that has waited on a spent plan as stranded; `on_unavailable` of `wait`, `gateway` or `fail` for each group; read `model.requires` and `model.sources` and refuse a run no source can serve; enforce R23 (a limit that needs no price); a report of outcomes by source for one model family, and a per-subject draw between sources.
+- [ ] **Gaps the reconciliation review found in built code**: a job handle is stored after the gateway answers, so a worker that stops in between loses the job (`spec/keel/triggers-and-runs.md` §10b asks for a submission key the run already holds); `RunCode` is offered on a host that can make the namespaces but not the resource scope, without memory, process and CPU limits (`spec/review.md` §2b); no `outbound_rewrite` event is written; the impact report compares a note by file kind across pull requests that could never show it; the run contract's `urgent` priority does not exist here.
+- [ ] **Authoring completion**: find why most round template runs end blocked, cancelled or out of budget, from the stored runs, before adding more kinds.
+- [ ] **A reading of each drawn review ability** (data queries, locked dependencies, the run box, pictures, sibling repositories, notes by file kind, findings-weighted draws) on live reviews, and keep or drop each.
+- [ ] **Second-model check of findings** on a share of reviews (`spec/review.md` §3a): not started.
+- [ ] **Person verdicts**: one path for a person's approve, edit or reject of an authored artifact. Today it is its own endpoint; the design's gates are unused.
+- [ ] **Retire redundant task-only authoring loops after matched checks**: text entry points and the original diagram harness stay while outcomes and costs are compared. The repeated 30-brief SVG-source comparison is complete (60 run pairs): shared completed 59/60 vs legacy 53/60, with mean strict fidelity 0.8505 vs 0.8174 but a -0.0083 median paired difference. Its hard-tier completion advantage is concentrated in legacy XML failures and is not attribution of a lifecycle-only effect. The documented frozen cohort and limits in `docs/progress.md`, not this checklist, hold the results. No diagram loop retires yet; remaining text kinds need their own matched comparisons. The old redraw harness is already retired upstream (#186).
+
+### 2. Onto the platform
+
+- [ ] **Published templates** for review, round review and each authoring kind. Today every workload builds its run specification in code and the templates table is empty.
+- [ ] **Declared pipelines** for the authoring kinds, which run through the authoring runner.
+- [ ] **A `Deployment` resource** holding tiers, their models and their harness members, in place of the settings strings.
+- [ ] **Declared triggers** for the runs other applications start over the API.
+- [ ] **Pipeline controls**: expose registered pipeline definitions and retry controls through the API. Template retry defaults and budget multipliers remain open.
+- [ ] **Template rules**: a published version cannot change; a shared base template; params binding (R4).
+- [ ] **Outbound text as a harness check** on every rendered body, not a function the GitHub code calls.
+- [ ] **Egress grants** of host, methods and paths, with an `egress_refused` event.
+
+### 3. Memory and telemetry
+
+- [ ] **Memory stores** (`spec/keel/memory.md` §16), starting with a run store and its four tools. The feedback tools and the after-run analysis are the older, smaller design.
+- [ ] **Telemetry** (`spec/keel/telemetry.md` §17), starting with the pinned mapping and one export.
+
+### 4. Later
+
+Delegations and on-behalf-of, views, the query DSL, skills and events from MCP servers, sub-agent workspace modes, and the Forge and Lens products. None is started here.
+
+## Done
+
 - [x] **M0 rename & bootstrap**: rename `python-app-template` -> `strata-agent` (`src/strataagent/`, `./strata-agent`, `STRATA_AGENT_*`, `strataagent` DB schema), record the Keel Core + `strata-models` + vectorisation brief in `docs/overview.md` and `docs/implementation-plan.md`, keep full CI gate green.
 - [x] **M1 `strata-models` chat & batch seam** (in `strata-models`): extended `claude-api` (`runtimes/claude.py`, `runtimes/cloud.py`, `models.toml`) to accept multi-turn `messages`, vision data-URI blocks, `tools`, `tool_choice`, and `cache_control` sharing both direct calls and `batches.py`; exposed OpenAI-compatible `POST /v1/chat/completions` for `priority="high"` and wired `strata-agent`'s `StrataModelsClient.submit_async` to `POST /api/jobs/bulk` for `priority="normal"|"low"` batch waves.
 - [x] **M2 Keel Core backend & UI** (in `strata-agent`):
@@ -20,5 +56,3 @@
 - [x] **Authoring mechanisms across all SVG agent work** (2026-12-20): atomic revision/candidate lineage, selected tool groups, deterministic baseline starters, `same` and repeated-complaint recovery, region/proposal replay and existing corpus approvals, with strict typing and paired tests on a real fitted candidate. No multi-corpus quality claim follows from code sharing.
 - [x] **Unify vector execution on authoring**: the private synchronous legacy driver is retired after matching its fitted SVG, foreground IoU and segment count against authoring, and checking rollback, delegation and approval recovery on both paths. Historical vector runs retain their established rebuild and approval interfaces.
 - [x] **Crash-safe domain finalization**: `runner.py` commits `finalizing` before a domain finalizer and only then commits the terminal authoring status. `agent_harness.py` treats a gate tied to the exact originating run/pipeline as proof of its existing recording, so worker recovery doesn't reopen human approval or duplicate a vector result.
-- [ ] **Retire redundant task-only authoring loops after matched checks**: text entry points and the original diagram harness stay while outcomes and costs are compared. The repeated 30-brief SVG-source comparison is complete (60 run pairs): shared completed 59/60 vs legacy 53/60, with mean strict fidelity 0.8505 vs 0.8174 but a -0.0083 median paired difference. Its hard-tier completion advantage is concentrated in legacy XML failures and is not attribution of a lifecycle-only effect. The documented frozen cohort and limits in `docs/progress.md`, not this checklist, hold the results. No diagram loop retires yet; remaining text kinds need their own matched comparisons. The old redraw harness is already retired upstream (#186).
-- [ ] **Pipeline controls**: expose registered pipeline definitions and retry controls through the API. Template retry defaults and budget multipliers remain open.
