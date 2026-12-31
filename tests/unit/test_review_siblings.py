@@ -61,6 +61,17 @@ def test_a_sibling_is_listed_searched_and_read(tmp_path: Path, remote: tuple[Pat
     assert len(list((tmp_path / "cache").iterdir())) == 1
 
 
+def test_a_name_without_the_family_prefix_is_found(
+    tmp_path: Path, remote: tuple[Path, str], db_session: Session
+) -> None:
+    sources = make(tmp_path, remote, private={"me/strata-api": False, "me/strata-web": False})
+    sources.repo = "me/strata-web"
+    out = call(sources, db_session, repo="api")
+    assert "app.py" in out.text
+    assert "me/strata-api@" in out.text
+    assert "me/nothing cannot be read" in call(sources, db_session, repo="nothing").text
+
+
 def test_a_private_sibling_is_read_only_into_a_private_review(
     tmp_path: Path, remote: tuple[Path, str], db_session: Session
 ) -> None:

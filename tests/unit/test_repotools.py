@@ -146,6 +146,9 @@ def test_list_files_with_a_pattern_finds_files_in_every_folder(view: repotools.R
     assert "app.py" in call(spec, db_session, pattern="*.py", path="./src/").text  # any spelling of the folder
     assert "src/app.py" not in call(spec, db_session, pattern="*.py").text  # `*` stays in one folder
     assert "src/app.py" in call(spec, db_session, pattern="  **/*.py  ").text  # padding is ignored
+    folder = call(spec, db_session, pattern="**/*sr*").text  # no file is named so: the folder's files
+    assert "src/app.py" in folder
+    assert "in folders that match" in folder
     none = call(spec, db_session, pattern="**/*.nope")
     assert not none.is_error
     assert "No file matches" in none.text

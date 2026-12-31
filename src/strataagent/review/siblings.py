@@ -83,7 +83,17 @@ class Siblings:
         if (name, ref) in self._views:
             return self._views[name, ref]
         slug = f"{owner}/{name}"
-        info = self._info(slug)
+        try:
+            info = self._info(slug)
+        except Unavailable as e:  # `listory` for `strata-listory`: the reviewed repository's own prefix
+            prefix, dash, _ = mine.partition("-")
+            if not dash or name.startswith(f"{prefix}-"):
+                raise
+            longer = f"{prefix}-{name}"
+            try:
+                return self.view(longer, ref)
+            except Unavailable:
+                raise e from None
         private = info.get("private") is not False
         # GitHub redirects a renamed or transferred repository, so a listed name is only trusted when it is still the one that answers.
         listed = str(info.get("full_name") or "").lower() == slug.lower() and slug.lower() in {

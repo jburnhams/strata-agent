@@ -1357,6 +1357,15 @@ def find_files(ws: RepoView, pattern: str, raw: str, rev: str = "HEAD") -> ToolR
                 rows.append(f"{name}  ({parts[3]} bytes)")
         if rows:
             note = f"[no exact match for {pattern}; these match ignoring case, `-` and `_`]\n"
+    if not rows:  # `**/*name*` for a paper or package kept in a folder of that name: the files under matching folders
+        for line in listing.split("\n"):
+            meta, _, name = line.partition("\t")
+            parts = meta.split()
+            folders = (name.removeprefix(folder + "/") if folder else name).split("/")[:-1]
+            if len(parts) >= 4 and any(rx.match("/".join(folders[: i + 1])) for i in range(len(folders))):
+                rows.append(f"{name}  ({parts[3]} bytes)")
+        if rows:
+            note = f"[no file name matches {pattern}; these are in folders that match it]\n"
     if not rows:
         return ToolResult(text=f"No file matches {pattern} at {rev[:8] if rev != 'HEAD' else ws.co.head_sha[:8]}.")
     more = len(rows) - MAX_FOUND

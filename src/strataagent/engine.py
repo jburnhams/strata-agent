@@ -51,6 +51,9 @@ DRIVEN_AT = "driven_at"  # run state: when a driver first took the run up (`max_
 MCP_SNAPSHOTS_KEY = "mcp_tool_snapshots"
 # Longest tool answer copied into a `tool_result` event.
 TOOL_TEXT_EVENT_CHARS = 2000
+# Tools whose answer says which lines were shown: the event also keeps a clipped answer whole (`read_text`), for the
+# follow-up review's read check (`review.followup.calls_of`).
+SHOWING_TOOLS = frozenset({"ReadFile", "FileDiff", "DiffPage", "Grep"})
 
 
 class RunBudgets(ApiModel):
@@ -1346,6 +1349,11 @@ def _apply_tool_calls(
                 # What the model was told, clipped: without it the ledger shows that a tool ran but not what it
                 # answered, and a trace cannot explain the next decision (the full text stays in the run state).
                 "text": res.text if len(res.text) <= TOOL_TEXT_EVENT_CHARS else res.text[:TOOL_TEXT_EVENT_CHARS] + "…",
+                **(
+                    {"read_text": res.text}
+                    if tc.name in SHOWING_TOOLS and not res.is_error and len(res.text) > TOOL_TEXT_EVENT_CHARS
+                    else {}
+                ),
             },
         )
         state["messages"].append({"role": "tool", "tool_call_id": tc.id, "content": res.text})
