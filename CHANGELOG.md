@@ -2,6 +2,14 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-31: a long read's later ranges count as read
+
+Asked (the owner, 2026-12-31, "continue" on the problem reports).
+
+- `engine.py`, `review/followup.py`: the `tool_result` event of `ReadFile`, `FileDiff`, `DiffPage` and `Grep` also keeps a clipped answer whole (`read_text`). The follow-up read check saw only the first 2,000 characters, so it refused lines that had been read.
+- `repotools.py`: `ListFiles` with a `pattern` no file name matches lists the files in folders that match it.
+- `review/siblings.py`: `repo: "listory"` reads `strata-listory` when reviewing a `strata-*` repository.
+
 ## 2026-12-31: more faults reported against the review tools
 
 Asked (the owner, 2026-12-31): fix the next batch of problem reports, lenient where intent is clear, else a clear error.

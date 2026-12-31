@@ -264,3 +264,24 @@ def test_dependency_takes_the_usual_spellings_and_searches_wider(tmp_path: Path,
     assert "`pattern` instead" in ask(name="demo", symbol="zzz_absent").text
     assert "did you mean demo" in ask(name="dmeo").text
     assert "pinned for python" in ask(name="demo", ecosystem="npm").text
+
+
+def test_a_later_range_of_a_long_read_counts_as_read(
+    ws: tools.ReviewWorkspace, db_session: Session, tmp_path: Path
+) -> None:
+    # The `tool_result` event clips a long answer; the second range's header is past the clip.
+    (ws.co.path / "src/app.py").write_text("".join(f"line_{n} = '{'x' * 80}'\n" for n in range(1, 201)))
+    group = ToolGroup(
+        tools.review_tools(ws, reconcile_ids=("T1",), threads={"T1": "src/app.py"}, thread_lines={"T1": 150})
+    )
+    update = [{"thread_id": "T1", "action": "resolve_fixed", "reply": "it is guarded now"}]
+    client = FakeLlm(
+        [
+            turn("ReadFile", {"path": "src/app.py", "lines": "1-60,140-160"}, "a"),
+            turn("Complete", {"status": "done", "summary": "fixed", "findings": [], "thread_updates": update}, "b"),
+        ]
+    )
+    answers, outcome, status = drive(db_session, tmp_path, group, client)
+    assert len(answers[0]) > 2000
+    assert status == "done", answers[1]
+    assert outcome["thread_updates"] == update

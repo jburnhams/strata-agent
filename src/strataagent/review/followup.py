@@ -810,7 +810,8 @@ def calls_of(s: Session, run_id: int) -> list[tuple[str, dict[str, Any], str, bo
             asked[str(payload.get("id"))] = cast(dict[str, Any], payload.get("arguments") or {})
         else:
             args = asked.get(str(payload.get("id")), {})
-            out.append((str(payload.get("name")), args, str(payload.get("text") or ""), bool(payload.get("is_error"))))
+            text = str(payload.get("read_text") or payload.get("text") or "")
+            out.append((str(payload.get("name")), args, text, bool(payload.get("is_error"))))
     return out
 
 
