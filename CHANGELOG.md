@@ -2,6 +2,14 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-31: the site's records regenerated from agent-design
+
+Asked (the owner, 2026-12-31): the project sites are out of date. This site's generated records dated from 2026-12-18.
+
+- `site/src/content/evals.generated.json`, `features.generated.json`, `decisions.generated.json`: rewritten by `site/scripts/build_data.py --records --features --decisions --gaps-doc` from agent-design at `bc10a33` (2026-12-29): 32 evaluation records (were 30), 35 features (were 29: 18 partial, 12 prototypes, 5 not started), 50 decisions (were 36). The drawing data and gallery are untouched (no experiment folder or database here).
+- `docs/agent-design-gaps.md`: its counted paragraph and table, rewritten by the same run.
+- `site/src/content/siteData.ts`: `SNAPSHOT_DATE` is 2026-12-29, the date of that revision.
+
 ## 2026-12-30: the site's first tile counts features with code
 
 Asked (the owner, 2026-12-30): reshape the public pages so a visitor sees what is there. The overview's first tile read "Keel features fully built: 0 / 29", true under agent-design's strict status and read by a skimmer as "nothing built".
