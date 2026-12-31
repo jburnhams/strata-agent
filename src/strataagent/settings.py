@@ -47,6 +47,9 @@
                       recorded as `sandbox_engine`); empty uses `sandbox_runner`
   review_context_limits  `model=tokens` pairs: the context each review model is trusted with (a policy, not its window). Default `small-fast=100000,claude-haiku-5-5-api=100000,glm-5.3-opencode-go-api=150000,small=200000`;
                       a model not named has 150000. As a review nears its model's limit it moves to the next model up these limits (never for a requested review).
+  review_context_restarts  how many times a review may carry on in a new conversation from a summary once it nears the limit of the largest model it
+                      can switch to (0, 1 or 2; 0 gives it its final turn instead). Default `0|1`: alternatives are drawn once per pull request and recorded, so the
+                      restart is read against ending at the limit (docs/review.md).
   review_context_route  `true` scales each review_model alternative's chance by how likely the pull request's review is to stay under that model's limit (lines and files changed predict it
                       weakly: it shifts the draw, it does not choose); `false` (default) draws with equal chance.
   review_post         `true` posts reviews to GitHub; `false` (default) records them without posting (a dry run).
@@ -162,6 +165,16 @@ def _max_comments(value: str) -> str:
     if not 1 <= n <= 100:
         raise ValueError(f"review_max_comments is a whole number from 1 to 100, or none, not {value!r}")
     return str(n)
+
+
+def _context_restarts(value: str) -> str:
+    """`0`, `1` or `2`, or alternatives of them separated by `|`."""
+    from strataagent.review import choice
+
+    alts = [a.strip() for a in choice.split(value.strip() or "0")]
+    if any(a not in ("0", "1", "2") for a in alts):
+        raise ValueError(f"review_context_restarts is 0, 1 or 2 (or alternatives separated by |), not {value!r}")
+    return choice.SEP.join(alts)
 
 
 def _llm_backend(value: str) -> str:
@@ -404,6 +417,7 @@ SETTINGS = Settings(
         Setting("review_tool_reveal", default="", normalise=_tool_reveal),
         Setting("review_sandbox_runner", default="", normalise=_review_sandbox_runner),
         Setting("review_context_limits", default="", normalise=_context_limits),
+        Setting("review_context_restarts", default="0|1", normalise=_context_restarts),
         Setting("review_context_route", default="false", normalise=boolean),
         Setting("review_split_chars", default="0", normalise=_split_chars),
         Setting("review_post", default="false", normalise=boolean),
@@ -596,6 +610,10 @@ def review_context_limits() -> list[tuple[str, int]]:
     from strataagent.review import context
 
     return context.parse_limits(SETTINGS.get("review_context_limits") or context.DEFAULT_LIMITS)
+
+
+def review_context_restarts() -> str:
+    return SETTINGS.get("review_context_restarts")
 
 
 def review_context_route() -> bool:

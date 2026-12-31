@@ -2614,6 +2614,13 @@ export interface components {
              * @default 3
              */
             consecutive_error_note_threshold: number;
+            /** Context High Water Tokens */
+            context_high_water_tokens: number | null;
+            /**
+             * Context Restarts
+             * @default 0
+             */
+            context_restarts: number;
             /**
              * Max Cost Usd
              * @default 5
@@ -3214,6 +3221,8 @@ export interface components {
             review_auto_large: string;
             /** Review Context Limits */
             review_context_limits: string;
+            /** Review Context Restarts */
+            review_context_restarts: string;
             /** Review Context Route */
             review_context_route: string;
             /** Review Data Model */

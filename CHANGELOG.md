@@ -2,6 +2,14 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-31: a run at the top of its ladder restarts from a summary
+
+Asked (the owner, 2026-12-31): the rest of the context policy of agent-design #90 (plan item 1.13).
+
+- `engine.py`: `fit_context` answers a conversation near a limit in the design's order (switch, restart from a summary, final turn); `RunBudgets.context_restarts` and `context_high_water_tokens`; `conversation_restart` and `context_summary_failed` events. The summary turn keeps the tool schemas, which providers require with a history that holds tool calls, and a tool call in it counts as no summary. Turns an ACP agent serves are left alone, where before a review on a group could be told to switch.
+- `settings.py`, `review/`, `reviewdata/`: `review_context_restarts` (default `0|1`), drawn per pull request and recorded; an older frozen configuration means 0.
+- `web/`: API types and settings mocks.
+
 ## 2026-12-31: switch models near the limit, never edit a sent result; the ended trials removed
 
 Asked (the owner, 2026-12-31): implement the decisions of agent-design #90, starting with these.

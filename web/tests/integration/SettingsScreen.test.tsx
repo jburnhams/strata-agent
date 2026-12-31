@@ -92,6 +92,7 @@ describe('Settings', () => {
       review_tool_shares: '',
       review_sandbox_runner: '',
       review_context_limits: '',
+      review_context_restarts: '0|1',
       review_context_route: 'false',
       review_split_chars: '0',
       review_data_model: 'small',

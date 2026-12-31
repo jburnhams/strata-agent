@@ -158,6 +158,8 @@ class ReviewRuntime:
     context_route: bool = False
     # False for the bench, whose task names one model and whose result is read as that model's: no review there moves up the ladder.
     switch_models: bool = True
+    # How many times a review may restart from a summary (`RunBudgets.context_restarts`): `0`, `1`, `2` or alternatives drawn once per pull request.
+    context_restarts: str = "0"
     # The most findings one reviewer may report (`findings.MAX_FINDINGS`); None is no cap, for a benchmark that measures how many it finds.
     max_findings: int | None = findings_mod.MAX_FINDINGS
     # A pull request under the size limits whose diff is longer than this many characters is split between reviewers instead of read by one
@@ -196,6 +198,11 @@ def engine_for(rt: ReviewRuntime, data: dict[str, Any]) -> str:
     """The sandbox engine of this pull request's reviews: its draw among `review_sandbox_runner`'s alternatives ('': the setting)."""
     alts = getattr(rt, "sandbox_engines", None)
     return choice.pick(alts, data, "sandbox_engine") if alts else ""
+
+
+def restarts_for(rt: ReviewRuntime, data: Mapping[str, Any]) -> int:
+    """This pull request's reviews' restarts from a summary: its draw among the alternatives, else the one setting."""
+    return int(choice.pick(choice.split(rt.context_restarts), data, "context_restarts"))
 
 
 def context_limits(rt: ReviewRuntime) -> list[tuple[str, int]]:
@@ -748,6 +755,7 @@ def review_stage(
             budgets=engine.RunBudgets(
                 max_turns=max_turns,
                 max_cost_usd=rt.max_cost_usd,
+                context_restarts=restarts_for(rt, data),
                 max_tokens_in=max(REVIEW_MAX_INPUT_TOKENS, max_turns * REVIEW_INPUT_TOKENS_PER_TURN),
             ),
             context={
@@ -762,6 +770,7 @@ def review_stage(
                 ),  # which tools this review was offered, for the runs to be told apart afterwards
                 "tool_shares": shares_for(rt, data),
                 "tool_reveal": reveal_for(rt, data),
+                "context_restarts": restarts_for(rt, data),
                 # only when it serves this review's `run_python`, so a comparison never counts a review that had no tool
                 **(
                     {"sandbox_engine": sandbox_engine}

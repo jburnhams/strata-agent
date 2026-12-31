@@ -4463,6 +4463,25 @@
       "title": "Consecutive Error Note Threshold",
       "type": "integer"
      },
+     "context_high_water_tokens": {
+      "anyOf": [
+       {
+        "minimum": 1000.0,
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Context High Water Tokens"
+     },
+     "context_restarts": {
+      "default": 0,
+      "maximum": 2.0,
+      "minimum": 0.0,
+      "title": "Context Restarts",
+      "type": "integer"
+     },
      "max_cost_usd": {
       "default": 5.0,
       "title": "Max Cost Usd",
@@ -4502,6 +4521,8 @@
      "max_cost_usd",
      "max_seconds",
      "overflow_stub_floor",
+     "context_restarts",
+     "context_high_water_tokens",
      "consecutive_error_note_threshold"
     ],
     "title": "RunBudgets",
@@ -6081,6 +6102,10 @@
       "title": "Review Context Limits",
       "type": "string"
      },
+     "review_context_restarts": {
+      "title": "Review Context Restarts",
+      "type": "string"
+     },
      "review_context_route": {
       "title": "Review Context Route",
       "type": "string"
@@ -6291,6 +6316,7 @@
      "review_tool_reveal",
      "review_sandbox_runner",
      "review_context_limits",
+     "review_context_restarts",
      "review_context_route",
      "review_split_chars",
      "review_post",

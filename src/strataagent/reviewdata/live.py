@@ -51,6 +51,8 @@ def config_of(rt: Any, repo: str = "", number: int = 0) -> dict[str, Any]:
     if getattr(rt, "tool_shares_alts", None) or getattr(rt, "tool_reveal_alts", None):
         cfg["tool_shares"] = pipeline.shares_for(rt, data)
         cfg["tool_reveal"] = pipeline.reveal_for(rt, data)
+    if getattr(rt, "context_restarts", "0") != "0":  # only when on, so earlier configurations keep their ids
+        cfg["context_restarts"] = pipeline.restarts_for(rt, data)
     if getattr(rt, "context_route", False):
         cfg["context_route"] = True
     return cfg

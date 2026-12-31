@@ -1,15 +1,20 @@
 import datetime
 import json
 import math
+import re
+from pathlib import Path
 from typing import Any
 
 import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from strataagent import engine, llm, settings, thinking
+from strataagent import artifacts, engine, llm, settings, thinking
+from strataagent.builtins import make_read_tool
 from strataagent.models import AgentRun, RunEvent
 from strataagent.review import choice, context, followup, modelshare, pipeline, status
+from strataagent.tools import ToolContext, ToolGroup, ToolResult, ToolSpec, make_complete_tool
+from tests.unit.test_engine import FakeLlm
 from tests.unit.test_review_reported import new_run
 
 LIMITS = context.parse_limits(context.DEFAULT_LIMITS)
@@ -44,10 +49,14 @@ def events(s: Session, run: AgentRun, kind: str) -> list[RunEvent]:
     return list(s.scalars(select(RunEvent).where(RunEvent.run_id == run.id, RunEvent.kind == kind)))
 
 
+def move(s: Session, run: AgentRun, state: dict[str, Any], p: engine.ContextPolicy) -> str | None:
+    return engine.fit_context(s, run, state, engine.RunSpec(context_policy=p), _tools(), FakeLlm([]))
+
+
 def test_below_the_threshold_nothing_moves(db_session: Session) -> None:
     run = new_run(db_session)
     state: dict[str, Any] = {"messages": turns(8), "ctx_last": 89_999}
-    engine.switch_up_ladder(db_session, run, state, policy())
+    move(db_session, run, state, policy())
     assert not events(db_session, run, "context_switch")
     assert "model_now" not in state
 
@@ -61,19 +70,19 @@ def test_switch_moves_up_the_ladder_one_rung_at_a_time_without_editing_or_carryi
     said = [m["content"] for m in messages]
     state: dict[str, Any] = {"messages": messages, "ctx_last": 90_000, "served_by": "haiku"}
     p = policy()
-    engine.switch_up_ladder(db_session, run, state, p)
+    move(db_session, run, state, p)
     assert (state["model_now"], state["limit_now"], state["served_by"]) == ("glm>free", 150_000, "")
     assert state["switches"][0]["from"] == run.model
     assert [m["content"] for m in state["messages"]] == said  # no answered result is stubbed
     assert not any(thinking.FIELD in m or thinking.PREFIX in m for m in state["messages"])
     state["ctx_last"] = 100_000  # under 90 % of the new limit: stays
-    engine.switch_up_ladder(db_session, run, state, p)
+    move(db_session, run, state, p)
     assert state["model_now"] == "glm>free"
     state["ctx_last"] = 140_000
-    engine.switch_up_ladder(db_session, run, state, p)
+    move(db_session, run, state, p)
     assert state["model_now"] == "small"
     state["ctx_last"] = 199_000
-    engine.switch_up_ladder(db_session, run, state, p)  # top of the ladder: nowhere to go
+    assert move(db_session, run, state, p) == "context limit (200000 tokens) reached"  # top of the ladder: nowhere to go
     assert state["model_now"] == "small"
     assert len(events(db_session, run, "context_switch")) == len(state["switches"]) == 2
 
@@ -272,3 +281,109 @@ def test_no_review_moves_up_from_a_free_group_or_in_the_bench() -> None:
     assert pipeline.context_policy_for(rt, data).ladder  # type: ignore[arg-type]
     rt.switch_models = False
     assert pipeline.context_policy_for(rt, data).ladder == []  # type: ignore[arg-type]
+
+
+def _spec(restarts: int = 1, **budgets: Any) -> engine.RunSpec:
+    return engine.RunSpec(
+        model="m",
+        system_prompt="s",
+        initial_user_message="Review it. Only the parser.",
+        priority="high",
+        context_policy=engine.ContextPolicy(limit=100_000),
+        budgets=engine.RunBudgets(context_restarts=restarts, **budgets),
+    )
+
+
+def _tools() -> ToolGroup:
+    def work(_ctx: ToolContext, _args: dict[str, Any]) -> ToolResult:
+        return ToolResult(text="line 1\nline 2")
+
+    schema: dict[str, Any] = {"type": "object", "properties": {}}
+    return ToolGroup(
+        [ToolSpec(name="work", description="", parameters=schema, handler=work), make_read_tool(), make_complete_tool()]
+    )
+
+
+def _call(tokens: int, name: str = "work", text: str = "", **args: Any) -> llm.LlmResponse:
+    return llm.LlmResponse(
+        text=text,
+        usage=llm.LlmUsage(tokens_in=tokens),
+        tool_calls=[llm.LlmToolCall(id=f"{name}{tokens}", name=name, arguments=args)] if name else [],
+    )
+
+
+def _done(tokens: int) -> llm.LlmResponse:
+    return _call(tokens, "Complete", status="done", summary="ok")
+
+
+def _drive(db_session: Session, tmp_path: Path, spec: engine.RunSpec, script: list[llm.LlmResponse]) -> Any:
+    fake = FakeLlm(script)
+    run = engine.create_run(db_session, spec)
+    done = engine.drive_run(db_session, run.id, llm_client=fake, tools=_tools(), artifact_root=tmp_path)
+    return done, fake, json.loads(done.state_json)
+
+
+def test_a_run_at_the_top_of_its_ladder_restarts_from_a_summary(db_session: Session, tmp_path: Path) -> None:
+    summary = llm.LlmResponse(text="Checked line 1.", usage=llm.LlmUsage(tokens_in=93_000))
+    run, fake, state = _drive(db_session, tmp_path, _spec(), [_call(95_000), summary, _done(20_000)])
+    assert run.status == "done"
+    asked = fake.requests[1].messages[-1]["content"]
+    assert asked == engine.SUMMARY_REQUEST
+    assert fake.requests[1].tools == fake.requests[0].tools == fake.requests[2].tools  # the same tools and instructions
+    fresh = fake.requests[2].messages
+    assert [m["role"] for m in fresh] == ["user", "user"]
+    assert fresh[0]["content"] == "Review it. Only the parser."
+    assert "<summary>\nChecked line 1.\n</summary>" in fresh[1]["content"]
+    ref = re.search(r"work\(\{\}\): artifact://([0-9a-f]{64})", fresh[1]["content"])
+    assert ref is not None
+    assert artifacts.read_bytes(db_session, ref[1], root=tmp_path)[1].decode() == "line 1\nline 2"
+    (event,) = events(db_session, run, "conversation_restart")
+    got = json.loads(event.payload_json)
+    assert (got["reason"], got["tokens_before"], got["tokens_after"]) == ("context", 95_000, 20_000)
+    old = json.loads(artifacts.read_bytes(db_session, got["transcript"].removeprefix("artifact://"), root=tmp_path)[1])
+    assert old[-1]["content"] == "Checked line 1."
+    assert any(m["role"] == "tool" for m in old)  # the old conversation is kept whole
+    assert state["restarts"] == 1
+    assert run.turns == 3  # the summary turn is charged to the run
+
+
+def test_without_restarts_the_run_gets_its_final_turn(db_session: Session, tmp_path: Path) -> None:
+    run, fake, _ = _drive(db_session, tmp_path, _spec(0), [_call(95_000), _done(96_000)])
+    assert "Budget exhausted (context limit (100000 tokens) reached)" in fake.requests[1].messages[-1]["content"]
+    assert not events(db_session, run, "conversation_restart")
+
+
+def test_a_restart_that_leaves_the_context_above_half_is_the_last(db_session: Session, tmp_path: Path) -> None:
+    summary = llm.LlmResponse(text="S", usage=llm.LlmUsage(tokens_in=93_000))
+    script = [_call(95_000), summary, _call(60_000), _call(92_000), _done(93_000)]
+    run, fake, state = _drive(db_session, tmp_path, _spec(2), script)
+    assert state["restart_spent"] is True
+    assert "Budget exhausted (context limit" in fake.requests[4].messages[-1]["content"]
+    assert len(events(db_session, run, "conversation_restart")) == 1
+
+
+@pytest.mark.parametrize("answer", [_call(93_000), _call(93_000, "")])
+def test_a_summary_turn_that_is_no_summary_leaves_the_conversation(
+    db_session: Session, tmp_path: Path, answer: llm.LlmResponse
+) -> None:
+    run, fake, state = _drive(db_session, tmp_path, _spec(), [_call(95_000), answer, _done(96_000)])
+    assert len(events(db_session, run, "context_summary_failed")) == 1
+    assert "restarts" not in state
+    assert "Budget exhausted (context limit" in fake.requests[2].messages[-1]["content"]
+
+
+def test_the_templates_own_high_water_mark_comes_first(db_session: Session, tmp_path: Path) -> None:
+    spec = _spec(context_high_water_tokens=50_000)
+    _, fake, _ = _drive(db_session, tmp_path, spec, [_call(55_000), _done(56_000)])
+    assert "context_high_water_tokens (50000) reached" in fake.requests[1].messages[-1]["content"]
+
+
+def test_an_agent_that_serves_the_turn_manages_its_own_context(db_session: Session, tmp_path: Path) -> None:
+    class Agent(FakeLlm):
+        def answers_now(self, _model: str) -> bool:
+            return True
+
+    fake = Agent([_call(95_000), _done(96_000)])
+    run = engine.create_run(db_session, _spec(0))
+    engine.drive_run(db_session, run.id, llm_client=fake, tools=_tools(), artifact_root=tmp_path)
+    assert not events(db_session, run, "budget_stop")
