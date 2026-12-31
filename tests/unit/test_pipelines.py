@@ -762,3 +762,19 @@ def test_tolerated_agent_failure_retains_its_real_disposition_and_result(db_sess
     assert attempt.result is not None
     assert attempt.result.value["status"] == "failed"
     assert json.loads(done.output_json or "{}")["review"]["status"] == "failed"
+
+
+def test_a_retried_stage_is_not_left_asked_for_a_summary(db_session: Session):
+    stage = _agent(
+        "work",
+        retry=pipelines.RetryPolicy(max_attempts=2),
+        start=lambda *_: pipelines.StageStart(
+            messages=[{"role": "user", "content": engine.SUMMARY_REQUEST}],
+            state={"summarising": {"tokens_before": 9}},
+        ),
+    )
+    fake = FakeLlm([llm.LlmInfrastructureError("service unavailable"), _complete("done")])
+    pipelines.start_pipeline(db_session, pipelines.Pipeline("summary", [stage]), {}, llm_client=fake)
+    second = fake.requests[1]
+    assert engine.SUMMARY_REQUEST not in [m.get("content") for m in second.messages]
+    assert "summarising" not in json.loads(db_session.get_one(AgentRun, second.run_id).state_json)

@@ -248,7 +248,12 @@ def resume_start(s: Session, run_id: int, message: str, *, model: str) -> StageS
     if run.model == model:
         # Where the conversation had got to: the model it moved up to, and how large it is, so it does not go back to one it has outgrown.
         engine.carry_context(old, state)
-        for key in ("restarts", "restart_spent", "summarising"):  # a follow-up is a new review, with its own restarts
+        for key in (
+            "restarts",
+            "restart_spent",
+            "restarted",
+            "summarising",
+        ):  # a follow-up is a new review, with its own restarts
             state.pop(key, None)
         if old.get("served_by"):
             state["served_by"] = old["served_by"]

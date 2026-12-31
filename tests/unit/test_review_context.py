@@ -448,6 +448,7 @@ def test_a_summary_request_that_overflows_is_taken_back(db_session: Session, tmp
 
 def test_a_run_that_carries_on_keeps_what_restarting_has_done(db_session: Session) -> None:
     old = {"restarts": 1, "restart_spent": True, "restart_results": ["- r"], "summarising": {"tokens_before": 9}}
+    old["restarted"] = {"tokens_before": 9, "transcript": "artifact://t"}
     run = new_run(db_session)
     run.state_json = json.dumps({**old, "messages": [{"role": "user", "content": engine.SUMMARY_REQUEST}]})
     db_session.commit()
@@ -455,16 +456,15 @@ def test_a_run_that_carries_on_keeps_what_restarting_has_done(db_session: Sessio
     assert {k: carried[k] for k in old} == old
     follow = followup.resume_start(db_session, run.id, "More.", model=run.model)
     assert follow.state["restart_results"] == ["- r"]
-    assert not {"restarts", "restart_spent", "summarising"} & follow.state.keys()
+    assert not {"restarts", "restart_spent", "restarted", "summarising"} & follow.state.keys()
     assert [m["content"] for m in follow.messages] == ["More."]
 
 
 def test_a_persons_answer_stays_in_the_new_conversation(db_session: Session, tmp_path: Path) -> None:
     fake = FakeLlm([_call(95_000), _summary(93_000), _done(20_000)])
     run = engine.create_run(db_session, _spec())
-    state = json.loads(run.state_json)
-    state["messages"].append({"role": "user", "content": "Only Python.", "human_answer": True})
-    run.state_json = json.dumps(state)
+    run.status = "waiting_human"
+    engine.resume_from_human(db_session, run, "Only Python.", gate_id=1)
     db_session.commit()
     engine.drive_run(db_session, run.id, llm_client=fake, tools=_tools(), artifact_root=tmp_path)
     assert "Only Python." in [m["content"] for m in fake.requests[2].messages]

@@ -945,6 +945,7 @@ def spawn_subagent(
     if mode == "fork":
         parent_state = json.loads(parent.state_json)
         messages = list(parent_state.get("messages") or [])
+        cancel_summary(parent_state, messages)  # the child is asked for its task, not for the parent's summary
         messages.append({"role": "user", "content": task})
         child_spec = parent_spec.model_copy(
             update={
