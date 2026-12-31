@@ -2,6 +2,13 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-31: the plan as numbered items, with one authoring platform
+
+Asked (the owner, 2026-12-31): the coding use case is not a priority but has a lot in common with the other authoring (rounds, 3D models, worlds); put it all into a phased plan ready for work. Docs only.
+
+- `docs/implementation-plan.md`: "Next" is now five phases of numbered items, each with what it is done by and what it needs. Phase 2 is new: the parts every authoring kind repeats (declared checks, a reader as a run, submission, a person's verdict, revise, wants, batches, tree artifacts) move into the engine, then world and game level kinds. The coding use case becomes three later items on that platform.
+- `docs/agent-design-gaps.md`: its closing pointer names the phases.
+
 ## 2026-12-31: the docs say what is built and what is next
 
 Asked (the owner, 2026-12-30): reconcile this code with agent-design and plan the way forward. This is the docs half; no code changes behaviour.
