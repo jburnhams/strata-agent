@@ -470,7 +470,7 @@ def test_a_repeated_reading_call_is_noted_only_while_its_answer_is_unchanged_and
     assert got[7].startswith("other")  # the answer changed
 
     # Compaction stubs the earlier answer, so the same call is answered in full again.
-    assert engine._shown_before(messages, "Read", same, state["body"]) == 8  # pyright: ignore[reportPrivateUsage]
+    assert engine._shown_before(messages, "Read", same, state["body"]) == (8, True)  # pyright: ignore[reportPrivateUsage]
     engine.compact_history(
         db_session,
         run.id,

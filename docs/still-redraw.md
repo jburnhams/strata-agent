@@ -23,7 +23,7 @@ Keel is generic and "knows nothing about coding, tickets or reviews" (`spec/keel
 | Many sub-agents under one budget | Shared ledger (`progress.md`, 2026-12-04) | Built |
 | Grader validation | `eval.md` measurement rule 3: at least 50 labelled items, kappa, two runs, both orders | `eval_export.py` feeds strata-models evals; no judge set |
 | One vocabulary | `README.md` (Keel): new capabilities are named for the integration, not the use case | Tool names here must not say "still" |
-| Completion | "Completion gate" is the glossary word; agent-design's decision row says "completion checks" (open conflict, see `AGENTS.md`) | Gate wording kept |
+| Completion | "Completion gate" is the glossary word, and agent-design uses it since 2026-12-11 | Gate wording kept |
 
 So the harness work is mostly **supporting judges as a first-class thing** and **making the tools a source, not a special case**, not task-specific code.
 

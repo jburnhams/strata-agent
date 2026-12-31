@@ -46,8 +46,9 @@ def test_grep_takes_braces_and_names_filters_that_match_no_file(view: repotools.
     assert "matches 'nope/**': nothing was searched there" in some.text
     assert "src/app.py:" in some.text
     none = call(grep, db_session, pattern="price", paths=["gone"], output="files")
+    assert none.is_error
     assert "matches 'gone'" in none.text
-    assert "No matches" in none.text
+    assert "No matches" not in none.text
     assert "no file at" not in call(grep, db_session, pattern="price", paths=["."], exclude=["nope/**"]).text
     assert "matches 'nope/**'" in call(grep, db_session, pattern="price", glob="nope/**", multiline=True).text
 

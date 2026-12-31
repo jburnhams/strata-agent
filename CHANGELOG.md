@@ -2,13 +2,48 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
-## 2026-12-31: the site's records regenerated from agent-design
+## 2026-12-31: more faults reported against the review tools
+
+Asked (the owner, 2026-12-31): fix the next batch of problem reports, lenient where intent is clear, else a clear error.
+
+- `engine.py`: a `ReadFile` window inside an earlier one is noted like a repeat. An agent over ACP is noted before it is handed the result (noted afterwards, its conversation no longer matched and was started again), once per call. This corrects "Agents over ACP keep their own context and are not covered".
+- `review/followup.py`, `review/tools.py`: a claim needs the anchored line read, not just any part of the file (and a list of matching files is no read); a `Complete` refused for that keeps what it sent; a carried finding moved off the diff is placed, not refused.
+- `review/tools.py`, `review/large.py`, `review/pipeline.py`: `Complete` asks once, never on the last turn, for changed files the reviewer never saw.
+- `review/dependency.py`: reads `pnpm-lock.yaml`; takes `package`, `query`, `paths`, `start_line`/`end_line`; a search under a wrong `path` covers the whole package; "no pin" and "no match" say what to try.
+- `tools.py`, `repotools.py`, `repogit.py`: an argument a reading tool does not use is named (`ToolSpec.also_takes`); more of the usual aliases. `review/batching.py`, `images.py`, `siblings.py` keep the whole tool spec when they wrap it.
+- `docs/review.md`; `tests/unit/test_engine.py`, `test_review_large.py`, `test_review_resume.py`, **new** `test_review_tool_reports_followup.py`.
+
+## 2026-12-31: six faults the review agent reported about its own tools
+
+Asked (the owner, 2026-12-31): fix the problem reports about `RunCode`, `Grep`, `ReadFile`, `Dependency` and `run_python`.
+
+- `review/runbox.py`: a command runs with `pipefail`, so `pytest | tail` reports the tests' failure (exit 141 carries what SIGPIPE can mean); a refused `files` path or `folder` is named with the reason, and a write that fails is no longer "the box could not run".
+- `repotools.py`: `Grep` whose `paths` and include globs all name no file is an error that says so (with close file names), not "No matches" under a note. `ReadFile` takes several windows mixed with single lines (`1-20,35,50-60`), as a list, or after the path (`a.py:1-20,50-60`). An inline source map is cut from every shown line, and `Definition` (so `Dependency` `symbol`) skips `.map` files.
+- `sandbox.py`: a failed `run_python` (Monty) or `run_javascript` keeps the exception first and adds the traceback with line numbers.
+- From the review of this change: `lines` is a string or a list in the schema; several windows take every spelling one does; only a source map comment is cut, `chars` reads included; `Grep` suggests files of the revision searched; a NUL or over-long `files` name is refused by name; exit 141 is no longer called harmless; a Monty traceback marks frames from earlier calls.
+- `docs/review.md`; `tests/unit/test_review_runbox.py`, `test_review_tool_filters.py`, `test_sandbox.py`, **new** `test_review_tool_reports_reading.py`.
+
+## 2026-12-31: the plan as numbered items, with one authoring platform
+
+Asked (the owner, 2026-12-31): the coding use case is not a priority but has a lot in common with the other authoring (rounds, 3D models, worlds); put it all into a phased plan ready for work. Docs only.
+
+- `docs/implementation-plan.md`: "Next" is now five phases of numbered items, each with what it is done by and what it needs. Phase 2 is new: the parts every authoring kind repeats (declared checks, a reader as a run, submission, a person's verdict, revise, wants, batches, tree artifacts) move into the engine, then world and game level kinds. The coding use case becomes three later items on that platform.
+- `docs/agent-design-gaps.md`: its closing pointer names the phases.
+
+## 2026-12-31: the docs say what is built and what is next
+
+Asked (the owner, 2026-12-30): reconcile this code with agent-design and plan the way forward. This is the docs half; no code changes behaviour.
+
+- `docs/implementation-plan.md`: a "Next" section ahead of the done milestones, in the order of the reconciliation.
+- `docs/agent-design-gaps.md`, `site/src/content/*.generated.json`: made again from agent-design's records, which were re-read at `ad81da2` (42 features, 33 evaluations, 55 decisions). The hand-written bullets for model sources, continuations, approval inputs, MCP events and egress were checked again and say so.
+- `site/scripts/build_data.py`: the gaps intro no longer carries a fixed "last checked" date.
+- `AGENTS.md`: the strata-python range as `pyproject.toml` has it; the "open conflict" over "completion gate" is gone, since agent-design uses the glossary's word. `README.md`: `asset_model` builds in Monty or eryx; the sandbox engines as the setting lists them. `docs/still-redraw.md`.
+
+## 2026-12-31: the site's snapshot date follows the regenerated records
 
 Asked (the owner, 2026-12-31): the project sites are out of date. This site's generated records dated from 2026-12-18.
 
-- `site/src/content/evals.generated.json`, `features.generated.json`, `decisions.generated.json`: rewritten by `site/scripts/build_data.py --records --features --decisions --gaps-doc` from agent-design at `bc10a33` (2026-12-29): 32 evaluation records (were 30), 35 features (were 29: 18 partial, 12 prototypes, 5 not started), 50 decisions (were 36). The drawing data and gallery are untouched (no experiment folder or database here).
-- `docs/agent-design-gaps.md`: its counted paragraph and table, rewritten by the same run.
-- `site/src/content/siteData.ts`: `SNAPSHOT_DATE` is 2026-12-29, the date of that revision.
+- `site/src/content/siteData.ts`: `SNAPSHOT_DATE` is 2026-12-31, the newest checked date in the records main now holds (42 features, 33 evaluations, 55 decisions). This branch had regenerated them from agent-design `bc10a33`; main regenerated from a later revision first, and the merge keeps main's files.
 
 ## 2026-12-30: the site's first tile counts features with code
 

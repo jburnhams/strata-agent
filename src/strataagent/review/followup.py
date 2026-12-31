@@ -105,6 +105,7 @@ class ThreadCandidate:
     changed_since: str = ""
     standing_firm_count: int = 0
     fingerprint: str = ""
+    current_line: int | None = None  # `line` at the head; None for an outdated thread, where `line` is the original one
 
     def to_state(self) -> dict[str, Any]:
         return {
@@ -112,6 +113,7 @@ class ThreadCandidate:
             "root_comment_id": self.root_comment_id,
             "path": self.path,
             "line": self.line,
+            "current_line": self.current_line,
             "at_sha": self.at_sha,
             "root_body": self.root_body[:300],
             "kind": self.kind,
@@ -431,6 +433,7 @@ def classify_threads(
                 root_comment_id=root.id,
                 path=t.path,
                 line=anchor,
+                current_line=t.line,
                 at_sha=root.original_commit or (db_row.at_sha if db_row else ""),
                 root_body=root.body,
                 kind=kind,
@@ -540,13 +543,40 @@ def _carried_updates(raw: object) -> list[dict[str, Any]]:
     )
 
 
+def _place_carried(full_diff: ReviewDiff, carried: Mapping[int, dict[str, Any]], raw: object) -> None:
+    """A finding still valid on a line its changed file's diff does not show, as `findings.place` treats a new one, in place:
+    the nearest shown line when close, else about the file. Only for a line the reviewer gave: one left as it was is stale."""
+    for item in cast(list[Any], raw) if isinstance(raw, list) else []:
+        if not isinstance(item, dict):
+            continue
+        entry = cast(dict[str, Any], item)
+        u = _carried_entry(entry)
+        ref, line = u.get("ref"), u.get("line")
+        if u.get("verdict") != "still_valid" or not isinstance(ref, int) or ref not in carried:
+            continue
+        kept = apply_carried(carried[ref], u)
+        target = full_diff.file(str(kept.get("path") or ""))
+        if not isinstance(line, int) or target is None or not target.anchors or kept.get("file_level"):
+            continue
+        if line in target.anchors:
+            continue
+        at: int = line
+        near = min(target.anchors, key=lambda n: (abs(n - at), n))
+        entry.pop("end_line", None)
+        if abs(near - at) > findings_mod.SNAP_LINES:
+            entry["file_level"] = True
+        else:
+            entry["line"] = near
+
+
 def carried_problems(full_diff: ReviewDiff, carried: Mapping[int, dict[str, Any]], raw: Any) -> list[str]:
     """What stops the carried findings' answers from being accepted: one answer per finding, and a kept finding on a line the diff shows."""
     if not carried:
         return []
-    updates = _carried_updates(raw)
     if raw is not None and not isinstance(raw, list):
         return ["`carried_updates` must be a list."]
+    _place_carried(full_diff, carried, cast(object, raw))
+    updates = _carried_updates(cast(object, raw))
     problems: list[str] = []
     seen: set[int] = set()
     for n, u in enumerate(updates, start=1):
@@ -599,6 +629,8 @@ def apply_carried(finding: dict[str, Any], update: dict[str, Any]) -> dict[str, 
         kept["end_line"] = None
     if isinstance(update.get("end_line"), int):
         kept["end_line"] = update["end_line"]
+    if update.get("file_level") is True:
+        kept["file_level"], kept["end_line"] = True, None
     return kept
 
 
@@ -674,47 +706,100 @@ def gate_followup(
     return problems
 
 
+# What a claim is about: the file, and the line of the new head it is anchored to when one is known.
+Claim = tuple[str, int | None]
+
+
 def claimed_paths(
-    args: Mapping[str, Any], threads: Mapping[str, str], carried: Mapping[int, Mapping[str, Any]]
-) -> dict[str, str]:
-    """What a follow-up says it has checked on the new head, each with the file it is about: threads resolved as fixed, and
-    carried findings called fixed or still valid."""
-    out: dict[str, str] = {}
+    args: Mapping[str, Any],
+    threads: Mapping[str, str],
+    carried: Mapping[int, Mapping[str, Any]],
+    lines: Mapping[str, int] | None = None,
+) -> dict[str, Claim]:
+    """What a follow-up says it has checked on the new head: threads resolved as fixed, and carried findings called fixed or
+    still valid. `lines`: each thread's line at the head (none for an outdated thread, whose line is from before)."""
+    out: dict[str, Claim] = {}
     updates, _ = parse_thread_updates(args.get("thread_updates"))
     for u in updates:
         if u.action == "resolve_fixed" and u.thread_id in threads:
-            out[f"thread {u.thread_id}"] = threads[u.thread_id]
+            out[f"thread {u.thread_id}"] = (threads[u.thread_id], (lines or {}).get(u.thread_id))
     for c in _carried_updates(args.get("carried_updates")):
         ref = c.get("ref")
         if c.get("verdict") in ("fixed", "still_valid") and isinstance(ref, int) and ref in carried:
-            out[f"carried finding {ref}"] = str(apply_carried(dict(carried[ref]), c).get("path") or "")
+            kept = apply_carried(dict(carried[ref]), c)
+            line = None if kept.get("file_level") else kept.get("line")
+            out[f"carried finding {ref}"] = (str(kept.get("path") or ""), line if isinstance(line, int) else None)
     return out
 
 
-def _read_of(name: str, args: Mapping[str, Any], text: str, path: str) -> bool:
-    """Whether a successful call showed this file at the new head: a listing, or a read of the base, does not."""
+def _hunk_covers(text: str, line: int) -> bool:
+    return any(
+        start <= line < start + max(size, 1)
+        for start, size in (
+            (int(m[1]), int(m[2] or 1)) for m in re.finditer(r"(?m)^@@ -\S+ \+(\d+)(?:,(\d+))? @@", text)
+        )
+    )
+
+
+def _page_of(path: str, text: str) -> str | None:
+    """The part of a diff page that is this file's, or None."""
+    lines = text.split("\n")
+    mine: list[str] | None = None
+    keep = False
+    for row in lines:
+        m = HEADER.match(row)
+        if m is not None:
+            keep = (m.group(3) or m.group(4)) == path
+            if keep and mine is None:
+                mine = []
+        if keep and mine is not None:
+            mine.append(row)
+    return None if mine is None else "\n".join(mine)
+
+
+def _read_of(name: str, args: Mapping[str, Any], text: str, path: str, line: int | None = None) -> bool:
+    """Whether a successful call showed this file at the new head, and `line` of it when one is named: a listing, a read of
+    the base, or a slice that stops short of the line does not."""
     named = json.dumps(args, ensure_ascii=False)
+    at_head = args.get("at") in (None, "", "head") and not args.get("repo")
     if name == "ReadFile":
-        return path in named and args.get("at") in (None, "", "head")
+        if path not in named or not at_head:
+            return False
+        if line is None:
+            return True
+        windows = re.findall(rf"(?m)^{re.escape(path)} @ [^,\n]+, lines (\d+)-(\d+) of (\d+)$", text)
+        if windows:  # past the end of a shortened file, reading to its end is reading what is left
+            return any(int(a) <= line <= int(b) or (int(b) == int(n) < line) for a, b, n in windows)
+        # `match` output: the lines it shows, numbered.
+        matched = re.search(rf"(?m)^{re.escape(path)} @ ", text) is not None
+        return matched and re.search(rf"(?m)^\s*{line}[:-] ", text) is not None
     if name == "FileDiff":
-        return path in named
+        if path not in named or not at_head:
+            return False
+        # The whole change to the file is a look at it wherever the fix went; a chosen slice has to reach the line.
+        sliced = args.get("lines") not in (None, "") or args.get("since") or "[cut:" in text
+        return line is None or not sliced or _hunk_covers(text, line)
     # A diff page and a directory grep name the file in their own headers and line prefixes. A mention in another file's
     # source text is not a look at this one.
     if name == "DiffPage":
-        headers = (HEADER.match(line) for line in text.split("\n"))
-        return any(m is not None and (m.group(3) or m.group(4)) == path for m in headers)
-    if name == "Grep" and args.get("at") in (None, "", "head"):
-        return re.search(rf"^{re.escape(path)}(?::|[-=]\d|$)", text, re.MULTILINE) is not None
+        page = _page_of(path, text)
+        return page is not None and (line is None or _hunk_covers(page, line))
+    if name == "Grep" and at_head:
+        # A list of files or of counts shows no line of any.
+        number = r"\d+" if line is None else str(line)
+        return re.search(rf"(?m)^{re.escape(path)}[:\-=]{number}[:\-=]", text) is not None
     return False
 
 
-def unread_claims(s: Session, run_id: int, claims: Mapping[str, str], shown: frozenset[str]) -> list[str]:
-    """The claims about a file this run never read. A resumed conversation holds the earlier head's reads, which are not this
-    run's events, so they do not count. `shown`: files whose new lines the run's first message holds."""
-    wanted = {path for path in claims.values() if path and path not in shown}
-    if not wanted:
-        return []
+def sees(name: str, args: Mapping[str, Any], text: str, path: str) -> bool:
+    """Whether a successful call showed any of this file's content at the head."""
+    return _read_of(name, args, text, path)
+
+
+def calls_of(s: Session, run_id: int) -> list[tuple[str, dict[str, Any], str, bool]]:
+    """(tool, arguments, answer, failed) of each call of this run that has its answer, in order."""
     asked: dict[str, dict[str, Any]] = {}
+    out: list[tuple[str, dict[str, Any], str, bool]] = []
     for ev in s.scalars(
         select(RunEvent)
         .where(RunEvent.run_id == run_id, RunEvent.kind.in_(("tool_call", "tool_result")))
@@ -723,15 +808,57 @@ def unread_claims(s: Session, run_id: int, claims: Mapping[str, str], shown: fro
         payload = cast(dict[str, Any], json.loads(ev.payload_json))
         if ev.kind == "tool_call":
             asked[str(payload.get("id"))] = cast(dict[str, Any], payload.get("arguments") or {})
-        elif not payload.get("is_error"):
-            name, args = str(payload.get("name")), asked.get(str(payload.get("id")), {})
-            text = str(payload.get("text") or "")
-            wanted = {path for path in wanted if not _read_of(name, args, text, path)}
-    return [
-        f"{what}: you have not read {path} at the new head in this run. Read it (ReadFile or FileDiff), then decide."
-        for what, path in claims.items()
-        if path in wanted
-    ]
+        else:
+            args = asked.get(str(payload.get("id")), {})
+            out.append((str(payload.get("name")), args, str(payload.get("text") or ""), bool(payload.get("is_error"))))
+    return out
+
+
+def unread_claims(
+    s: Session, run_id: int, claims: Mapping[str, Claim], shown: Mapping[str, frozenset[int]]
+) -> list[str]:
+    """The claims about a place this run never read. A resumed conversation holds the earlier head's reads, which are not this
+    run's events, so they do not count. `shown`: the new lines of each file that the run's first message holds."""
+    wanted = {
+        (path, line)
+        for path, line in claims.values()
+        if path and not (path in shown and (line is None or line in shown[path]))
+    }
+    if not wanted:
+        return []
+    for name, args, text, failed in calls_of(s, run_id):
+        if not failed:
+            wanted = {(path, line) for path, line in wanted if not _read_of(name, args, text, path, line)}
+    out: list[str] = []
+    for what, (path, line) in claims.items():
+        if (path, line) not in wanted:
+            continue
+        where = path if line is None else f"line {line} of {path}"
+        how = (
+            "ReadFile or FileDiff"
+            if line is None
+            else f'ReadFile path="{path}" lines="{max(1, line - 20)}-{line + 20}", or FileDiff; if the code moved, give its `line`'
+        )
+        out.append(f"{what}: you have not read {where} at the new head in this run. Read it ({how}), then decide.")
+    return out
+
+
+UNREAD_MARK = "at the new head in this run. Read it ("
+KEPT_NOTE = (
+    "Your answers are kept: after reading, call Complete with `status` and `summary` only. Pass `findings`, "
+    "`thread_updates` or `carried_updates` only to replace what you sent."
+)
+_KEPT = ("findings", "thread_updates", "carried_updates", "summary")
+
+
+def with_kept(s: Session, run_id: int, args: dict[str, Any]) -> dict[str, Any]:
+    """`args` of a `Complete`, with what it leaves out taken from the calls refused since one was refused for not having
+    read: asking a model to write the whole ending again cost as much as the review's answer."""
+    kept: dict[str, Any] = {}
+    for name, sent, text, failed in calls_of(s, run_id):
+        if name == "Complete" and failed and (kept or UNREAD_MARK in text):
+            kept.update({k: sent[k] for k in _KEPT if k in sent})
+    return {**kept, **args}
 
 
 def build_followup_envelope(

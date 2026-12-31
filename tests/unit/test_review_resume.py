@@ -277,8 +277,17 @@ def test_every_carried_finding_must_be_answered_and_a_kept_one_must_be_on_a_line
     assert followup.carried_problems(diff, followup.numbered(CARRIED), ok[:1]) == [
         "carried_updates missing entries for refs: 2."
     ]
-    moved = [{"ref": 1, "verdict": "still_valid", "line": 99, "note": "moved"}, ok[1]]
-    assert "which the diff does not show" in followup.carried_problems(diff, followup.numbered(CARRIED), moved)[0]
+    # A line the diff does not show is placed, as a new finding's is: the nearest one when close, else the file.
+    near = [{"ref": 1, "verdict": "still_valid", "line": 14, "note": "moved"}, ok[1]]
+    assert followup.carried_problems(diff, followup.numbered(CARRIED), near) == []
+    assert near[0]["line"] == 12
+    far = [{"ref": 1, "verdict": "still_valid", "line": 99, "note": "moved"}, ok[1]]
+    assert followup.carried_problems(diff, followup.numbered(CARRIED), far) == []
+    [kept] = followup.kept_carried(followup.numbered(CARRIED), far)
+    assert (kept["file_level"], kept["line"]) == (True, 99)
+    # A line left as it was is from before the change, so it is asked for.
+    stale = followup.carried_problems(diff, followup.numbered([{**CARRIED[0], "line": 40}]), ok[:1])
+    assert "which the diff does not show" in stale[0]
     assert followup.carried_problems(
         diff, followup.numbered(CARRIED), [*ok, {"ref": 3, "verdict": "fixed", "note": "n/a x"}]
     )[0].startswith("carried_update 3: ref 3 is not one of [1, 2]")
@@ -314,4 +323,4 @@ def test_a_resumed_follow_up_cannot_call_a_finding_fixed_without_reading_the_fil
     row = dispatcher.review_pr(db_session, rt, REPO, 7, llm_client=fake)
     assert row is not None
     assert row.status == "done"
-    assert "you have not read src/app.py" in str(fake.requests[1].messages[-1]["content"])
+    assert "you have not read line 13 of src/app.py" in str(fake.requests[1].messages[-1]["content"])

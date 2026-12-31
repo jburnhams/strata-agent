@@ -2,7 +2,7 @@
 
 Why: reviewers could not check how a dependency behaves (a signature, what it raises, a default) and either guessed or reported that they could
 not tell (problem reports, December 2026). The version comes from a lock file at the head (`uv.lock`, `poetry.lock`, `package-lock.json`,
-`Cargo.lock`), the package is fetched once, unpacked into a small git repository of its own and read with the same tools as the checkout.
+`pnpm-lock.yaml`, `Cargo.lock`), the package is fetched once, unpacked into a small git repository of its own and read with the same tools as the checkout.
 
 The lock file is the pull request's, so it is not trusted: files are fetched only from the public registries (over https, no redirects
 elsewhere) or from a `jburnhams` GitHub repository, checked against the lock file's hash, unpacked file by file (no links, no paths that leave
@@ -10,6 +10,7 @@ the folder, size limits) and never run. A git dependency is fetched with the rev
 private, so a public pull request cannot have a private repository read into its review."""
 
 import base64
+import difflib
 import hashlib
 import io
 import json
@@ -47,7 +48,7 @@ MAX_FILE = 20_000_000
 MAX_FILES = 30_000
 KEEP_S = 14 * 24 * 3600
 TIMEOUT_S = 60.0
-LOCKS = ("uv.lock", "poetry.lock", "package-lock.json", "Cargo.lock")
+LOCKS = ("uv.lock", "poetry.lock", "package-lock.json", "pnpm-lock.yaml", "Cargo.lock")
 NOT_SOURCE = (".so", ".pyd", ".dll", ".dylib", ".node", ".exe", ".pyc", ".wasm")
 
 Fetch = Callable[[str], bytes]
@@ -108,9 +109,91 @@ def _python_pin(lock: str, e: dict[str, Any]) -> Pin:
     )
 
 
+# pnpm's lock is YAML that pnpm writes itself, always in one shape, so it is read line by line: no YAML parser for four fields.
+_PNPM_PAIR = re.compile(r"(integrity|tarball|commit|repo|path): ('[^']*'|\"[^\"]*\"|[^,{}\s]+)")
+
+
+def _unquote(text: str) -> str:
+    text = text.strip()
+    return text[1:-1] if len(text) > 1 and text[0] == text[-1] and text[0] in "'\"" else text
+
+
+def _pnpm_key(key: str) -> tuple[str, str]:
+    """(name, version or URL) of a `packages` key: `name@1.0.0` (v9), `/name@1.0.0(peer@2)` (v6) or `/name/1.0.0_peer@2` (v5)."""
+    key = key.removeprefix("/").split("(")[0]
+    scope = key[: key.find("/") + 1] if key.startswith("@") else ""
+    rest = key[len(scope) :]
+    m = re.match(r"([^@/]+)[@/](.*)", rest)
+    if m is None:
+        return scope + rest, ""
+    name, version = scope + m[1], m[2]
+    return name, version if "://" in version else version.split("_")[0]
+
+
+def _pnpm_pins(lock: str, text: str) -> Iterator[Pin]:
+    section = key = ""
+    entries: dict[str, dict[str, str]] = {}
+    direct: set[tuple[str, str]] = set()  # what an importer (a workspace package) depends on itself
+    dependency = ""
+    for line in text.split("\n"):
+        body = line.strip()
+        if not body or body.startswith("#"):
+            continue
+        indent = len(line) - len(line.lstrip(" "))
+        if indent == 0:
+            section, key = body.partition(":")[0], ""
+        elif section == "packages":
+            if indent == 2 and body.endswith(":"):
+                key = _unquote(body[:-1])
+                entries[key] = {}
+            elif (
+                key and indent == 4
+            ):  # deeper lines are the package's own dependencies, which may be named `path` or `version`
+                field_, _, value = body.partition(":")
+                if field_ in ("name", "version", "integrity", "tarball", "commit", "repo", "path"):
+                    entries[key][field_] = _unquote(value)
+                elif field_ == "resolution":
+                    entries[key].update({k: _unquote(v) for k, v in _PNPM_PAIR.findall(value)})
+        elif section in ("importers", "dependencies", "devDependencies", "optionalDependencies"):
+            field_, _, value = body.partition(":")
+            if value.strip():
+                if field_ == "version":
+                    direct.add((dependency, _unquote(value).split("(")[0].split("_")[0]))
+            else:
+                dependency = _unquote(field_)
+    for key, e in entries.items():
+        name, version = _pnpm_key(key)
+        name, version = e.get("name") or name, e.get("version") or version
+        where = e.get("tarball", "")
+        m = re.search(r"codeload\.github\.com/([\w.-]+)/([\w.-]+)/tar\.gz/([0-9a-f]{40})", where or key)
+        git, commit = (f"https://github.com/{m[1]}/{m[2]}", m[3]) if m else ("", "")
+        if not git and e.get("commit"):
+            git, commit = _git_source(f"{e.get('repo', '')}#{e['commit']}")
+        if not name or not version:
+            continue
+        url = ""
+        if not git and (where or e.get("integrity")):
+            url = where or f"https://registry.npmjs.org/{name}/-/{name.split('/')[-1]}-{version}.tgz"
+        yield Pin(
+            "npm",
+            name,
+            version,
+            lock,
+            url=url,
+            digest=e.get("integrity", ""),
+            git=git,
+            commit=commit,
+            top=not direct or (name, version) in direct,
+            subdirectory=e.get("path", "").strip("/"),
+        )
+
+
 def pins_of(lock: str, text: str) -> Iterator[Pin]:
     """Every package one lock file pins; a file that does not parse pins nothing."""
     base = PurePosixPath(lock).name
+    if base == "pnpm-lock.yaml":
+        yield from _pnpm_pins(lock, text)
+        return
     try:
         doc = cast(dict[str, Any], json.loads(text) if base.endswith(".json") else tomllib.loads(text))
         if base == "package-lock.json":
@@ -293,18 +376,30 @@ class Dependencies:
         key = normalise(name)
         named = [p for p in self.pins() if normalise(p.name) == key and (not ecosystem or p.ecosystem == ecosystem)]
         if not named:
-            near = sorted({p.name for p in self.pins() if key in normalise(p.name)})[:10]
-            locks = sorted({p.lock for p in self.pins()})
-            raise Unavailable(
-                f"no lock file pins {name!r}"
-                + (f"; did you mean {', '.join(near)}?" if near else "")
-                + (f" (read: {', '.join(locks)})" if locks else f" (the repository has no {', '.join(LOCKS)})")
-            )
+            raise Unavailable(self._no_pin(name, key, ecosystem))
         wanted = [p for p in named if not version or p.version == version]
         if not wanted:
             raise Unavailable(f"{name} is pinned at {', '.join(sorted({p.version for p in named}))}, not {version}.")
         pin = sorted(wanted, key=lambda p: (not p.top, p.lock.count("/")))[0]
         return pin, sorted({p.version for p in named} - {pin.version})
+
+    def _no_pin(self, name: str, key: str, ecosystem: str) -> str:
+        """Why nothing is pinned under this name, and what to try."""
+        elsewhere = sorted({p.ecosystem for p in self.pins() if normalise(p.name) == key})
+        if elsewhere:
+            return f"no lock file pins {name!r} for {ecosystem}; it is pinned for {', '.join(elsewhere)}: pass that `ecosystem` or none."
+        names = {normalise(p.name): p.name for p in self.pins()}
+        near = sorted(names[n] for n in names if key in n or (len(n) > 3 and n in key))[:10]
+        near += [names[n] for n in difflib.get_close_matches(key, names, 5) if names[n] not in near]
+        locks = sorted({p.lock for p in self.pins()})
+        if not locks:
+            return f"no lock file pins {name!r} (the repository has no {', '.join(LOCKS)}, or none that could be read)."
+        return (
+            f"no lock file pins {name!r}"
+            + (f"; did you mean {', '.join(near)}?" if near else "")
+            + f" (read: {', '.join(locks)}). Use the distribution's name as the lock file writes it, which can differ from the import"
+            " name; a standard library module is not pinned. Grep the lock file to see what is."
+        )
 
     def view(self, pin: Pin) -> RepoView:
         """The package as a repository to read, fetched on first use."""
@@ -370,21 +465,39 @@ def make_dependency(deps: Dependencies) -> ToolSpec:
             return err(str(e))
         except (CheckoutError, OSError, subprocess.SubprocessError) as e:
             return err(f"could not read {name}: {e}")
-        path = str(args.get("path") or "").strip().strip("/")
+        asked = args.get("paths")
+        paths = [str(p) for p in cast(list[Any], asked)] if isinstance(asked, list) else [str(asked or "")]
+        paths = [q for p in [str(args.get("path") or ""), *paths] if (q := p.strip().strip("/"))]
+        path = paths[0] if paths else ""
         pattern, symbol = str(args.get("pattern") or ""), str(args.get("symbol") or "").strip()
+        window = {k: args[k] for k in ("lines", "start_line", "end_line") if args.get(k) not in (None, "")}
         if symbol:
             out = repotools.make_definition(view).handler(ctx, {"name": symbol})
+            if out.text.startswith("No definition"):
+                out.text = f"No definition of {symbol!r} found in {pin.label()}: search for it with `pattern` instead."
         elif pattern:
             call: dict[str, Any] = {k: args[k] for k in ("context", "ignore_case", "fixed", "function") if k in args}
-            out = repotools.make_grep(view).handler(
-                ctx, {**call, "pattern": pattern, **({"paths": [path]} if path else {})}
-            )
+            grep = repotools.make_grep(view).handler
+            out = grep(ctx, {**call, "pattern": pattern, **({"paths": paths} if paths else {})})
+            if paths and (out.text.startswith(("No matches", "Error: nothing was searched", "Error: paths:"))):
+                # What is wanted is the match, wherever the package keeps it.
+                wide = grep(ctx, {**call, "pattern": pattern})
+                if not wide.text.startswith("No matches"):
+                    wide.text = f"[Nothing under {', '.join(paths)}; this is the whole package.]\n{wide.text}"
+                out = wide
+            if out.text.startswith("No matches"):
+                out.text += (
+                    " The whole package was searched: try a shorter or different pattern, `ignore_case`, or `symbol`."
+                )
+        elif len(paths) > 1:
+            out = repotools.make_read_file(view).handler(ctx, {"paths": paths})
         elif path and (view.co.path / path).is_file():
             if args.get("outline"):
                 out = repotools.make_outline(view).handler(ctx, {"path": path})
             else:
-                window = {k: args[k] for k in ("lines",) if args.get(k)}
                 out = repotools.make_read_file(view).handler(ctx, {"path": path, **window})
+        elif path and not (view.co.path / path).is_dir():
+            out = repotools.make_read_file(view).handler(ctx, {"path": path, **window})  # it says what is close by
         else:
             out = repotools.make_list_files(view).handler(ctx, {"path": path})
         also = f"; also pinned: {', '.join(others)} (pass `version`)" if others else ""
@@ -393,10 +506,21 @@ def make_dependency(deps: Dependencies) -> ToolSpec:
 
     return ToolSpec(
         name="Dependency",
+        aliases={
+            "package": "name",
+            "library": "name",
+            "query": "pattern",
+            "regex": "pattern",
+            "match": "pattern",
+            "file": "path",
+            "definition": "symbol",
+        },
+        also_takes=frozenset(),
         description=(
             "Read the source of a library the repository depends on, at the version its lock file pins (uv.lock, poetry.lock, "
-            "package-lock.json, Cargo.lock). With only `name`: the files at its root. `symbol`: where that function or class is defined. "
-            "`pattern`: grep (under `path` if given). `path` of a file: read it (`lines`: `10-80`), or its shape with `outline: true`. "
+            "package-lock.json, pnpm-lock.yaml, Cargo.lock). With only `name`: the files at its root. `symbol`: where that function or class is defined. "
+            "`pattern`: grep (under `path` or `paths` if given). `path` of a file: read it (`lines`: `10-80`, or `start_line`/`end_line`), "
+            "or its shape with `outline: true`. "
             "Python wheels keep the import folder at the root (`httpx/_client.py`); npm packages often ship built files in `dist/`."
         ),
         parameters={
@@ -408,7 +532,10 @@ def make_dependency(deps: Dependencies) -> ToolSpec:
                 "symbol": {"type": "string", "description": "A name to find the definition of."},
                 "pattern": {"type": "string", "description": "Regular expression to search for."},
                 "path": {"type": "string", "description": "File or folder inside the package."},
+                "paths": {"type": "array", "items": {"type": "string"}, "description": "Several files or folders."},
                 "lines": {"type": "string", "description": "Window of the file, e.g. `120-160`."},
+                "start_line": {"type": "integer"},
+                "end_line": {"type": "integer"},
                 "outline": {"type": "boolean"},
                 "context": {"type": "integer"},
                 "ignore_case": {"type": "boolean"},

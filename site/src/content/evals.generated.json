@@ -1,5 +1,55 @@
 [
  {
+  "id": "EVAL-ACP-SOURCE-OBSERVED",
+  "area": "other",
+  "title": "Live reviews by one model family found as much through an outside harness as through the gateway, in fewer turns (observational)",
+  "headline": "On the owner's live code reviews, Haiku reached through Claude Code over ACP recorded 1.21 findings a review over 580 reviews (2026-12-24 to 2026-12-30) and Haiku reached through the model gateway 1.20 over 414 (2026-12-17 to 2026-12-23); 1.01 and 1.03 of those were posted. The ACP reviews took 3.5 turns against 5.7. The two sets are different weeks and different pull requests, nothing was drawn, and a finding is counted, not judged.",
+  "status": "executed",
+  "maturity": "exploratory",
+  "run_date": "2026-12-30",
+  "hypothesis": "HYP-ACP-SOURCE-PARITY",
+  "dataset": "every live review of the owner's pull requests recorded between 2026-12-17 and 2026-12-30 whose review stage was served by Haiku, by either source",
+  "n": 994,
+  "split": "not drawn: the gateway served the first week and the outside harness the second, as the configuration changed",
+  "model": "Haiku 5.5: claude-haiku-5-5 through the gateway, claude-code/haiku through Claude Code over ACP",
+  "arms": [
+   "gateway",
+   "harness_claude_code"
+  ],
+  "intervention": "The same review pipeline, prompt and tools. In the harness arm the model turns come from Claude Code started with no tools of its own, the reviewer's tools offered over MCP and the reviewer's system prompt in place of its own; in the gateway arm they are plain model calls. Other settings (effort, tool shares, the four abilities on a 25 percent share from 2026-12-28) changed over the fortnight and are not held equal.",
+  "results": [
+   {
+    "metric": "findings_per_review",
+    "unit": "findings recorded per review, mean",
+    "direction": "higher",
+    "values": {
+     "gateway": 1.2,
+     "harness_claude_code": 1.21
+    },
+    "derived": "gateway n=414, harness n=580. Findings posted per review: 1.03 and 1.01. Reviews recorded done: 397 of 414 and 562 of 580 (calculated from the status counts: failed 3 and 2, stale 14 and 9, skipped 0 and 7)."
+   },
+   {
+    "metric": "turns_per_review",
+    "unit": "turns, mean",
+    "direction": "lower",
+    "values": {
+     "gateway": 5.7,
+     "harness_claude_code": 3.5
+    },
+    "derived": "A turn is whatever tool calls arrive together; the outside harness batches calls differently and runs model requests of its own inside a turn, so turns are not like for like. Tokens read per review (input plus cache read), thousands: 449 and 291; tokens written, thousands: 17.0 and 7.8."
+   }
+  ],
+  "failures": "",
+  "limitations": [
+   "Observational: the arms are successive weeks with different pull requests, repositories active and settings; a difference or its absence may be the week, not the source.",
+   "Findings are counted as recorded and posted. Whether they were right, or acted on, was not read; acted-on data for these weeks is not mature.",
+   "One model family, one outside harness, one workload. Antigravity, Codex and OpenCode, and the authoring kinds, are not covered.",
+   "The harness arm has no money cost and its list cost is not recorded, so the arms cannot be set at matched spend.",
+   "One reading of a live database by an AI assistant; the queries are not in a repository."
+  ],
+  "reproducibility": "Group rd_review_runs by the model of the review stage's run (runs.resolved_model, else runs.model) for rows created from 2026-12-17 to 2026-12-30, in the owner's deployed database; the table definitions are in strata-agent at the origin revision."
+ },
+ {
   "id": "EVAL-DIAGRAM-AUTHORING-CORPUS",
   "area": "drawing",
   "title": "On 30 briefs drawn twice, shared SVG authoring finished more of the hard ones and was slightly less faithful on the easy ones",

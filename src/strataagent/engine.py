@@ -13,6 +13,7 @@ Built-in harness safeguards:
 
 import datetime
 import json
+import re
 import time
 import uuid
 from collections import Counter
@@ -968,6 +969,9 @@ def _settle(
         return  # nothing held for this run: most runs, on strata-models
     run_id, over = run.id, run.status in TERMINAL_STATUSES
     # Reading the usage can take seconds: no transaction is held meanwhile, and a lease keeps other drivers off a live run.
+    # An agent holds its own conversation: what it is given now is what it keeps, so a repeat is noted before it is handed
+    # over, and the next request's history still matches the agent's (noted after, it would be taken for another conversation).
+    _note_repeats(s, run, state, once=True)
     token = _begin_lease(s, run, state) if run.status == "running" else None
     messages = _materialise_messages(s, state["messages"], artifact_root=artifact_root)  # as the next request holds it
     s.commit()
@@ -1081,13 +1085,32 @@ def _allow_slow_tool(s: Session) -> None:
 REPEAT_NOTE_MIN_CHARS = 300
 
 
-def _shown_before(messages: list[dict[str, Any]], name: str, arguments: dict[str, Any], text: str) -> int | None:
-    """The turn at which this same call was answered with exactly `text`, if that answer is still whole in the conversation.
+# The heading and footer of one `ReadFile` window (repotools.make_read_file).
+_WINDOW_HEAD = re.compile(r"(.+ @ [^,\n]+), lines (\d+)-(\d+) of \d+\n")
+_WINDOW_MORE = re.compile(r"\n\[\d+ more lines: pass start_line=\d+\](?=\n|$)")
+
+
+def _window_of(text: str) -> tuple[str, int, int, str] | None:
+    """(file and revision, first line, last line, the lines) of an answer that is one `ReadFile` window."""
+    head = _WINDOW_HEAD.match(text)
+    if head is None:
+        return None
+    body = _WINDOW_MORE.split(text[head.end() :])[0]
+    return head[1], int(head[2]), int(head[3]), body
+
+
+def _shown_before(
+    messages: list[dict[str, Any]], name: str, arguments: dict[str, Any], text: str
+) -> tuple[int, bool] | None:
+    """The turn at which this same call was answered with exactly `text`, if that answer is still whole in the conversation,
+    and True; or the turn at which a `ReadFile` window that holds these very lines was shown, and False.
 
     The call has already run again, so what is compared is what it says now: a moved checkout, a changed sibling repository or an
     error that has cleared all give another answer and are shown in full. A result since stubbed by compaction or overflow no longer
     matches, so asking again brings it back."""
     turn = 0
+    window = _window_of(text) if name == "ReadFile" else None
+    inside: int | None = None  # the turn that showed these lines as part of a wider read
     asked: dict[str, tuple[str, str]] = {}  # call id to (tool, arguments) of the latest turn: some providers reuse ids
     same = json.dumps(arguments, sort_keys=True)
     for m in messages:
@@ -1104,11 +1127,41 @@ def _shown_before(messages: list[dict[str, Any]], name: str, arguments: dict[str
             content = str(m.get("content"))
             # The first answer of a tool with a `brief` also carries its description.
             if content == text or content.startswith(f"{text}\n\n[{name}: full description, shown once]\n"):
-                return turn
-    return None
+                return turn, True
+        if window and inside is None and m.get("role") == "tool":
+            earlier = _window_of(str(m.get("content")))
+            if (
+                earlier
+                and earlier[0] == window[0]  # the same file at the same revision
+                and earlier[1] <= window[1]
+                and window[2] <= earlier[2]
+                and f"\n{window[3]}\n" in f"\n{earlier[3]}\n"
+            ):
+                inside = turn
+    return None if inside is None else (inside, False)
 
 
-def _note_repeats(s: Session, run: AgentRun, state: dict[str, Any]) -> None:
+_NOTED = "[Already shown at turn "
+
+
+def _noted_before(messages: list[dict[str, Any]], name: str, arguments: dict[str, Any]) -> bool:
+    asked: set[str] = set()
+    same = json.dumps(arguments, sort_keys=True)
+    for m in messages:
+        for tc in cast(list[dict[str, Any]], m.get("tool_calls") or []):
+            fn = cast(dict[str, Any], tc.get("function") or {})
+            try:
+                args = json.dumps(json.loads(str(fn.get("arguments") or "{}")), sort_keys=True)
+            except ValueError:
+                continue
+            if str(fn.get("name")) == name and args == same:
+                asked.add(str(tc.get("id")))
+        if m.get("role") == "tool" and str(m.get("tool_call_id")) in asked and str(m.get("content")).startswith(_NOTED):
+            return True
+    return False
+
+
+def _note_repeats(s: Session, run: AgentRun, state: dict[str, Any], *, once: bool = False) -> None:
     """Swap the latest turn's repeated answers for a note. Done after compaction, so the note never points at an answer
     that the same request no longer carries."""
     ids = set(cast(list[str], state.pop("repeatable", [])))
@@ -1132,12 +1185,19 @@ def _note_repeats(s: Session, run: AgentRun, state: dict[str, Any]) -> None:
         if m.get("role") != "tool" or call not in ids or call not in calls:
             continue
         name, args = calls[call]
-        shown_at = _shown_before(messages[:i], name, args, str(m.get("content")))
-        if shown_at is not None:
-            m["content"] = (
-                f"[Already shown at turn {shown_at}, unchanged: {name} with these same arguments. Read it there.]"
-            )
-            _emit(s, run, state, "repeat_noted", {"id": call, "name": name, "turn": shown_at})
+        found = _shown_before(messages[:i], name, args, str(m.get("content")))
+        # `once`: what an agent over ACP has since dropped from its own context cannot be seen from here, so asking again gets it.
+        if found is None or (once and _noted_before(messages[:i], name, args)):
+            continue
+        shown_at, same_call = found
+        why = (
+            f"unchanged: {name} with these same arguments"
+            if same_call
+            else "these lines, unchanged, are part of what was read then"
+        )
+        again = " Ask again if you no longer have it." if once else ""
+        m["content"] = f"{_NOTED}{shown_at}, {why}. Read it there.{again}]"
+        _emit(s, run, state, "repeat_noted", {"id": call, "name": name, "turn": shown_at})
 
 
 def _apply_tool_calls(
@@ -1159,6 +1219,7 @@ def _apply_tool_calls(
         artifact_root=artifact_root,
         durable_mcp=True,
         described=set(cast(list[str], state.get("described_tools") or [])),
+        endings_only=endings_only,
     )
     pending_images: list[str] = continuation.get("images", [])
     pinned_images: list[str] = continuation.get("pinned", [])

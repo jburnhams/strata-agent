@@ -1,5 +1,59 @@
 [
  {
+  "id": "DEC-KEEL-PARKED-RUNS",
+  "title": "A run parks on a provider batch, an MCP task or a gate, and priority decides the batch",
+  "status": "accepted",
+  "date": "2026-12-31",
+  "decided_by": "owner",
+  "features": [
+   "FEAT-BATCH-PARKING"
+  ],
+  "evals": [],
+  "chosen": "A run waits in waiting_llm, waiting_tool or waiting_human holding only its stored state. Priority alone decides whether a model turn parks on a provider batch: low and normal park, high and urgent are answered at once. A job lost to a gateway restart is sent again; one lost any other way is not. Par"
+ },
+ {
+  "id": "DEC-KEEL-MODEL-SOURCES",
+  "title": "Outside harnesses on plan sign-ins are a first-class model source beside the gateway",
+  "status": "accepted",
+  "date": "2026-12-31",
+  "decided_by": "owner",
+  "features": [
+   "FEAT-ACP-MODEL-SOURCE",
+   "FEAT-DEPLOYMENT-TIERS"
+  ],
+  "evals": [
+   "EVAL-ACP-SOURCE-OBSERVED"
+  ],
+  "chosen": "A deployment may serve a tier from the model gateway, from outside harnesses on plan sign-ins over ACP, or both. Keel owns the loop on both: an outside harness runs with its own tools off, takes Keel's tools over MCP and answers one turn at a time. Each harness source declares what it does not let K"
+ },
+ {
+  "id": "DEC-KEEL-BATCHED-READS-AND-REPORT-GROUPS",
+  "title": "Reading tools take several items, a repeated read is shown once, and reports are read in groups",
+  "status": "accepted",
+  "date": "2026-12-30",
+  "decided_by": "owner",
+  "features": [
+   "FEAT-TOOL-GROUPS",
+   "FEAT-FEEDBACK-TOOLS"
+  ],
+  "evals": [],
+  "chosen": "Reading tools take several items in one call, a model may make several calls in a turn, and an unchanged repeated read is answered with a one-line note that adds to the conversation and edits nothing. Problem reports and candidate learnings are grouped by embedding for the person who reads them; gro"
+ },
+ {
+  "id": "DEC-REVIEW-DRAWN-ABILITIES",
+  "title": "New review abilities are offered on a drawn share, and members are drawn by what they have found",
+  "status": "accepted",
+  "date": "2026-12-28",
+  "decided_by": "owner",
+  "features": [
+   "FEAT-GITHUB-REVIEW",
+   "FEAT-OPTION-DRAWS",
+   "FEAT-WORKSPACE-BINDING"
+  ],
+  "evals": [],
+  "chosen": "Data queries, longer context, locked dependencies, a boxed run of the pull request's tests or a few lines, and notes by kind of file are each offered to a drawn share of pull requests and kept, grown or removed on a reading of live reviews. Pictures and the owner's other repositories are read by eve"
+ },
+ {
   "id": "DEC-KEEL-HARNESS-VS-EFFORT",
   "title": "A harness feature is compared with more effort, at cost",
   "status": "accepted",
@@ -8,6 +62,18 @@
   "features": [],
   "evals": [],
   "chosen": "A change that adds a stage, reviewer, skill set or loop must beat the unchanged arm one effort level up at no more cost, or match it for less."
+ },
+ {
+  "id": "DEC-KEEL-AUTHORING-ADDITIONS",
+  "title": "Code-checked drawings, sandboxed model programs, change requests and a service queue join the authoring harness",
+  "status": "accepted",
+  "date": "2026-12-28",
+  "decided_by": "owner",
+  "features": [
+   "FEAT-AUTHORING-ENGINE"
+  ],
+  "evals": [],
+  "chosen": "Drawings checked by code alone, a 3D model written as a sandboxed program, a change request that lets a run end blocked early when no generator can express the brief (the author must still end the run), learned advice entering prompts only through a person, and a service queue for the kinds whose br"
  },
  {
   "id": "DEC-KEEL-APPEND-ONLY",
