@@ -13,7 +13,7 @@ import shutil
 import subprocess
 import tempfile
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, cast
 
@@ -182,11 +182,4 @@ def with_repo(spec: ToolSpec, siblings: Siblings) -> ToolSpec:
             "description": "Another repository of the same owner, e.g. `strata-etch` (a private one only when the repository under review is private or the owner has allowed it); `at` then takes its tags and commits.",
         },
     }
-    return ToolSpec(
-        name=spec.name,
-        aliases=spec.aliases,
-        description=f"{spec.description} {SAYS}",
-        parameters=params,
-        handler=handle,
-        read_only=spec.read_only,
-    )
+    return replace(spec, description=f"{spec.description} {SAYS}", parameters=params, handler=handle)

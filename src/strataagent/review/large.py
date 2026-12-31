@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 from typing import Any, cast
 
-from strataagent.review.diff import DiffFormat, FileDiff, ReviewDiff
+from strataagent.review.diff import HEADER, DiffFormat, FileDiff, ReviewDiff
 from strataagent.tools import ToolContext, ToolResult, ToolSpec
 
 PAGE_CHARS = 60_000  # a page fits one message with room for the opening and the tool results that follow
@@ -191,6 +191,20 @@ def group_opening(diff: ReviewDiff, group: Group, pages: list[str]) -> str:
         + f'<diff_page 1 of {len(pages)} format="{diff.fmt}">\n{pages[0].rstrip()}\n</diff_page>'
         + more
     )
+
+
+def not_shown(diff: ReviewDiff, pages: list[str] | None) -> frozenset[str]:
+    """The changed files a reviewer has not seen from its first message: those on later pages of its diff, and those left out
+    for their size. Generated files, data and prose are left out on purpose and are not asked for."""
+    out = {
+        f.path
+        for f in diff.files
+        if f.elided is not None and ("over the size budget" in f.elided or "per-file limit" in f.elided)
+    }
+    if pages and len(pages) > 1:
+        first = {(m.group(3) or m.group(4)) for row in pages[0].split("\n") if (m := HEADER.match(row))}
+        out |= {f.path for f in diff.files if f.hunks is not None and f.path not in first}
+    return frozenset(out)
 
 
 def make_diff_page(pages: list[str]) -> ToolSpec:

@@ -64,6 +64,9 @@ class ToolContext:
     # Tools with a `brief` that have given their full description in this run. The engine keeps it in the run's state: a `ToolGroup` is built again
     # whenever a run is resumed, and would give the description again.
     described: set[str] = field(default_factory=set[str])
+    # The turn offers only ending tools (the last one): a tool must not send the model off to read or look. Passed in because
+    # the run's stored state is written only when the step ends.
+    endings_only: bool = False
 
 
 @dataclass
@@ -140,6 +143,22 @@ class ToolSpec:
     # A reading tool whose identical repeat may be answered with a short note while the earlier answer is still in the conversation
     # (`engine._shown_before`). Opt in only: never for a tool that runs code or has effects.
     note_repeats: bool = False
+    # When set, an argument that is neither declared nor listed here (nor an alias) was not used, and the answer says so: a call
+    # that quietly did something else than asked cost a turn or a wrong conclusion. None: the tool is not checked.
+    also_takes: frozenset[str] | None = None
+
+
+def _ignored_note(spec: ToolSpec, args: dict[str, Any]) -> str:
+    """What to tell the model about arguments the tool does not take, or ''."""
+    if spec.also_takes is None:
+        return ""
+    takes: dict[str, Any] = spec.parameters.get("properties") or {}
+    unknown = sorted(
+        k for k, v in args.items() if k not in takes and k not in spec.also_takes and v not in (None, "", [])
+    )
+    if not unknown:
+        return ""
+    return f"\n[{spec.name} ignored {', '.join(f'`{k}`' for k in unknown)}: it takes {', '.join(f'`{k}`' for k in takes)}.]"
 
 
 # The most items one call of a `with_many` tool takes, so one turn cannot run a tool without limit.
@@ -478,6 +497,8 @@ class ToolGroup:
             )
             result.artifacts.append(ref)
             result.text = format_stub(ref, preview_text(result.text), total_lines=total_lines)
+        # After the spill, so the note is never stored away with a long answer.
+        result.text += _ignored_note(spec, {k: v for k, v in args.items() if k not in ov.fixed_args})
         if spec.brief and name not in ctx.described and not result.is_error:
             # After the spill above, so a long result's stub still carries the description instead of storing it away with the text.
             ctx.described.add(name)

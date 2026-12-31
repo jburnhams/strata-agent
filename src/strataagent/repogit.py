@@ -370,6 +370,10 @@ def make_history(ws: Any) -> ToolSpec:
 
     return ToolSpec(
         name="History",
+        also_takes=frozenset(
+            {"repo", "path", "file", "sha", "commit", "at", "ref", "scope", "limit", "search", "message", "code"}
+            | {"text", "regex", "patch", "details", "lines", "start_line", "end_line"}
+        ),
         description=(
             "Git history of the repository. With no arguments: the newest commits. `path` (file or folder): the commits that touched it, "
             "following renames. `path` with `lines` (e.g. `120-160`): who last changed each of those lines and in which commit (blame). "

@@ -2,6 +2,17 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2026-12-31: more faults reported against the review tools
+
+Asked (the owner, 2026-12-31): fix the next batch of problem reports, lenient where intent is clear, else a clear error.
+
+- `engine.py`: a `ReadFile` window inside an earlier one is noted like a repeat. An agent over ACP is noted before it is handed the result (noted afterwards, its conversation no longer matched and was started again), once per call. This corrects "Agents over ACP keep their own context and are not covered".
+- `review/followup.py`, `review/tools.py`: a claim needs the anchored line read, not just any part of the file (and a list of matching files is no read); a `Complete` refused for that keeps what it sent; a carried finding moved off the diff is placed, not refused.
+- `review/tools.py`, `review/large.py`, `review/pipeline.py`: `Complete` asks once, never on the last turn, for changed files the reviewer never saw.
+- `review/dependency.py`: reads `pnpm-lock.yaml`; takes `package`, `query`, `paths`, `start_line`/`end_line`; a search under a wrong `path` covers the whole package; "no pin" and "no match" say what to try.
+- `tools.py`, `repotools.py`, `repogit.py`: an argument a reading tool does not use is named (`ToolSpec.also_takes`); more of the usual aliases. `review/batching.py`, `images.py`, `siblings.py` keep the whole tool spec when they wrap it.
+- `docs/review.md`; `tests/unit/test_engine.py`, `test_review_large.py`, `test_review_resume.py`, **new** `test_review_tool_reports_followup.py`.
+
 ## 2026-12-31: six faults the review agent reported about its own tools
 
 Asked (the owner, 2026-12-31): fix the problem reports about `RunCode`, `Grep`, `ReadFile`, `Dependency` and `run_python`.

@@ -370,6 +370,13 @@ def _same_file_elsewhere(ws: RepoView, rel: str) -> str | None:
 
 def make_read_file(ws: RepoView) -> ToolSpec:
     def handle(_ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+        # `offset`/`limit` (other harnesses' read tools) mean a window.
+        if (args.get("offset") is not None or args.get("limit") is not None) and not any(
+            args.get(k) not in (None, "") for k in ("lines", "start_line", "end_line")
+        ):
+            start = max(1, int_arg(args, "offset", 1))
+            size = int_arg(args, "limit", 0)
+            args = {**args, "start_line": start, "end_line": start + size - 1 if size > 0 else None}
         expanded = _expand_globs(ws, args)
         if isinstance(expanded, ToolResult):
             return expanded
@@ -528,6 +535,7 @@ def make_read_file(ws: RepoView) -> ToolSpec:
     return ToolSpec(
         name="ReadFile",
         aliases={"Path": "path", "file_path": "path", "StartLine": "start_line", "EndLine": "end_line"},
+        also_takes=frozenset({"file", "ref", "grep", "offset", "limit"}),
         description=(
             "Read a text file of the repository exactly as it is at the head commit under review, with line numbers. "
             "`path` may be a glob (`src/**/*.py`) to read every file it matches, within a size budget. `lines` may name several ranges (`10-20,80-95`). "
@@ -680,6 +688,8 @@ def make_outline(ws: RepoView) -> ToolSpec:
 
     return ToolSpec(
         name="Outline",
+        aliases={"file": "path", "file_path": "path"},
+        also_takes=frozenset(),
         description=(
             "The shape of one file at the head commit: each function, class, type and method with its signature and the lines it spans "
             "(`start-end`; nested to three levels, definitions under if/try included). Use it before ReadFile on a file you only need the interface of, then read just the ranges that matter."
@@ -755,6 +765,8 @@ def make_definition(ws: RepoView) -> ToolSpec:
 
     return ToolSpec(
         name="Definition",
+        aliases={"symbol": "name", "symbols": "names"},
+        also_takes=frozenset(),
         description=(
             "Find where a function, class, type or variable is defined at the head commit and read its first lines in the same call "
             f"(up to {DEFINITION_MAX} places, {DEFINITION_LINES} lines each, line-numbered; test files last). Use it instead of a Grep for "
@@ -1172,7 +1184,18 @@ def make_grep(ws: RepoView) -> ToolSpec:
 
     return ToolSpec(
         name="Grep",
-        aliases={"match": "pattern", "query": "pattern", "regex": "pattern", "path": "paths"},
+        aliases={
+            "match": "pattern",
+            "query": "pattern",
+            "regex": "pattern",
+            "path": "paths",
+            "-i": "ignore_case",
+            "-A": "after",
+            "-B": "before",
+            "-C": "context",
+            "head_limit": "max_matches",
+        },
+        also_takes=frozenset({"include", "case_sensitive", "mode", "files_with_matches", "files_only", "ref"}),
         description=(
             "Search the repository at the head commit with a regular expression (`\\d`, `\\w`, `(?i)` and lookahead work; `fixed: true` for "
             "a literal). Returns `path:line:text`. Use it to find callers, definitions and other uses before calling a change wrong. "
@@ -1363,6 +1386,7 @@ def make_list_files(ws: RepoView) -> ToolSpec:
     return ToolSpec(
         name="ListFiles",
         aliases={"dir": "path", "folder": "path", "directory": "path", "glob": "pattern"},
+        also_takes=frozenset({"ref"}),
         description=(
             "List one folder of the repository at the head commit (not recursive): files with sizes, folders with a slash. "
             "With `pattern` (a glob such as `src/**/*.ts` or `**/test_*.py`) it instead finds every matching file under `path`, in any folder."
