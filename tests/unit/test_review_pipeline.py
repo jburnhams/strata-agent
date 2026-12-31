@@ -58,6 +58,8 @@ def test_a_review_is_posted_on_the_head_it_read(
         "ListFiles",
         "History",
         "FileDiff",
+        "Read",
+        "Dependency",
         "Complete",
     ]
     assert not (rt.workroot / f"octo_app-7-{remote.head[:12]}").exists()  # the checkout is removed

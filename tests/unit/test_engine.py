@@ -469,48 +469,6 @@ def test_a_repeated_reading_call_is_noted_only_while_its_answer_is_unchanged_and
     assert got[6] == "x" * 400  # a tool that has not opted in
     assert got[7].startswith("other")  # the answer changed
 
-    # Compaction stubs the earlier answer, so the same call is answered in full again.
-    assert engine._shown_before(messages, "Read", same, state["body"]) == (8, True)  # pyright: ignore[reportPrivateUsage]
-    engine.compact_history(
-        db_session,
-        run.id,
-        messages,
-        engine.Compaction(trigger_chars=1_000, keep_turns=1, min_chars=200),
-        artifact_root=tmp_path,
-        force=True,
-    )
-    assert engine._shown_before(messages, "Read", same, state["body"]) is None  # pyright: ignore[reportPrivateUsage]
-
-
-def test_no_note_when_compaction_drops_the_answer_from_the_same_request(db_session: Session, tmp_path: Path):
-    body = "line\n" * 500
-    tools = ToolGroup(
-        [
-            ToolSpec(
-                name="Read",
-                description="",
-                parameters={"type": "object", "properties": {}},
-                handler=lambda _c, _a: ToolResult(text=body),
-                note_repeats=True,
-            ),
-            make_complete_tool(),
-        ]
-    )
-    read = llm.LlmResponse(tool_calls=[llm.LlmToolCall(id="c", name="Read", arguments={})])
-    done = llm.LlmResponse(
-        tool_calls=[llm.LlmToolCall(id="d", name="Complete", arguments={"status": "done", "summary": "ok"})]
-    )
-    fake = FakeLlm([read, read, done])
-    spec = engine.RunSpec(
-        priority="high",
-        initial_user_message="go",
-        compaction=engine.Compaction(trigger_chars=1_000, keep_turns=1, min_chars=200),
-    )
-    run = engine.create_run(db_session, spec)
-    engine.drive_run(db_session, run.id, llm_client=fake, tools=tools, artifact_root=tmp_path)
-    last = [m["content"] for m in json.loads(run.state_json)["messages"] if m.get("tool_call_id") == "c"][-1]
-    assert last.startswith("line")
-
 
 def test_no_note_when_one_turn_reuses_a_call_id(db_session: Session, tmp_path: Path):
     body = "line\n" * 100
@@ -1064,7 +1022,7 @@ def test_a_run_over_its_context_limit_switches_model_and_keeps_the_new_one(db_se
         tool_calls=[llm.LlmToolCall(id="d", name="Complete", arguments={"status": "done", "summary": "ok"})],
     )
     tools = _work_and_complete_tools()
-    policy = engine.ContextPolicy(cope="switch", limit=100_000, ladder=[engine.ContextRung(model="big", limit=400_000)])
+    policy = engine.ContextPolicy(limit=100_000, ladder=[engine.ContextRung(model="big", limit=400_000)])
     spec = engine.RunSpec(model="small", initial_user_message="go", system_prompt="s", context_policy=policy)
     run = engine.create_run(db_session, spec)
     fake = FakeLlm([work(1, 20_000), work(2, 95_000), done])

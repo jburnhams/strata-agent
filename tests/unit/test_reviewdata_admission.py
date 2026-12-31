@@ -194,12 +194,10 @@ def test_configuration_freezes_drawn_tools_and_ignores_malformed_legacy_context(
         tmp_path,
         tool_shares_alts=[{"Grep": 0}, {"Grep": 100}],
         tool_reveal_alts=[{"Grep": "brief"}, {"Grep": "full"}],
-        context_cope_alts=["off", "compact"],
         context_route=True,
     )
     first = live.config_of(rt, "octo/app", 1)
     assert first == live.config_of(rt, "octo/app", 1)  # this PR's independent option draws are stable
-    assert first["context_cope"] in ("off", "compact")
     assert first["context_route"] is True
     assert first["tool_shares"] in ({"Grep": 0}, {"Grep": 100})
     assert first["tool_reveal"] in ({"Grep": "brief"}, {"Grep": "full"})
@@ -261,7 +259,7 @@ def test_terminal_review_requires_real_unless_already_settled(
 def test_historical_terminal_run_creates_its_first_review_data_row(
     db_session: Session, http_server: ScriptedServer, remote: Remote, tmp_path: Path
 ) -> None:
-    rt = runtime(http_server, remote, tmp_path, context_route=True, context_cope="compact")
+    rt = runtime(http_server, remote, tmp_path, context_route=True)
     stored = node(1, headRefOid="a" * 40)
     for _ in range(2):
         http_server.route("POST", "/graphql", {"data": {"repository": {"pullRequest": stored}}})
@@ -298,6 +296,7 @@ def test_historical_terminal_run_creates_its_first_review_data_row(
     config = json.loads(recorded.config_json)
     assert (config["terminal"], config["settled"], config["usage_complete"]) == (True, True, True)
     assert config["reserved"] is False
+    # `context_cope` is read from a run made while the draw existed, so an old review keeps what it was held to.
     assert (config["model"], config["context_cope"], config["context_route"]) == (
         "routed-model",
         "compact",

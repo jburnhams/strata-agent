@@ -5,27 +5,6 @@
   models_url        base URL of the local strata-models service (default: `http://127.0.0.1:8366`).
   default_model     default strata-models model key for new runs (default: `claude-haiku-5-5-api`, the `chat` role's model).
   default_priority  default scheduling priority: `high` (sync), `normal` (batched), or `low` (batched evals).
-  resend_thinking   which new runs send a model its own thinking back on their next turns, for the providers that take it (thinking.py,
-                    docs/thinking.md): `half` (default) draws half of them, `true` all, `false` none. A run keeps what it began with.
-  service_url       where `strata-agent submit` finds the running service (default http://127.0.0.1:8360).
-  worker_parallel   agent slots: jobs (queued runs and reviews) the worker has running at once, 1 to 16 (default 1).
-  worker_review_command  command that reviews one queued pull request, e.g. `strata-agent review work --post --max 1`; the
-                    worker runs it in a slot (default empty: something else takes the review queue).
-  llm_backend       who takes model turns: `strata-models` (default) or `acp`, an ACP agent (OpenCode) on its own plan sign-in,
-                    waiting while the plan's allowance is spent (docs/acp.md).
-  review_llm_backend  the same for pull-request reviews alone; empty (default) follows `llm_backend`.
-  acp_models        `requested=agent-model` pairs for `llm_backend=acp`; `*` is the rest and the value `strata-models` keeps an id there.
-  acp_groups        `acp-small`, `acp-medium`, `acp-large`: `name=model,model;...`: agent ids only, OpenCode members first, the rest by allowance left; `>` starts a lower priority.
-  acp_concurrency   `name=N,...`: turns a harness (`claude-code`) or agent (`claude-code/haiku`) may work on at once, across all
-                    processes (default empty: no limit). A group passes a full agent over; time waiting on tools does not count.
-  acp_reserve_percent  a plan with no more than this share of its 5-hour window or week left gets no new runs from a group (default 10; 0: none).
-  acp_command       OpenCode's executable (default `opencode`).
-  acp_agy_command   Antigravity's executable, for `agy/<model>` ids (default `agy`).
-  acp_claude_command  Claude Code's ACP adapter, for `claude-code/<model>` ids (default `claude-agent-acp`).
-  acp_codex_command   Codex's ACP adapter, for `codex/<model>` ids (default `codex-acp`).
-
-Pull-request review (`strata-agent review`, see docs/review.md); the GitHub token is `GITHUB_TOKEN` or `GH_TOKEN`, never a setting:
-
   review_repos        `owner/name` repositories `review poll` watches (comma-separated in the environment). `owner/*` is every
                       repository the token's account owns under that name (forks and archived ones left out), and `-owner/name`
                       takes one out again.
@@ -64,16 +43,10 @@ Pull-request review (`strata-agent review`, see docs/review.md); the GitHub toke
   review_large_max_comments  the most comments a large pull request posts: 1 to 100, or `none` (default: no limit).
   review_report_findings  `true` gives every reviewer (a single review, each pass, each group of a large one) a `ReportFindings` tool (a few findings per call, each with a ref) so a finding is
                       kept as soon as it is made; `false` (default) ends with all findings in `Complete`. Off until measured (docs/review.md).
-  review_compaction   `off` (default), or `<characters>:<turns>` such as `120000:4`: once the review's messages hold that many characters, tool results older
-                      than that many turns become stubs the model can `Read` back (engine.Compaction). Off until measured. `context:<tokens>` is a safety net
-                      for a model of that context size: compaction starts at 60 % of it (about 4 characters a token), 4 turns kept.
   review_sandbox_runner engine of a review's `run_python` (`monty`, `eryx`, `quickjs`; alternatives such as `monty|eryx` are drawn per pull request and
                       recorded as `sandbox_engine`); empty uses `sandbox_runner`
-  review_context_cope `off` (default), `compact`, `switch` or `compact+switch`: how a review copes as its measured context nears its model's limit (review_context_limits). `compact` stubs
-                      old tool results at 80 % of the limit; `switch` moves the rest of the run to the next model up the limits at 90 %; `compact+switch` compacts, then switches when
-                      compaction keeps being needed. Alternatives (`compact|switch|compact+switch`) are drawn once per pull request, like review_model, and recorded (review/context.py).
   review_context_limits  `model=tokens` pairs: the context each review model is trusted with (a policy, not its window). Default `small-fast=100000,claude-haiku-5-5-api=100000,glm-5.3-opencode-go-api=150000,small=200000`;
-                      a model not named has 150000. The models above a run's own are where `switch` goes, smallest first.
+                      a model not named has 150000. As a review nears its model's limit it moves to the next model up these limits (never for a requested review).
   review_context_route  `true` scales each review_model alternative's chance by how likely the pull request's review is to stay under that model's limit (lines and files changed predict it
                       weakly: it shifts the draw, it does not choose); `false` (default) draws with equal chance.
   review_post         `true` posts reviews to GitHub; `false` (default) records them without posting (a dry run).
@@ -191,34 +164,6 @@ def _max_comments(value: str) -> str:
     return str(n)
 
 
-CONTEXT_FRACTION = 0.6  # of a model's context at which `review_compaction = context:<tokens>` starts compacting
-CONTEXT_KEEP_TURNS = 4
-
-
-def _compaction(value: str) -> str:
-    """`off`, or `<characters>:<turns>` (for example `120000:4`): see `engine.Compaction`."""
-    text = value.strip().lower()
-    if text == "off":
-        return text
-    if text.startswith("context:"):
-        try:
-            tokens = int(text.removeprefix("context:"))
-        except ValueError:
-            raise ValueError(f"review_compaction context:<tokens> needs a whole number, not {value!r}") from None
-        if tokens < 1000:
-            raise ValueError("review_compaction context:<tokens> needs at least 1000 tokens")
-        return f"{int(tokens * 4 * CONTEXT_FRACTION)}:{CONTEXT_KEEP_TURNS}"
-    try:
-        chars, turns = (int(x) for x in text.split(":"))
-    except ValueError:
-        raise ValueError(
-            f"review_compaction is `off` or <characters>:<turns kept>, such as 120000:4, not {value!r}"
-        ) from None
-    if chars < 1000 or turns < 1:
-        raise ValueError("review_compaction needs at least 1000 characters and 1 turn kept")
-    return f"{chars}:{turns}"
-
-
 def _llm_backend(value: str) -> str:
     value = value.strip()
     if value not in ("strata-models", "acp"):
@@ -302,12 +247,6 @@ def _model_sandbox(value: str) -> str:
     if bad:
         raise ValueError(f"model_sandbox is monty or eryx (or both separated by |), not {bad[0]!r}")
     return "|".join(names)
-
-
-def _context_cope(value: str) -> str:
-    from strataagent.review import context  # local: review imports settings
-
-    return context.canonical_cope(value.strip() or "off")
 
 
 def _context_limits(value: str) -> str:
@@ -442,7 +381,6 @@ SETTINGS = Settings(
         Setting("models_url", default="http://127.0.0.1:8366", normalise=non_empty),
         Setting("default_model", default="claude-haiku-5-5-api", normalise=non_empty),
         Setting("default_priority", default="normal", choices=list(PRIORITIES)),
-        Setting("resend_thinking", default="half", choices=["half", "true", "false"]),
         ListSetting("review_repos", sep=","),
         Setting("review_since", default="", normalise=_since),
         Setting("review_details_url", default="", normalise=_base_url),
@@ -464,8 +402,6 @@ SETTINGS = Settings(
         Setting("review_report_findings", default="false", normalise=boolean),
         Setting("review_tool_shares", default="", normalise=_tool_shares),
         Setting("review_tool_reveal", default="", normalise=_tool_reveal),
-        Setting("review_compaction", default="off", normalise=_compaction),
-        Setting("review_context_cope", default="off", normalise=_context_cope),
         Setting("review_sandbox_runner", default="", normalise=_review_sandbox_runner),
         Setting("review_context_limits", default="", normalise=_context_limits),
         Setting("review_context_route", default="false", normalise=boolean),
@@ -583,11 +519,6 @@ def default_model() -> str:
     return SETTINGS.get("default_model")
 
 
-def resend_thinking() -> str:
-    """Which new runs send a model its earlier thinking back: `half`, `true` or `false` (thinking.py `draw`)."""
-    return SETTINGS.get("resend_thinking")
-
-
 def default_priority() -> Priority:
     """Default run priority (`high`, `normal`, or `low`)."""
     return cast(Priority, SETTINGS.get("default_priority"))
@@ -643,15 +574,6 @@ def review_requested_model() -> str:
     return SETTINGS.get("review_requested_model")
 
 
-def review_compaction() -> tuple[int, int] | None:
-    """The review's compaction as (characters, turns kept), or None when off."""
-    value = SETTINGS.get("review_compaction")
-    if value == "off":
-        return None
-    chars, turns = value.split(":")
-    return int(chars), int(turns)
-
-
 def review_report_findings() -> bool:
     """Whether every reviewer reports findings as they go (`ReportFindings`) instead of all in `Complete`."""
     return SETTINGS.get("review_report_findings") == "true"
@@ -667,13 +589,6 @@ def review_sandbox_engines() -> list[str]:
     """The alternatives of `review_sandbox_runner`; none when it is empty."""
     value = SETTINGS.get("review_sandbox_runner")
     return value.split("|") if value else []
-
-
-def review_context_cope_options() -> list[str]:
-    """The alternatives of the context-coping setting, one per `|`; `["off"]` by default."""
-    from strataagent.review import context
-
-    return context.parse_cope(SETTINGS.get("review_context_cope") or "off")
 
 
 def review_context_limits() -> list[tuple[str, int]]:

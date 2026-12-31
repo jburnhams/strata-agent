@@ -2796,8 +2796,6 @@ export interface components {
             pipeline_run_id: number | null;
             /** Priority */
             priority: string;
-            /** Resend Thinking */
-            resend_thinking: boolean | null;
             /** Resolved Model */
             resolved_model: string | null;
             /** Stage Name */
@@ -2890,8 +2888,6 @@ export interface components {
             pipeline_run_id: number | null;
             /** Priority */
             priority: string;
-            /** Resend Thinking */
-            resend_thinking: boolean | null;
             /** Resolved Model */
             resolved_model: string | null;
             /** Stage Name */
@@ -3210,21 +3206,12 @@ export interface components {
             redraw_judge_model: string;
             /** Redraw Model */
             redraw_model: string;
-            /**
-             * Resend Thinking
-             * @enum {string}
-             */
-            resend_thinking: "half" | "true" | "false";
             /** Retrospective Model */
             retrospective_model: string;
             /** Review Auto Followup */
             review_auto_followup: string;
             /** Review Auto Large */
             review_auto_large: string;
-            /** Review Compaction */
-            review_compaction: string;
-            /** Review Context Cope */
-            review_context_cope: string;
             /** Review Context Limits */
             review_context_limits: string;
             /** Review Context Route */

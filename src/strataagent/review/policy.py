@@ -259,6 +259,11 @@ def seal(rt: ReviewRuntime, data: Mapping[str, Any], *, admission: Admission) ->
     }
 
 
+# Fields a configuration frozen before 2026-12-31 may still name. In-place compaction and its draw were retired (agent-design `spec/tools.md`,
+# "When a conversation nears its model's limit"), so a resumed or followed-up review is read without them and switches instead.
+RETIRED_FIELDS = frozenset({"compaction", "context_cope", "context_cope_alts"})
+
+
 def restore(rt: ReviewRuntime, input_json: str | Mapping[str, Any]) -> ReviewRuntime:
     """Restore immutable behavior settings, retaining credentials, checkout root and display state."""
     raw = json.loads(input_json) if isinstance(input_json, str) else dict(input_json)
@@ -281,7 +286,7 @@ def restore(rt: ReviewRuntime, input_json: str | Mapping[str, Any]) -> ReviewRun
     # isolation requirement in `cfg` always come from the current runtime, never from an earlier head's freeze.
     operator_owned = {"post_reviews", "cfg"}
     for name, value in config.items():
-        if name in operator_owned and name in fields:
+        if name in RETIRED_FIELDS or (name in operator_owned and name in fields):
             continue
         if name not in fields or name in {
             "gh",

@@ -441,7 +441,6 @@ export const handlers = [
       cache_read: 0,
       cache_write: 0,
       cost_usd: 0,
-      resend_thinking: false,
       thinking_returned: 0,
       thinking_sent: 0,
       outcome: null,

@@ -249,7 +249,6 @@ def resume_start(s: Session, run_id: int, message: str, *, model: str) -> StageS
         messages=messages,
         system_prompt=str(old.get("effective_system_prompt") or "") or None,
         state=state,
-        resend_thinking=run.resend_thinking,
     )
 
 

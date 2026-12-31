@@ -1,14 +1,13 @@
 import datetime
 import json
 import math
-from pathlib import Path
 from typing import Any
 
 import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from strataagent import engine, llm, settings
+from strataagent import engine, llm, settings, thinking
 from strataagent.models import AgentRun, RunEvent
 from strataagent.review import choice, context, modelshare, status
 from tests.unit.test_review_reported import new_run
@@ -36,83 +35,57 @@ def turns(n: int) -> list[dict[str, Any]]:
     return msgs
 
 
-def policy(cope: str, **over: Any) -> engine.ContextPolicy:
+def policy(limit: int = 100_000) -> engine.ContextPolicy:
     ladder = [engine.ContextRung(model="glm>free", limit=150_000), engine.ContextRung(model="small", limit=200_000)]
-    return engine.ContextPolicy(cope=cope, limit=100_000, ladder=ladder, **over)  # type: ignore[arg-type]
+    return engine.ContextPolicy(limit=limit, ladder=ladder)
 
 
 def events(s: Session, run: AgentRun, kind: str) -> list[RunEvent]:
     return list(s.scalars(select(RunEvent).where(RunEvent.run_id == run.id, RunEvent.kind == kind)))
 
 
-def cope(s: Session, run: AgentRun, state: dict[str, Any], p: engine.ContextPolicy, tmp: Path) -> None:
-    engine.cope_with_context(s, run, state, p, artifact_root=tmp)
-
-
-def test_below_threshold_does_nothing(db_session: Session, tmp_path: Path) -> None:
+def test_below_the_threshold_nothing_moves(db_session: Session) -> None:
     run = new_run(db_session)
-    state: dict[str, Any] = {"messages": turns(8), "ctx_last": 50_000}
-    cope(db_session, run, state, policy("compact+switch"), tmp_path)
-    assert not events(db_session, run, "compaction")
+    state: dict[str, Any] = {"messages": turns(8), "ctx_last": 89_999}
+    engine.switch_up_ladder(db_session, run, state, policy())
     assert not events(db_session, run, "context_switch")
     assert "model_now" not in state
 
 
-def test_compact_stubs_near_limit_and_never_switches(db_session: Session, tmp_path: Path) -> None:
+def test_switch_moves_up_the_ladder_one_rung_at_a_time_without_editing_or_carrying_thinking(
+    db_session: Session,
+) -> None:
     run = new_run(db_session)
-    state: dict[str, Any] = {"messages": turns(8), "ctx_last": 85_000}
-    cope(db_session, run, state, policy("compact"), tmp_path)
-    assert len(events(db_session, run, "compaction")) == 1
-    assert not events(db_session, run, "context_switch")
-    assert state["compact_turns"] == [run.turns]
-    assert any(str(m["content"]).startswith("[Compacted") for m in state["messages"] if m["role"] == "tool")
-    state["ctx_last"] = 99_000
-    cope(db_session, run, state, policy("compact"), tmp_path)
-    assert "model_now" not in state
-
-
-def test_switch_moves_up_the_ladder_one_rung_at_a_time(db_session: Session, tmp_path: Path) -> None:
-    run = new_run(db_session)
-    state: dict[str, Any] = {"messages": turns(8), "ctx_last": 95_000, "served_by": "haiku"}
-    p = policy("switch")
-    cope(db_session, run, state, p, tmp_path)
-    assert not events(db_session, run, "compaction")
+    messages = turns(8)
+    messages[1] |= {thinking.FIELD: {"data": "t"}, thinking.PREFIX: "h"}
+    said = [m["content"] for m in messages]
+    state: dict[str, Any] = {"messages": messages, "ctx_last": 90_000, "served_by": "haiku"}
+    p = policy()
+    engine.switch_up_ladder(db_session, run, state, p)
     assert (state["model_now"], state["limit_now"], state["served_by"]) == ("glm>free", 150_000, "")
     assert state["switches"][0]["from"] == run.model
+    assert [m["content"] for m in state["messages"]] == said  # no answered result is stubbed
+    assert not any(thinking.FIELD in m or thinking.PREFIX in m for m in state["messages"])
     state["ctx_last"] = 100_000  # under 90 % of the new limit: stays
-    cope(db_session, run, state, p, tmp_path)
+    engine.switch_up_ladder(db_session, run, state, p)
     assert state["model_now"] == "glm>free"
     state["ctx_last"] = 140_000
-    cope(db_session, run, state, p, tmp_path)
+    engine.switch_up_ladder(db_session, run, state, p)
     assert state["model_now"] == "small"
-    assert len(state["switches"]) == 2
     state["ctx_last"] = 199_000
-    cope(db_session, run, state, p, tmp_path)  # top of the ladder: nowhere to go
+    engine.switch_up_ladder(db_session, run, state, p)  # top of the ladder: nowhere to go
     assert state["model_now"] == "small"
-    assert len(events(db_session, run, "context_switch")) == 2
+    assert len(events(db_session, run, "context_switch")) == len(state["switches"]) == 2
 
 
-def test_compact_then_switch_switches_after_repeated_compactions(db_session: Session, tmp_path: Path) -> None:
-    run = new_run(db_session)
-    state: dict[str, Any] = {"messages": turns(12), "ctx_last": 85_000}
-    p = policy("compact+switch", keep_turns=2)
-    cope(db_session, run, state, p, tmp_path)
-    assert len(events(db_session, run, "compaction")) == 1
-    assert "model_now" not in state
-    run.turns += 1
-    state["messages"] += turns(4)[1:]
-    state["ctx_last"] = 86_000
-    cope(db_session, run, state, p, tmp_path)
-    assert state["model_now"] == "glm>free"  # the second compaction in the window moves it up
-    assert state["compact_turns"] == []
-
-
-def test_compact_then_switch_switches_when_nothing_is_left_to_stub(db_session: Session, tmp_path: Path) -> None:
-    run = new_run(db_session)
-    state: dict[str, Any] = {"messages": turns(2), "ctx_last": 95_000}
-    cope(db_session, run, state, policy("compact+switch"), tmp_path)
-    assert not events(db_session, run, "compaction")
-    assert state["model_now"] == "glm>free"
+def test_a_stored_spec_with_the_retired_compaction_fields_still_reads() -> None:
+    old = {
+        "model": "small",
+        "compaction": {"trigger_chars": 80_000, "keep_turns": 4},
+        "context_policy": {"cope": "compact+switch", "limit": 100_000, "ladder": [], "compact_at": 0.8},
+    }
+    spec = engine.RunSpec.model_validate(old)
+    assert spec.context_policy == engine.ContextPolicy(limit=100_000)
 
 
 def test_context_of_and_limits() -> None:
@@ -134,21 +107,11 @@ def test_parsing_and_settings(monkeypatch: pytest.MonkeyPatch) -> None:
     for bad in ("a", "a=x", "a=5", "a=1000,a=2000"):
         with pytest.raises(ValueError, match="review_context_limits"):
             context.parse_limits(bad)
-    assert context.parse_cope("compact|switch") == ["compact", "switch"]
-    assert context.canonical_cope(" compact | off ") == "compact|off"
-    with pytest.raises(ValueError, match="review_context_cope"):
-        context.parse_cope("squash")
-    assert settings._context_cope("") == "off"
     assert settings._context_limits("") == ""
     assert settings._context_limits("x=2000") == "x=2000"
-    assert context.policy_for("small", "off", LIMITS) is None
-    p = context.policy_for("claude-haiku-5-5-api>free", "compact", LIMITS)
-    assert p is not None
-    assert p.limit == 100_000
-    assert p.ladder == []
-    p = context.policy_for("claude-haiku-5-5-api>free", "switch", LIMITS)
-    assert p is not None
-    assert len(p.ladder) == 2
+    p = context.policy_for("claude-haiku-5-5-api>free", LIMITS)
+    assert (p.limit, len(p.ladder)) == (100_000, 2)
+    assert context.policy_for("claude-haiku-5-5-api>free", LIMITS, switches=False).ladder == []
     assert llm.is_group("small")
     assert llm.is_group("small-fast")
     assert llm.is_group("free2")
@@ -274,17 +237,9 @@ def test_review_context_is_read_from_the_runs(db_session: Session) -> None:
     assert live._find([{"a": 1}, {"b": {"c": 2}}], "c") == 2
 
 
-def test_a_continued_or_retried_run_keeps_the_model_it_moved_to_but_not_the_old_compaction_turns() -> None:
-    old = {
-        "model_now": "big",
-        "limit_now": 400_000,
-        "ctx_peak": 9,
-        "ctx_last": 8,
-        "switches": [{"to": "big"}],
-        "compact_turns": [5, 6],
-    }
+def test_a_continued_or_retried_run_keeps_the_model_it_moved_to() -> None:
+    old = {"model_now": "big", "limit_now": 400_000, "ctx_peak": 9, "ctx_last": 8, "switches": [{"to": "big"}]}
     new: dict[str, Any] = {}
     engine.carry_context(old, new)
     assert new["model_now"] == "big"
     assert new["switches"] == [{"to": "big"}]
-    assert "compact_turns" not in new
