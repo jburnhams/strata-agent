@@ -1,5 +1,6 @@
 """Faults agents reported against the review tools (2026-12-31): repeats, follow-up reads, `Dependency`, arguments, unread files."""
 
+import dataclasses
 import json
 from pathlib import Path
 from typing import Any
@@ -285,3 +286,29 @@ def test_a_later_range_of_a_long_read_counts_as_read(
     assert len(answers[0]) > 2000
     assert status == "done", answers[1]
     assert outcome["thread_updates"] == update
+
+
+def test_a_thread_is_shown_its_code_at_the_head(tmp_path: Path) -> None:
+    (tmp_path / "a.py").write_text("".join(f"line_{n}\n" for n in range(1, 101)))
+    thread = followup.ThreadCandidate(
+        thread_id="T1",
+        root_comment_id=1,
+        path="a.py",
+        line=50,
+        current_line=50,
+        at_sha="abc",
+        root_body="guard it",
+        kind="code_changed",
+    )
+    outdated = dataclasses.replace(thread, thread_id="T2", current_line=None)
+    gone = dataclasses.replace(thread, thread_id="T3", path="gone.py")
+    got = followup.with_code_now(tmp_path, [thread, outdated, gone])
+    assert got[0].now_lines == (38, 62)
+    assert "    50  line_50" in got[0].code_now
+    assert [c.now_lines for c in got[1:]] == [None, None]
+
+
+def test_a_refusal_for_several_unread_places_gives_one_call(db_session: Session) -> None:
+    claims: dict[str, followup.Claim] = {"thread T1": ("a.py", 50), "thread T2": ("b.py", None)}
+    out = followup.unread_claims(db_session, 999, claims, {})
+    assert out[-1] == 'One call reads them all: ReadFile reads=[{"path": "a.py", "lines": "30-70"}, {"path": "b.py"}]'

@@ -312,15 +312,16 @@ def test_a_carried_finding_can_move_file_and_range() -> None:
     assert followup.apply_carried(f, {"line": 7})["end_line"] is None  # a moved start drops the old end
 
 
-def test_a_resumed_follow_up_cannot_call_a_finding_fixed_without_reading_the_file(
+def test_a_resumed_follow_up_counts_the_lines_its_diff_shows_as_read(
     http_server: ScriptedServer, tmp_path: Path, db_session: Session
 ) -> None:
     remote, remote2 = _two_heads(tmp_path)
     rt = _stale_review(http_server, remote, remote2, tmp_path, db_session)
     _next_round(http_server, remote2)
     answer = _complete(findings=[], carried_updates=[{"ref": 1, "verdict": "fixed", "note": "guarded now"}])
-    fake = FakeLlm([answer, _read_app(), answer])
+    fake = FakeLlm([answer])
     row = dispatcher.review_pr(db_session, rt, REPO, 7, llm_client=fake)
     assert row is not None
     assert row.status == "done"
-    assert "you have not read line 13 of src/app.py" in str(fake.requests[1].messages[-1]["content"])
+    assert len(fake.requests) == 1  # accepted at once: line 13 is in the diff the run was sent
+    assert "<incremental_diff" in str(fake.requests[0].messages[-1]["content"])
