@@ -35,6 +35,15 @@ jobs:
     # The code sandbox's subprocess runner uses bubblewrap; Ubuntu 24.04 otherwise refuses the user namespace it needs.
     - name: Let bubblewrap make user namespaces
       run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+    # RunCode is offered only where a systemd scope can cap a command. Without a user manager its tests would skip, so say so here.
+    - name: A user manager for RunCode's limits
+      run: |-
+        sudo loginctl enable-linger "$USER"
+        sleep 2
+        export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+        echo "XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR" >> "$GITHUB_ENV"
+        systemd-run --user --scope --quiet --collect -p MemoryMax=1G -p TasksMax=64 -p CPUQuota=100% -- true
+      shell: bash
     # asset_model's eryx tests need the model kit built for WebAssembly: the folder wheels/site.py makes, from the newest
     # release of the wheels workflow.
     - name: Model kit for eryx
@@ -55,6 +64,7 @@ jobs:
       env:
         STRATA_PUBLIC_DENY: ${{ secrets.STRATA_PUBLIC_DENY }}
       run: |-
+        uv run --no-sync python -c "from strataagent.review import runbox; assert runbox.available(), runbox.unavailable()"
         uv run --no-sync strata-check --fast
         uv run --no-sync strata-db check
         uv build && uv run --no-sync strata-public-check . dist/*

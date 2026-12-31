@@ -6,7 +6,8 @@ Why: reviewers could say what code looks like it does, not what it does; problem
 - Every command runs under `bwrap` with its own namespaces: no network (a loopback only, so a test may talk to itself), no home folder, a
   cleared environment (no tokens), the system and the toolchains read-only, and only the box's own folders writable. The host's services,
   the live database's socket included, are not there.
-- Memory, processes and CPU are capped with a systemd scope where there is one; each file and the whole call have a size and time limit.
+- Memory, processes and CPU are capped with a systemd scope; each file and the whole call have a size and time limit. Where the
+  host cannot set all of the first three, `RunCode` is not offered (agent-design `spec/review.md` §2b).
 - Nothing a command could write is read back by the host, or used by it as a mount source: each of the box's folders is bound on its own, so
   from inside it is a mount point that cannot be swapped for a link, and bwrap itself starts with an empty environment (`/proc/1/environ`).
 - Each call gets a new copy of the checkout, and the host never runs anything in that copy (no git: a `.git/config` the code wrote would
@@ -59,22 +60,68 @@ def _probe(argv: list[str]) -> bool:
         return False
 
 
-@functools.cache
-def available() -> bool:
-    """Whether this machine can box a command: bwrap present and allowed to make namespaces (Linux only)."""
+def can_box() -> str:
+    """Why this machine cannot box a command ('' when it can): bwrap present and allowed to make namespaces (Linux only)."""
     bwrap = shutil.which("bwrap")
-    return bwrap is not None and _probe([bwrap, "--unshare-all", "--ro-bind", "/", "/", "--die-with-parent", "true"])
+    if bwrap is None:
+        return "bwrap is not installed"
+    return "" if _namespaces(bwrap) else "bwrap may not make namespaces"
 
 
 @functools.cache
-def _scope() -> list[str]:
-    """The prefix that caps a command's memory, processes and CPU, where systemd can make one."""
-    run = shutil.which("systemd-run")
-    if run is None:
-        return []
+def _namespaces(bwrap: str) -> bool:
+    return _probe([bwrap, "--unshare-all", "--ro-bind", "/", "/", "--die-with-parent", "true"])
+
+
+# Printed from inside a scope: the limits its own control group actually has. `systemd-run` accepts a limit whose controller was
+# not delegated to the user's manager and then does not apply it, so its success proves nothing.
+_READ_LIMITS = (
+    r'd=/sys/fs/cgroup$(sed -n "s/^0:://p" /proc/self/cgroup); '
+    'for f in memory.max pids.max cpu.max; do printf "%s " "$f"; cat "$d/$f" || echo; done'
+)
+
+
+def limits_set(report: str) -> list[str]:
+    """Which of memory, process and CPU limits are not set, from `_READ_LIMITS`' output."""
+    values = {words[0]: words[1] for line in report.splitlines() if len(words := line.split()) > 1}
+    names = {"memory.max": "memory", "pids.max": "process", "cpu.max": "CPU"}
+    return [name for file, name in names.items() if values.get(file, "max") == "max"]
+
+
+@functools.cache
+def _scope_of(run: str) -> tuple[tuple[str, ...], str]:
+    """(the prefix that caps a command's memory, processes and CPU, '') or ((), why there is none)."""
     prefix = [run, "--user", "--scope", "--quiet", "--collect", "-p", f"MemoryMax={MEMORY}", "-p", "MemorySwapMax=0"]
     prefix += ["-p", f"TasksMax={TASKS}", "-p", "CPUQuota=400%", "--"]
-    return prefix if _probe([*prefix, "true"]) else []
+    try:
+        done = subprocess.run(  # noqa: S603 - fixed arguments
+            [*prefix, "/bin/sh", "-c", _READ_LIMITS], capture_output=True, text=True, timeout=30, env=_host_env()
+        )
+    except (OSError, subprocess.SubprocessError) as e:
+        return (), f"systemd-run failed: {e}"
+    if done.returncode != 0:
+        return (), f"systemd-run cannot make a scope: {done.stderr.strip()[-200:]}"
+    unset = limits_set(done.stdout)
+    if unset:
+        return (), f"a scope does not get its {', '.join(unset)} limit (controller not delegated, or no cgroup v2)"
+    return tuple(prefix), ""
+
+
+def _scope() -> tuple[list[str], str]:
+    run = shutil.which("systemd-run")
+    if run is None:
+        return [], "systemd-run is not installed"
+    prefix, why = _scope_of(run)
+    return list(prefix), why
+
+
+def unavailable() -> str:
+    """Why `RunCode` is not offered on this machine ('' when it is): it needs the box and all of its limits."""
+    return can_box() or _scope()[1]
+
+
+def available() -> bool:
+    return not unavailable()
 
 
 def _host_env() -> dict[str, str]:
@@ -187,7 +234,7 @@ class RunBox:
 
     def _run(self, argv: list[str], timeout: float) -> tuple[int | None, str]:
         """(exit code, or None when stopped for time; the output). Output goes to a file so a flood cannot fill memory."""
-        prefix = _scope()
+        prefix = _scope()[0]
         limit = shutil.which("prlimit")
         if limit:
             prefix = [*prefix, limit, f"--fsize={FILE_LIMIT}", "--core=0", "--"]
