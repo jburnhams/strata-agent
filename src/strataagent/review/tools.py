@@ -14,7 +14,6 @@ line prefixed with its line number, which is what a finding must cite, or git's 
 import copy
 import dataclasses
 import functools
-import json
 import os
 import re
 import shutil
@@ -29,7 +28,6 @@ from typing import Any, cast
 from strata_python import oslib
 
 from strataagent import repogit
-from strataagent.models import AgentRun
 from strataagent.repotools import (
     DEFAULT_WINDOW as DEFAULT_WINDOW,
 )
@@ -375,8 +373,7 @@ def _read_the_rest(spec: ToolSpec, not_shown: frozenset[str]) -> ToolSpec:
     def handle(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
         if str(args.get("status")) != "done":
             return inner(ctx, args)
-        run = ctx.session.get(AgentRun, ctx.run_id)
-        if run is None or json.loads(run.state_json or "{}").get("final_turn_steered"):
+        if ctx.endings_only:
             return inner(ctx, args)
         missed = set(not_shown)
         for name, asked, text, failed in followup.calls_of(ctx.session, ctx.run_id):

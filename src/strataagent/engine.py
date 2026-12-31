@@ -1219,6 +1219,7 @@ def _apply_tool_calls(
         artifact_root=artifact_root,
         durable_mcp=True,
         described=set(cast(list[str], state.get("described_tools") or [])),
+        endings_only=endings_only,
     )
     pending_images: list[str] = continuation.get("images", [])
     pinned_images: list[str] = continuation.get("pinned", [])

@@ -64,6 +64,9 @@ class ToolContext:
     # Tools with a `brief` that have given their full description in this run. The engine keeps it in the run's state: a `ToolGroup` is built again
     # whenever a run is resumed, and would give the description again.
     described: set[str] = field(default_factory=set[str])
+    # The turn offers only ending tools (the last one): a tool must not send the model off to read or look. Passed in because
+    # the run's stored state is written only when the step ends.
+    endings_only: bool = False
 
 
 @dataclass

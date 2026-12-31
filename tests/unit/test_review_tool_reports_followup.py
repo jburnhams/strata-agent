@@ -159,6 +159,14 @@ def test_changed_files_never_shown_are_asked_for_once(
     assert not any("have not opened" in a for a in answers)
 
 
+def test_the_last_turn_is_not_refused_for_unread_files(ws: tools.ReviewWorkspace, db_session: Session) -> None:
+    group = ToolGroup(tools.review_tools(ws, not_shown=frozenset({"src/app.py"})))
+    done: dict[str, Any] = {"status": "done", "summary": "ok", "findings": []}
+    assert "src/app.py" in group.execute(ToolContext(session=db_session, run_id=1), "Complete", done).text
+    last = group.execute(ToolContext(session=db_session, run_id=1, endings_only=True), "Complete", done)
+    assert not last.is_error
+
+
 def test_an_argument_a_tool_does_not_take_is_named(ws: tools.ReviewWorkspace, db_session: Session) -> None:
     group = ToolGroup(tools.review_tools(ws))
     ctx = ToolContext(session=db_session, run_id=1)
@@ -208,6 +216,9 @@ def test_a_pnpm_lock_is_read() -> None:
         "c" * 40,
         "0.1.0",
     )
+    nested = "lockfileVersion: '9.0'\npackages:\n\n  own@1.0.0:\n    resolution: {integrity: sha512-x}\n    dependencies:\n      path: 0.12.7\n      version: 2.0.0\n"
+    [pin] = dependency.pins_of("pnpm-lock.yaml", nested)
+    assert (pin.version, pin.subdirectory) == ("1.0.0", "")
     for key, name, version in (
         ("/@scope/kit@2.1.0(react@19.0.0)", "@scope/kit", "2.1.0"),
         ("/@scope/kit/2.1.0_react@19.0.0", "@scope/kit", "2.1.0"),
@@ -225,6 +236,7 @@ def test_dependency_takes_the_usual_spellings_and_searches_wider(tmp_path: Path,
     git(repo, "config", "uploadpack.allowFilter", "true")
     git(repo, "config", "uploadpack.allowAnySHA1InWant", "true")
     (repo / "uv.lock").write_text('[[package]]\nname = "demo"\nversion = "1.2"\n')
+    (repo / "other.txt").write_text("second file\n")
     git(repo, "add", ".")
     git(repo, "commit", "-q", "-m", "c")
     head = git(repo, "rev-parse", "HEAD")
@@ -241,6 +253,9 @@ def test_dependency_takes_the_usual_spellings_and_searches_wider(tmp_path: Path,
 
     assert 'name = "demo"' in ask(package="demo", path="uv.lock", start_line=2, end_line=2).text
     assert "version" not in ask(package="demo", path="uv.lock", start_line=2, end_line=2).text.split("lines 2-2")[1]
+    both = ask(name="demo", paths=["uv.lock", "other.txt"]).text
+    assert 'name = "demo"' in both
+    assert "second file" in both
     assert "uv.lock:2:" in ask(name="demo", query="demo").text
     wider = ask(name="demo", pattern="demo", path="nowhere.py").text
     assert "this is the whole package" in wider

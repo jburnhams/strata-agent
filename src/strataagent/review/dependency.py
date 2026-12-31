@@ -146,7 +146,9 @@ def _pnpm_pins(lock: str, text: str) -> Iterator[Pin]:
             if indent == 2 and body.endswith(":"):
                 key = _unquote(body[:-1])
                 entries[key] = {}
-            elif key:
+            elif (
+                key and indent == 4
+            ):  # deeper lines are the package's own dependencies, which may be named `path` or `version`
                 field_, _, value = body.partition(":")
                 if field_ in ("name", "version", "integrity", "tarball", "commit", "repo", "path"):
                     entries[key][field_] = _unquote(value)
