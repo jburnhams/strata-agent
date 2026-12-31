@@ -13,6 +13,8 @@ from strataagent import artifacts, engine, llm, settings, thinking
 from strataagent.builtins import make_read_tool
 from strataagent.models import AgentRun, RunEvent
 from strataagent.review import choice, context, followup, modelshare, pipeline, status
+from strataagent.review import policy as review_policy
+from strataagent.reviewdata import compare
 from strataagent.tools import ToolContext, ToolGroup, ToolResult, ToolSpec, make_complete_tool
 from tests.unit.test_engine import FakeLlm
 from tests.unit.test_review_reported import new_run
@@ -372,6 +374,8 @@ def test_a_summary_turn_that_is_no_summary_leaves_the_conversation(
     assert len(events(db_session, run, "context_summary_failed")) == 1
     assert "restarts" not in state
     assert "Budget exhausted (context limit" in fake.requests[2].messages[-1]["content"]
+    refused = [m["content"] for m in state["messages"] if m.get("tool_call_id") == "work93000"]
+    assert refused == (["Not run: this turn was only for the summary."] if answer.tool_calls else [])
 
 
 def test_the_templates_own_high_water_mark_comes_first(db_session: Session, tmp_path: Path) -> None:
@@ -389,3 +393,88 @@ def test_an_agent_that_serves_the_turn_manages_its_own_context(db_session: Sessi
     run = engine.create_run(db_session, _spec(0))
     engine.drive_run(db_session, run.id, llm_client=fake, tools=_tools(), artifact_root=tmp_path)
     assert not events(db_session, run, "budget_stop")
+
+
+def _summary(tokens: int, text: str = "S") -> llm.LlmResponse:
+    return llm.LlmResponse(text=text, usage=llm.LlmUsage(tokens_in=tokens))
+
+
+def test_a_second_restart_keeps_every_earlier_result_and_one_summary(db_session: Session, tmp_path: Path) -> None:
+    script = [
+        _call(95_000),
+        _summary(93_000, "first"),
+        _call(20_000),
+        _call(95_100),
+        _summary(93_000, "second"),
+        _done(20_000),
+    ]
+    run, fake, state = _drive(db_session, tmp_path, _spec(2), script)
+    assert state["restarts"] == 2
+    assert len(state["restart_results"]) == 3
+    fresh = fake.requests[-1].messages
+    assert sum("<summary>" in str(m["content"]) for m in fresh) == 1
+    assert "second" in fresh[-1]["content"]
+    assert len(events(db_session, run, "conversation_restart")) == 2
+
+
+def test_a_run_without_read_is_not_restarted(db_session: Session, tmp_path: Path) -> None:
+    fake = FakeLlm([_call(95_000), _done(96_000)])
+    run = engine.create_run(db_session, _spec())
+    tools = ToolGroup([make_complete_tool()])
+    engine.drive_run(db_session, run.id, llm_client=fake, tools=tools, artifact_root=tmp_path)
+    (event,) = events(db_session, run, "context_summary_failed")
+    assert "no Read tool" in event.payload_json
+
+
+def test_a_summary_turn_the_budget_refuses_is_taken_back(db_session: Session, tmp_path: Path) -> None:
+    _, fake, state = _drive(db_session, tmp_path, _spec(max_turns=1), [_call(95_000), _done(96_000)])
+    assert engine.SUMMARY_REQUEST not in [m.get("content") for m in fake.requests[1].messages]
+    assert "max_turns (1) reached" in fake.requests[1].messages[-1]["content"]
+    assert "summarising" not in state
+
+
+def test_a_summary_request_that_overflows_is_taken_back(db_session: Session, tmp_path: Path) -> None:
+    class Overflowing(FakeLlm):
+        def complete(self, request: llm.LlmRequest) -> llm.LlmResponse:
+            if request.messages[-1].get("content") == engine.SUMMARY_REQUEST:
+                raise llm.ContextOverflowError("too long")
+            return super().complete(request)
+
+    fake = Overflowing([_call(95_000), _done(96_000)])
+    run = engine.create_run(db_session, _spec())
+    engine.drive_run(db_session, run.id, llm_client=fake, tools=_tools(), artifact_root=tmp_path)
+    assert engine.SUMMARY_REQUEST not in [m.get("content") for m in fake.requests[-1].messages]
+
+
+def test_a_run_that_carries_on_keeps_what_restarting_has_done(db_session: Session) -> None:
+    old = {"restarts": 1, "restart_spent": True, "restart_results": ["- r"], "summarising": {"tokens_before": 9}}
+    run = new_run(db_session)
+    run.state_json = json.dumps({**old, "messages": [{"role": "user", "content": engine.SUMMARY_REQUEST}]})
+    db_session.commit()
+    carried = json.loads(engine.continue_run(db_session, run).state_json)
+    assert {k: carried[k] for k in old} == old
+    follow = followup.resume_start(db_session, run.id, "More.", model=run.model)
+    assert follow.state["restart_results"] == ["- r"]
+    assert not {"restarts", "restart_spent", "summarising"} & follow.state.keys()
+    assert [m["content"] for m in follow.messages] == ["More."]
+
+
+def test_a_persons_answer_stays_in_the_new_conversation(db_session: Session, tmp_path: Path) -> None:
+    fake = FakeLlm([_call(95_000), _summary(93_000), _done(20_000)])
+    run = engine.create_run(db_session, _spec())
+    state = json.loads(run.state_json)
+    state["messages"].append({"role": "user", "content": "Only Python.", "human_answer": True})
+    run.state_json = json.dumps(state)
+    db_session.commit()
+    engine.drive_run(db_session, run.id, llm_client=fake, tools=_tools(), artifact_root=tmp_path)
+    assert "Only Python." in [m["content"] for m in fake.requests[2].messages]
+    assert not any("human_answer" in m for r in fake.requests for m in r.messages)
+
+
+def test_the_restart_setting_takes_zero_to_two_and_alternatives() -> None:
+    for good in ("0", "2", "0|1"):
+        assert settings._context_restarts(good) == good
+    with pytest.raises(ValueError, match="review_context_restarts"):
+        settings._context_restarts("3")
+    assert review_policy.ADDED_FIELDS["context_restarts"] == "0"
+    assert "context_restarts=0" in " ".join(compare.arm_of(json.dumps({"context_restarts": 0})))

@@ -9,6 +9,7 @@ Asked (the owner, 2026-12-31): the rest of the context policy of agent-design #9
 - `engine.py`: `fit_context` answers a conversation near a limit in the design's order (switch, restart from a summary, final turn); `RunBudgets.context_restarts` and `context_high_water_tokens`; `conversation_restart` and `context_summary_failed` events. The summary turn keeps the tool schemas, which providers require with a history that holds tool calls, and a tool call in it counts as no summary. Turns an ACP agent serves are left alone, where before a review on a group could be told to switch.
 - `settings.py`, `review/`, `reviewdata/`: `review_context_restarts` (default `0|1`), drawn per pull request and recorded; an older frozen configuration means 0.
 - `web/`: API types and settings mocks.
+- Answering the review of #339: a summary request that will not be answered (budget, overflow) is taken back; a run that carries on keeps its restart state; the summary turn's artifacts are committed with the turn; a person's answer is kept in the new conversation. `review/followup.py`, `tests/unit/test_review_context.py`.
 
 ## 2026-12-31: switch models near the limit, never edit a sent result; the ended trials removed
 

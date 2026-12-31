@@ -473,6 +473,12 @@ CONTEXT_STATE_KEYS = (
     "ctx_last",
     "switches",
     "avoid",  # the models a later pass would rather not run on: every retry of that pass is still a later pass
+    # A run that carries on has the same conversation: what restarting it has done, and a summary turn still waiting for its answer.
+    "restarts",
+    "restart_spent",
+    "restart_results",
+    "restarted",
+    "summarising",
 )  # not `compact_turns`: turn numbers restart in a new run
 
 
@@ -575,6 +581,14 @@ def fit_context(
     return f"context limit ({limit} tokens) reached"
 
 
+def cancel_summary(state: dict[str, Any], messages: list[dict[str, Any]] | None = None) -> None:
+    """Take back a summary request that will not be answered, with its mark: left in place it says to call no tool, just before what comes next."""
+    state.pop("summarising", None)
+    messages = state["messages"] if messages is None else messages
+    if messages and messages[-1].get("content") == SUMMARY_REQUEST:
+        messages.pop()
+
+
 def _restart_from_summary(
     s: Session,
     run: AgentRun,
@@ -607,6 +621,7 @@ def _restart_from_summary(
             produced_by_run_id=run.id,
             meta={"reason": "context_restart", **meta},
             root=artifact_root,
+            commit=False,  # with the turn that used them: the step has not yet written the run's state
         )
 
     called = {
@@ -623,12 +638,17 @@ def _restart_from_summary(
             results.append(f"- {head}: artifact://{ref.sha256}")
     state["restart_results"] = results
     transcript = keep(json.dumps(old), "transcript")
-    # The original task, what this run was asked on top of a conversation it carried on, and frames pinned in context.
+    # The original task, what this run was asked on top of a conversation it carried on, a person's answers, and frames pinned in context.
     task = [
         m
         for i, m in enumerate(state["messages"])
         if m.get("role") == "user"
-        and (i == 0 or m.get("content") == spec.initial_user_message or m.get("pinned_images") is True)
+        and (
+            i == 0
+            or m.get("content") == spec.initial_user_message
+            or m.get("human_answer")
+            or m.get("pinned_images") is True
+        )
     ]
     listed = "\n".join(results) or "(none)"
     state["messages"] = [
@@ -677,7 +697,9 @@ def _materialise_messages(
     for idx, msg in enumerate(messages):
         refs = msg.get("image_refs")
         pinned = bool(msg.get("pinned_images", True))
-        clean = {k: v for k, v in msg.items() if k not in ("image_refs", "pinned_images", thinking.PREFIX)}
+        clean = {
+            k: v for k, v in msg.items() if k not in ("image_refs", "pinned_images", "human_answer", thinking.PREFIX)
+        }
         if isinstance(refs, list) and refs:
             ref_strs = [str(sha) for sha in cast(list[Any], refs)]
             if pinned or idx > last_assistant:
@@ -1515,6 +1537,9 @@ def _handle_overflow(
     s: Session, run: AgentRun, spec: RunSpec, state: dict[str, Any], *, artifact_root: Path | None
 ) -> bool:
     """Stub trailing tool results once on ContextOverflowError; return True if caller should retry."""
+    if "summarising" in state:  # the request itself did not fit: take it back, so the results behind it can be stubbed
+        cancel_summary(state)
+        state["restart_spent"] = True
     if not state.get("overflow_retried"):
         stubbed = _stub_trailing_tool_batch(
             s, run.id, state["messages"], floor=spec.budgets.overflow_stub_floor, artifact_root=artifact_root
@@ -1525,7 +1550,6 @@ def _handle_overflow(
             return True
     if not state.get("final_turn_steered"):
         state["final_turn_steered"] = True
-        state.pop("summarising", None)
         state["messages"].append(
             {"role": "user", "content": "Context limit reached. Call an ending tool now with your best status."}
         )
@@ -1742,7 +1766,8 @@ def step_run(
         exhausted = full
         _emit(s, run, state, "budget_stop", {"budget": full, "admission_point": "model_request"})
     if exhausted is not None:
-        state.pop("summarising", None)  # no summary turn once the budget is gone
+        if "summarising" in state:
+            cancel_summary(state)  # no summary turn once the budget is gone
         if state.get("final_turn_awaiting_ending") and tools.ending_names():
             state["final_turn_awaiting_ending"] = False
             endings_only = True
@@ -2103,7 +2128,7 @@ def resume_from_human(s: Session, run: AgentRun, answer: str, *, gate_id: int) -
     if run.status != "waiting_human":
         raise ValueError(f"Run {run.id} is {run.status}, not waiting for a person.")
     state: dict[str, Any] = json.loads(run.state_json)
-    state["messages"].append({"role": "user", "content": answer})
+    state["messages"].append({"role": "user", "content": answer, "human_answer": True})
     _emit(s, run, state, "gate_resolved", {"gate_id": gate_id, "kind": "clarify"})
     run.state_json = json.dumps(state)
     run.status = "queued"

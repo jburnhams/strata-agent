@@ -242,14 +242,18 @@ def resume_start(s: Session, run_id: int, message: str, *, model: str) -> StageS
         raise LookupError(f"the earlier review's agent run {run_id} is gone, so its conversation cannot be carried on")
     old = cast(dict[str, Any], json.loads(run.state_json))
     messages = [dict(m) for m in cast(list[dict[str, Any]], old.get("messages") or [])]
-    messages.append({"role": "user", "content": message})
     state: dict[str, Any] = {"resumed_from": run_id}
+    engine.cancel_summary(state, messages)  # a review that stopped on its summary turn is asked something else now
+    messages.append({"role": "user", "content": message})
     if run.model == model:
         # Where the conversation had got to: the model it moved up to, and how large it is, so it does not go back to one it has outgrown.
         engine.carry_context(old, state)
+        for key in ("restarts", "restart_spent", "summarising"):  # a follow-up is a new review, with its own restarts
+            state.pop(key, None)
         if old.get("served_by"):
             state["served_by"] = old["served_by"]
     else:
+        state["restart_results"] = old.get("restart_results") or []  # the earlier results stay readable
         for m in messages:  # no other model can take the earlier one's thinking
             thinking.drop(m)
     return StageStart(
