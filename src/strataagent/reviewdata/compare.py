@@ -36,7 +36,7 @@ def arm_of(config_json: str) -> tuple[str, str, str]:
     extras = [
         f"{k}={_label(cfg[k])}"
         for k in ("tool_shares", "tool_reveal", "context_cope", "context_restarts")
-        if cfg.get(k) is not None
+        if cfg.get(k) not in (None, "", {})
     ]
     return (str(cfg.get("model", "?")), str(served) if served else "?", " ".join(extras))
 
