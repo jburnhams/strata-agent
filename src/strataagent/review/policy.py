@@ -259,6 +259,15 @@ def seal(rt: ReviewRuntime, data: Mapping[str, Any], *, admission: Admission) ->
     }
 
 
+# Fields a configuration frozen before 2026-12-31 may still name. In-place compaction and its draw were retired (agent-design `spec/tools.md`,
+# "When a conversation nears its model's limit"), so a resumed or followed-up review is read without them and switches instead.
+RETIRED_FIELDS = frozenset({"compaction", "context_cope", "context_cope_alts"})
+
+
+# Fields added since configurations were first frozen, with what an older one meant by leaving them out.
+ADDED_FIELDS: dict[str, Any] = {"switch_models": True}
+
+
 def restore(rt: ReviewRuntime, input_json: str | Mapping[str, Any]) -> ReviewRuntime:
     """Restore immutable behavior settings, retaining credentials, checkout root and display state."""
     raw = json.loads(input_json) if isinstance(input_json, str) else dict(input_json)
@@ -270,7 +279,7 @@ def restore(rt: ReviewRuntime, input_json: str | Mapping[str, Any]) -> ReviewRun
     raw_config = raw.get("review_config")
     if not isinstance(raw_config, dict):
         raise ValueError("Frozen review configuration must be a JSON object.")
-    config = cast(dict[str, Any], raw_config)
+    config = {**ADDED_FIELDS, **cast(dict[str, Any], raw_config)}
     required = set(_runtime_configuration(rt, assignment.profile))
     if missing := required - set(config):
         raise ValueError(f"Unsupported frozen review configuration: missing {sorted(missing)!r}")
@@ -281,7 +290,7 @@ def restore(rt: ReviewRuntime, input_json: str | Mapping[str, Any]) -> ReviewRun
     # isolation requirement in `cfg` always come from the current runtime, never from an earlier head's freeze.
     operator_owned = {"post_reviews", "cfg"}
     for name, value in config.items():
-        if name in operator_owned and name in fields:
+        if name in RETIRED_FIELDS or (name in operator_owned and name in fields):
             continue
         if name not in fields or name in {
             "gh",

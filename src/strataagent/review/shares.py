@@ -23,17 +23,14 @@ log = logging.getLogger(__name__)
 # ReportProblem lets the reviewer file a problem with its own tools or harness (`review_tool_shares ReportProblem=10` offers it to a tenth of
 # the pull requests, or `ReportProblem=10|ReportProblem=30` splits them: see review/choice.py); it is kept to a share because every
 # review that has it spends turns on it, and the after-run analysis (`strata-agent retrospective`) covers the rest.
-# Query asks a data file a question (review/query.py); Dependency reads a locked library's source (review/dependency.py);
-# RunCode runs the pull request's code in a box (review/runbox.py). LongContext is not a tool: the drawn reviews are trusted with twice the context before
-# old results are compacted or the model is switched (review/context.py).
 DEFAULT_SHARES: dict[str, int] = {
     "run_python": 0,
     "ReportProblem": 0,
-    "Query": 0,
-    "Dependency": 0,
-    "RunCode": 0,
-    "LongContext": 0,
 }
+# Abilities whose trial has ended (agent-design `spec/review.md` §2b, first reading of 2026-12-31). `Dependency` (review/dependency.py) and `RunCode`
+# (review/runbox.py, where the box can set its limits) go to every review; `Query` and `LongContext` are removed. A share still naming one is ignored,
+# so an old setting neither withholds an ability nor records a draw that could not change anything.
+ENDED = ("Dependency", "RunCode", "Query", "LongContext")
 # Not tools but prompt notes for a kind of file (`review/kindnotes.py`), tested the same way; off without a share.
 PROMPT_NOTES = ("TestsNote", "CiNote")
 # Tools offered and withheld together under one name.
@@ -87,6 +84,8 @@ def effective(configured: Mapping[str, int], force: Iterable[str] = ()) -> dict[
         merged[key(name)] = (name, pct)  # `RunPython=100` or `run_javascript=100` replaces the default for `run_python`
     for name in force:
         merged[key(name)] = (name, 100)
+    for name in ENDED:
+        merged.pop(key(name), None)
     return dict(merged.values())
 
 

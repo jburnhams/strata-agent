@@ -1,6 +1,6 @@
 """A model's thinking, sent back to it on the next turns of a run (docs/thinking.md).
 
-Whether a run does so is drawn once, when it is made (`draw`, setting `resend_thinking`), and kept on its row.
+Every run sends it back wherever the model returns it (agent-design `spec/tools.md`, rule 2; the half-and-half trial ended on 2026-12-31).
 
 strata-models returns the thinking behind an answer as one opaque field on the assistant message and gives it back to the vendor when the message comes
 with it. Thinking belongs to the exact request it was an answer to: Claude's newest models refuse (400) a history in which the system prompt, the tools
@@ -14,18 +14,9 @@ import hashlib
 import json
 from typing import Any
 
-from strataagent import choice_protocol
-
 FIELD = "reasoning_state"  # strata-models' name for it (its docs/reasoning.md)
 PREFIX = "reasoning_prefix"  # ours, on a stored assistant message: the hash of what the model had read. Never sent.
 OWN = frozenset({FIELD, PREFIX})
-
-
-def draw(run_id: int, setting: str) -> bool:
-    """Whether a new run sends thinking back. With `half` it is drawn from the run's id alone, so nothing about the work can lean on it."""
-    if setting != "half":
-        return setting == "true"
-    return choice_protocol.select("resend-thinking", (run_id,), {"on": 1, "off": 1}).selection == "on"
 
 
 def _bytes(value: object) -> bytes:
@@ -43,18 +34,22 @@ def prefixes(system: str, tools: list[dict[str, Any]], messages: list[dict[str, 
     return out
 
 
+def drop(message: dict[str, Any]) -> None:
+    """Take the thinking, and the hash kept with it, off a stored message."""
+    message.pop(FIELD, None)
+    message.pop(PREFIX, None)
+
+
 def refit(
-    stored: list[dict[str, Any]], sent: list[dict[str, Any]], system: str, tools: list[dict[str, Any]], *, on: bool
+    stored: list[dict[str, Any]], sent: list[dict[str, Any]], system: str, tools: list[dict[str, Any]]
 ) -> tuple[str, int]:
-    """Drop the thinking that no longer fits from `stored` (the run's own messages) and `sent` (the same ones, as the request holds them), all of it
-    when the run does not send it (`on`). Returns the hash an answer to this request is kept with, and how many turns still carry thinking."""
+    """Drop the thinking that no longer fits from `stored` (the run's own messages) and `sent` (the same ones, as the request holds them). Returns the hash an answer to this request is kept with, and how many turns still carry thinking."""
     at = prefixes(system, tools, sent)
     held = [i for i, m in enumerate(stored) if FIELD in m]
-    stale = [i for i in held if not on or stored[i].get(PREFIX) != at[i]]
+    stale = [i for i in held if stored[i].get(PREFIX) != at[i]]
     last = stale[-1] if stale else -1
     for i in held:
         if i <= last:
-            stored[i].pop(FIELD)
-            stored[i].pop(PREFIX, None)
+            drop(stored[i])
             sent[i].pop(FIELD, None)
     return at[-1], sum(i > last for i in held)

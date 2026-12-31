@@ -26,7 +26,7 @@ from sqlalchemy import func, select, text, update
 from sqlalchemy.orm import Session
 from strata_python.contracts import ApiModel
 
-from strataagent import artifacts, llm, settings, thinking
+from strataagent import artifacts, llm, thinking
 from strataagent.continuations import (
     Continuation,
     SpinoffPolicy,
@@ -69,16 +69,6 @@ class RunBudgets(ApiModel):
     consecutive_error_note_threshold: int = 3
 
 
-class Compaction(ApiModel):
-    """When and how hard a run's history is compacted: once the messages hold `trigger_chars` characters (about a quarter as many tokens), every tool
-    result older than the last `keep_turns` assistant turns and longer than `min_chars` becomes a stub that names the call, shows a short preview
-    and says how to read it in full (`Read` on its `artifact://` ref). The model can always expand one; nothing is lost, only moved out of the prompt."""
-
-    trigger_chars: int = Field(ge=1_000)
-    keep_turns: int = Field(default=4, ge=1)
-    min_chars: int = Field(default=1_200, ge=200)
-
-
 class ContextRung(ApiModel):
     """One model of a context ladder and the context it is trusted with, in tokens."""
 
@@ -86,28 +76,18 @@ class ContextRung(ApiModel):
     limit: int = Field(ge=1_000)
 
 
-CopeName = Literal["compact", "switch", "compact+switch"]
-
-
 class ContextPolicy(ApiModel):
-    """How a run copes as its context grows (the tokens of each request, measured from the model's own usage report), against `limit`, the context
-    the run's model is trusted with (a policy, often below its window: Haiku 5.5 charges five times above 100k tokens).
+    """What a run does as its conversation nears its model's trusted limit (agent-design `spec/tools.md`, "When a conversation nears its model's
+    limit"). The size is the largest request the provider has reported, against `limit`, the context the run's model is trusted with (a policy,
+    often below its window: Haiku 5.5 charges five times above 100k tokens). At `switch_at` of it the rest of the run is asked of the next model of
+    `ladder` (larger limit): the messages go as they were returned, without the earlier model's thinking, and nothing already sent is edited. A run
+    never moves down, and one with no rung above carries on until its budgets or the overflow refusal end it.
 
-    `compact`: once a request reaches `compact_at` of the limit, old tool results become stubs (`compact_history`, the model can read any back).
-    `switch`: once a request reaches `switch_at` of the limit, the rest of the run is asked of the next model of `ladder` (larger limit), the
-    conversation carried over as it is. `compact+switch`: compact first; switch when compaction has already run `repeat_compactions` times within
-    `repeat_window` turns (it is not keeping up) or the context is still over `switch_at` after it. A run on the top model of the ladder cannot switch: `switch` then does
-    nothing and the other two methods still compact."""
+    Specs stored before 2026-12-31 also carried in-place compaction fields (`cope`, `compact_at`, ...); pydantic drops them on reading."""
 
-    cope: CopeName
     limit: int = Field(ge=1_000)
     ladder: list[ContextRung] = Field(default_factory=lambda: [])
-    compact_at: float = Field(default=0.8, gt=0, le=1)
     switch_at: float = Field(default=0.9, gt=0, le=1.5)
-    repeat_compactions: int = Field(default=2, ge=1)
-    repeat_window: int = Field(default=6, ge=1)
-    keep_turns: int = Field(default=4, ge=1)
-    min_chars: int = Field(default=1_200, ge=200)
 
 
 class RunSpec(ApiModel):
@@ -128,9 +108,7 @@ class RunSpec(ApiModel):
     effort_choices: list[Literal["none", "low", "medium", "high"]] = Field(
         default_factory=list[Literal["none", "low", "medium", "high"]]
     )
-    # Compacts the history as it grows (`Compaction`); None keeps it whole, as before.
-    compaction: Compaction | None = None
-    # Copes with a growing context by measured size: compacts, switches to a larger model, or both (`ContextPolicy`); None leaves it to `compaction`.
+    # Switches to a larger model as the conversation nears the limit (`ContextPolicy`); None leaves only the overflow refusal and the budgets.
     context_policy: ContextPolicy | None = None
     # Keel memory.md §3c: when True, create_run appends human-promoted LearningCandidates for this template to the
     # frozen system_prompt snapshot so prompt caching stays stable across turns.
@@ -215,7 +193,6 @@ class RunSummary(ApiModel):
     cache_read: int
     cache_write: int
     cost_usd: float
-    resend_thinking: bool | None = None
     thinking_returned: int = 0
     thinking_sent: int = 0
     outcome: dict[str, Any] | None
@@ -389,7 +366,6 @@ def summarize_run(run: AgentRun) -> RunSummary:
         cache_read=run.cache_read,
         cache_write=run.cache_write,
         cost_usd=run.cost_usd,
-        resend_thinking=run.resend_thinking,
         thinking_returned=run.thinking_returned,
         thinking_sent=run.thinking_sent,
         outcome=outcome,
@@ -513,108 +489,35 @@ def _next_rung(policy: ContextPolicy, state: dict[str, Any]) -> ContextRung | No
     return next((r for r in sorted(policy.ladder, key=lambda r: r.limit) if r.limit > now), None)
 
 
-def cope_with_context(
-    s: Session,
-    run: AgentRun,
-    state: dict[str, Any],
-    policy: ContextPolicy,
-    *,
-    artifact_root: Path | None,
-) -> None:
-    """Before a request: look at how large the last one was and compact, switch up the ladder, or both (`ContextPolicy`)."""
+def switch_up_ladder(s: Session, run: AgentRun, state: dict[str, Any], policy: ContextPolicy) -> None:
+    """Before a request: if the last one was near the limit, ask the rest of the run of the next model up the ladder (`ContextPolicy`)."""
     last = int(state.get("ctx_last") or 0)
     limit = int(state.get("limit_now") or policy.limit)
-    turn = run.turns
-    recent = [t for t in cast(list[int], state.get("compact_turns") or []) if turn - t < policy.repeat_window]
-    stubbed = 0
-    if "compact" in policy.cope and last >= policy.compact_at * limit:
-        stubbed = compact_history(
-            s,
-            run.id,
-            state["messages"],
-            Compaction(trigger_chars=1_000, keep_turns=policy.keep_turns, min_chars=policy.min_chars),
-            artifact_root=artifact_root,
-            force=True,
-        )
-        if stubbed:
-            recent.append(turn)
-            _emit(
-                s,
-                run,
-                state,
-                "compaction",
-                {"stubbed_results": stubbed, "turns": turn, "context": last, "limit": limit},
-            )
-    state["compact_turns"] = recent
-    if "switch" not in policy.cope:
-        return
-    over = last >= policy.switch_at * limit
-    # `switch` alone moves up as soon as the context is near the limit; with compaction it moves up when compaction keeps being needed (it is not
-    # keeping up) or has nothing left to stub while the context is still near the limit.
-    due = over if policy.cope == "switch" else len(recent) >= policy.repeat_compactions or (over and not stubbed)
-    rung = _next_rung(policy, state) if due else None
+    rung = _next_rung(policy, state) if last >= policy.switch_at * limit else None
     if rung is None:
         return
     before = str(state.get("model_now") or run.model)
-    state["model_now"], state["limit_now"], state["compact_turns"] = rung.model, rung.limit, []
+    state["model_now"], state["limit_now"] = rung.model, rung.limit
     state["served_by"] = ""  # the new model is asked by its own name, then preferred once it answers (llm.preferring)
+    # No other model can take the earlier one's thinking: it goes from the run's state, so it cannot come back.
+    for m in state["messages"]:
+        thinking.drop(m)
     moves = cast(list[dict[str, Any]], state.get("switches") or [])
-    state["switches"] = [*moves, {"turn": turn, "from": before, "to": rung.model, "context": last}]
+    state["switches"] = [*moves, {"turn": run.turns, "from": before, "to": rung.model, "context": last}]
     _emit(
         s,
         run,
         state,
         "context_switch",
-        {"from": before, "to": rung.model, "context": last, "limit": limit, "new_limit": rung.limit, "turns": turn},
+        {
+            "from": before,
+            "to": rung.model,
+            "context": last,
+            "limit": limit,
+            "new_limit": rung.limit,
+            "turns": run.turns,
+        },
     )
-
-
-def compact_history(
-    s: Session,
-    run_id: int,
-    messages: list[dict[str, Any]],
-    policy: Compaction,
-    *,
-    artifact_root: Path | None,
-    force: bool = False,
-) -> int:
-    """Stub the old, long tool results once the history is over the policy's size (or at once with `force`, when the caller has measured the
-    context itself); returns how many were stubbed (0 when under the trigger)."""
-    if not force and sum(len(str(m.get("content") or "")) for m in messages) < policy.trigger_chars:
-        return 0
-    assistants = [i for i, m in enumerate(messages) if m.get("role") == "assistant"]
-    if len(assistants) <= policy.keep_turns:
-        return 0
-    cutoff = assistants[-policy.keep_turns]
-    calls: dict[str, str] = {}
-    for m in messages[:cutoff]:
-        for tc in cast(list[dict[str, Any]], m.get("tool_calls") or []):
-            fn = cast(dict[str, Any], tc.get("function") or {})
-            calls[str(tc.get("id"))] = f"{fn.get('name')}({str(fn.get('arguments') or '')[:200]})"
-    done = 0
-    for m in messages[:cutoff]:
-        content = m.get("content")
-        if (
-            m.get("role") != "tool"
-            or not isinstance(content, str)
-            or len(content) < policy.min_chars
-            or content.startswith(("<artifact ", "[Compacted result of"))
-        ):
-            continue
-        ref = artifacts.store_text(
-            s,
-            content,
-            kind="tool_output",
-            produced_by_run_id=run_id,
-            meta={"reason": "compaction", "tool_call_id": m.get("tool_call_id")},
-            root=artifact_root,
-        )
-        head = calls.get(str(m.get("tool_call_id")), "an earlier call")
-        m["content"] = f"[Compacted result of {head}, {len(content):,} chars]\n" + artifacts.format_stub(
-            ref, artifacts.preview_text(content, head_lines=3, tail_lines=2)
-        )
-        done += 1
-    return done
 
 
 def _materialise_messages(
@@ -766,12 +669,9 @@ def create_run(
     stage_name: str | None = None,
     initial_messages: list[dict[str, Any]] | None = None,
     effective_system_prompt: str | None = None,
-    resend_thinking: bool | Literal["draw"] | None = "draw",
     commit: bool = True,
 ) -> AgentRun:
-    """Create a new queued `AgentRun` and emit its `run_started` event. `resend_thinking` is what the run this one carries on has on its
-    row (None, from before the column, stays None: none is sent and it is in neither half); by default it is drawn by the setting (`thinking.draw`).
-    Either way it holds for the whole run."""
+    """Create a new queued `AgentRun` and emit its `run_started` event."""
     now = datetime.datetime.now(datetime.UTC)
     if effective_system_prompt is not None:
         resolved_system_prompt = effective_system_prompt
@@ -815,9 +715,6 @@ def create_run(
     )
     s.add(run)
     s.flush()
-    run.resend_thinking = (
-        thinking.draw(run.id, settings.resend_thinking()) if resend_thinking == "draw" else resend_thinking
-    )
     _emit(
         s,
         run,
@@ -827,7 +724,6 @@ def create_run(
             "model": spec.model,
             "priority": spec.priority,
             "template": spec.template_name,
-            "resend_thinking": run.resend_thinking,
         },
     )
     run.state_json = json.dumps(state)
@@ -849,7 +745,6 @@ def continue_run(s: Session, previous: AgentRun, *, commit: bool = True) -> Agen
         stage_name=previous.stage_name,
         initial_messages=list(old.get("messages") or []),
         effective_system_prompt=str(old.get("effective_system_prompt") or spec.system_prompt),
-        resend_thinking=previous.resend_thinking,
         commit=False,
     )
     state: dict[str, Any] = json.loads(run.state_json)
@@ -900,7 +795,6 @@ def spawn_subagent(
             parent_run_id=parent.id,
             initial_messages=messages,
             effective_system_prompt=parent_effective,
-            resend_thinking=parent.resend_thinking,
         )
         if parent_state.get(
             "served_by"
@@ -1011,7 +905,7 @@ def _apply_response(
         )  # the first answer's model: later calls prefer it while its group still has it (llm.preferring)
     _count_usage(s, run, state, resp.usage)
 
-    keep_thinking = bool(resp.reasoning_state and state.get("request_prefix") and run.resend_thinking)
+    keep_thinking = bool(resp.reasoning_state and state.get("request_prefix"))
     run.thinking_returned += bool(resp.reasoning_state)
     run.thinking_sent += bool(state.get("thinking_sent"))
     state.pop(
@@ -1687,11 +1581,7 @@ def step_run(
     run.status = "running"
     _patch_dangling_tool_calls(state["messages"])
     if spec.context_policy is not None:
-        cope_with_context(s, run, state, spec.context_policy, artifact_root=artifact_root)
-    if spec.compaction is not None:
-        stubbed = compact_history(s, run.id, state["messages"], spec.compaction, artifact_root=artifact_root)
-        if stubbed:
-            _emit(s, run, state, "compaction", {"stubbed_results": stubbed, "turns": run.turns})
+        switch_up_ladder(s, run, state, spec.context_policy)
     _note_repeats(s, run, state)
 
     # Here, past every claim and early return, so only the driver that owns the step writes it. A run with turns but no stamp
@@ -1744,9 +1634,7 @@ def step_run(
         ]
         system = str(state.get("effective_system_prompt") or spec.system_prompt)
         messages = _materialise_messages(s, state["messages"], artifact_root=artifact_root)
-        state["request_prefix"], state["thinking_sent"] = thinking.refit(
-            state["messages"], messages, system, schemas, on=bool(run.resend_thinking)
-        )
+        state["request_prefix"], state["thinking_sent"] = thinking.refit(state["messages"], messages, system, schemas)
         return llm.LlmRequest(
             model=llm.preferring(
                 str(state.get("model_now") or spec.model),
@@ -1975,7 +1863,6 @@ def inherit_interrupted_task(s: Session, previous: AgentRun) -> AgentRun:
         stage_name=previous.stage_name,
         initial_messages=messages,
         effective_system_prompt=old.get("effective_system_prompt"),
-        resend_thinking=previous.resend_thinking,
         commit=False,
     )
     state = json.loads(retry.state_json)

@@ -8,7 +8,7 @@ from strata_python.http_server import ScriptedServer
 
 from strataagent import llm
 from strataagent.models import PrReview
-from strataagent.review import dispatcher, pipeline
+from strataagent.review import dispatcher, pipeline, runbox
 from strataagent.review.config import CheckSpec, RepoConfig, ReviewConfig
 from tests.unit.test_engine import FakeLlm
 from tests.utils.gitfixtures import Remote, make_remote
@@ -58,6 +58,9 @@ def test_a_review_is_posted_on_the_head_it_read(
         "ListFiles",
         "History",
         "FileDiff",
+        "Read",
+        "Dependency",
+        *(["RunCode"] if runbox.available() else []),  # offered to every review where the box can set its limits
         "Complete",
     ]
     assert not (rt.workroot / f"octo_app-7-{remote.head[:12]}").exists()  # the checkout is removed

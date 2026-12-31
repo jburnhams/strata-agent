@@ -1,9 +1,8 @@
 """How a review copes with the context it grows into, and which model a pull request is drawn for given how large its review is likely to be.
 
 `review_context_limits` names the context each review model is trusted with (a policy below the window: Haiku 5.5 is billed five times above 100k
-tokens). A review's measured context (from each model answer) is held under it by `review_context_cope`: `compact` stubs old tool results, `switch` moves
-the rest of the run to the next model up the limits (larger limit), `compact+switch` does the first and then the second when compaction keeps being
-needed. Both settings take `a|b|c` alternatives like the other review options: each pull request draws one, once, and the runs record it.
+tokens). As a review's measured context (from each model answer) nears it, the rest of the review moves to the next model up the limits
+(`engine.ContextPolicy`); nothing already sent is edited.
 
 Routing: how large a review will get is only weakly predictable from what is known before it starts (the lines and files changed explain about a tenth
 of the variation, `strata-agent review-data peak-fit` refits it from the store), so it scales a model's chance of being drawn instead of choosing for it:
@@ -12,16 +11,13 @@ a model whose limit the review is likely to exceed is drawn less often, never ex
 import math
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any, cast
+from typing import Any
 
 from strataagent import engine, llm
 from strataagent.review import choice
 
-COPES = ("off", "compact", "switch", "compact+switch")
 DEFAULT_LIMITS = "small-fast=100000,claude-haiku-5-5-api=100000,glm-5.3-opencode-go-api=150000,small=200000"  # small-fast is Haiku for now
 DEFAULT_LIMIT = 150_000  # a model the table does not name
-LONG_FACTOR = 2  # `LongContext`: how much more a drawn review is trusted with, up to
-LONG_MAX = 320_000
 FLOOR = 0.05  # no model is ever drawn with less than this share of its equal chance
 
 
@@ -52,27 +48,6 @@ def canonical_limits(text: str) -> str:
     return ",".join(f"{n}={t}" for n, t in parse_limits(text))
 
 
-def parse_cope(spec: str) -> list[str]:
-    """`compact|switch|off` as alternatives; each must be one of `COPES`. Raises ValueError otherwise."""
-    alts = choice.split(spec)
-    bad = [a for a in alts if a not in COPES]
-    if bad:
-        raise ValueError(
-            f"review_context_cope is one of {', '.join(COPES)} (or alternatives separated by |), not {bad[0]!r}"
-        )
-    return alts
-
-
-def canonical_cope(spec: str) -> str:
-    return choice.SEP.join(parse_cope(spec))
-
-
-def lengthened(limits: list[tuple[str, int]], model: str) -> list[tuple[str, int]]:
-    """`limits` for a review that drew `LongContext`: every model's doubled (never lowered), so it compacts or switches later."""
-    named = {**dict(limits), base_of(model): limit_of(model, limits)}
-    return sorted(((n, max(t, min(t * LONG_FACTOR, LONG_MAX))) for n, t in named.items()), key=lambda p: p[1])
-
-
 def base_of(model: str) -> str:
     """The model a spec asks for, without its fallback (`glm-5.3-opencode-go-api>free`) or its preference (`free:glm`)."""
     return model.split(">")[0].strip()
@@ -90,15 +65,9 @@ def ladder_above(model: str, limits: list[tuple[str, int]]) -> list[engine.Conte
     return [engine.ContextRung(model=n if llm.is_group(n) else f"{n}>free", limit=t) for n, t in limits if t > own]
 
 
-def policy_for(model: str, cope: str, limits: list[tuple[str, int]]) -> engine.ContextPolicy | None:
-    """The run's context policy, or None for `off`."""
-    if cope == "off":
-        return None
-    return engine.ContextPolicy(
-        cope=cast(engine.CopeName, cope),
-        limit=limit_of(model, limits),
-        ladder=ladder_above(model, limits) if "switch" in cope else [],
-    )
+def policy_for(model: str, limits: list[tuple[str, int]], *, switches: bool = True) -> engine.ContextPolicy:
+    """The run's context policy. `switches=False` leaves the ladder empty, for a review that may not move to the models above its own."""
+    return engine.ContextPolicy(limit=limit_of(model, limits), ladder=ladder_above(model, limits) if switches else [])
 
 
 @dataclass(frozen=True)

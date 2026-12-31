@@ -21,12 +21,6 @@ REPORT_PROBLEM_NOTE = (
     "findings. Report only what happened, with the exact call or error in `evidence`; two or three reports at most."
 )
 
-QUERY_NOTE = (
-    "Query answers questions about JSON, CSV, TSV, TOML and lock files in one call (SQL over the file, or `changes: true` for what the pull "
-    "request changed in it): use it to count, find duplicates, check that ids exist and see which versions moved, instead of reading or grepping "
-    "the whole file."
-)
-
 DEPENDENCY_NOTE = (
     "Dependency reads the source of a library at the version the lock file pins: check how it really behaves (a signature, a default, what it "
     "raises) before reporting or dismissing a problem that depends on it."
@@ -40,7 +34,6 @@ RUN_CODE_NOTE = (
 # Tool name -> its note (text, or a function when the text depends on the runner that will serve the tool).
 NOTES: dict[str, str | Callable[[str], str]] = {
     "History": HISTORY_NOTE,
-    "Query": QUERY_NOTE,
     "Dependency": DEPENDENCY_NOTE,
     "RunCode": RUN_CODE_NOTE,
     "ReportProblem": REPORT_PROBLEM_NOTE,

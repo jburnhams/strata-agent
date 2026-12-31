@@ -48,22 +48,19 @@ def test_failed_runs_keeps_only_empty_response_failures(db_session: Session) -> 
     assert [r.id for r in resume.failed_runs(db_session)] == [keep]
 
 
-def test_export_then_import_carries_the_arms_compaction_and_cap(
+def test_export_then_import_carries_the_arms_cap(
     db_session: Session, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(settings.SETTINGS, "home", lambda: str(tmp_path))
     run_id = _failed_review(db_session)
     dump = json.loads(json.dumps(resume.export_run(db_session, run_id)))
     assert (dump["repo"], dump["number"], dump["head"]) == ("o/r", 3, "a" * 40)
-    review_id = resume.import_dump(db_session, dump, compaction=(80_000, 4), max_tokens=65_536)
+    review_id = resume.import_dump(db_session, dump, max_tokens=65_536)
     assert db_session.get_one(PrReview, review_id).status == "failed"
     spec: dict[str, Any] = json.loads(db_session.get_one(AgentRun, run_id).spec_json)
-    assert spec["compaction"]["trigger_chars"] == 80_000
-    assert spec["compaction"]["keep_turns"] == 4
     assert spec["max_tokens"] == 65_536
     # a second import (a resume killed and tried again) starts from the export again instead of failing on a duplicate key
-    resume.import_dump(db_session, dump, compaction=None)
-    assert json.loads(db_session.get_one(AgentRun, run_id).spec_json)["compaction"] is None
+    resume.import_dump(db_session, dump)
     assert len(list(db_session.scalars(select(PipelineRun)))) == 1
 
 

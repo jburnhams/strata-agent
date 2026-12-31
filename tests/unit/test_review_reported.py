@@ -140,60 +140,6 @@ def test_the_tool_answers_through_the_handler(db_session: Session, diff: ReviewD
     assert bad.is_error
 
 
-def test_compaction_stubs_old_long_results_and_keeps_recent_ones(db_session: Session, tmp_path: Path) -> None:
-    from strataagent import engine
-
-    def turn(i: int) -> list[dict[str, Any]]:
-        return [
-            {
-                "role": "assistant",
-                "content": "",
-                "tool_calls": [
-                    {
-                        "id": f"c{i}",
-                        "type": "function",
-                        "function": {"name": "ReadFile", "arguments": f'{{"path": "f{i}.py"}}'},
-                    }
-                ],
-            },
-            {"role": "tool", "tool_call_id": f"c{i}", "content": "line\n" * 600},
-        ]
-
-    messages: list[dict[str, Any]] = [{"role": "user", "content": "review"}] + [m for i in range(6) for m in turn(i)]
-    run = new_run(db_session)
-    policy = engine.Compaction(trigger_chars=1000, keep_turns=2, min_chars=200)
-    assert (
-        engine.compact_history(
-            db_session, run.id, messages, engine.Compaction(trigger_chars=10**7), artifact_root=tmp_path
-        )
-        == 0
-    )
-    assert engine.compact_history(db_session, run.id, messages, policy, artifact_root=tmp_path) == 4
-    tools = [m["content"] for m in messages if m["role"] == "tool"]
-    assert tools[0].startswith("[Compacted result of ReadFile(")
-    assert "artifact://" in tools[0]
-    assert "f0.py" in tools[0]
-    assert tools[-1] == "line\n" * 600
-    assert tools[-2] == "line\n" * 600
-    assert engine.compact_history(db_session, run.id, messages, policy, artifact_root=tmp_path) == 0  # idempotent
-    few = [{"role": "user", "content": "x" * 5000}, *turn(0)]
-    assert engine.compact_history(db_session, run.id, few, policy, artifact_root=tmp_path) == 0  # fewer turns than kept
-
-
-def test_compaction_setting_parses(monkeypatch: pytest.MonkeyPatch) -> None:
-    from strataagent import settings
-
-    assert settings._compaction("OFF") == "off"
-    assert settings._compaction("120000:4") == "120000:4"
-    assert settings._compaction("context:200000") == "480000:4"  # 60 % of 200k tokens, four characters a token
-    for bad_context in ("context:x", "context:500"):
-        with pytest.raises(ValueError, match="review_compaction"):
-            settings._compaction(bad_context)
-    for bad in ("12", "a:b", "10:1", "5000:0"):
-        with pytest.raises(ValueError, match="review_compaction"):
-            settings._compaction(bad)
-
-
 def test_a_carried_on_run_sees_the_findings_reported_before_it(db_session: Session) -> None:
     from strataagent import engine
     from strataagent.review import reported

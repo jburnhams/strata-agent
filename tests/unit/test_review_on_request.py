@@ -78,7 +78,7 @@ def test_a_large_pr_waits_to_be_asked(http_server: ScriptedServer, tmp_path: Pat
     remote = make_remote(tmp_path)
     big = {"additions": 2000, "deletions": 500, "changed_files": 50}
     _script(http_server, remote, **big)
-    rt = runtime(http_server, remote, tmp_path, auto_large=False, requested_model="free", context_cope="compact+switch")
+    rt = runtime(http_server, remote, tmp_path, auto_large=False, requested_model="free")
     rows = dispatcher.poll(db_session, rt, [REPO], llm_client=FakeLlm())
     assert [r.status for r in rows] == ["skipped"]
     assert "large pull requests are reviewed on request only" in rows[0].detail
@@ -89,7 +89,7 @@ def test_a_large_pr_waits_to_be_asked(http_server: ScriptedServer, tmp_path: Pat
     run = db_session.scalars(select(AgentRun).order_by(AgentRun.id.desc())).first()
     assert run is not None
     assert run.model == "free"
-    assert pipeline.cope_for(rt, {"requested_model": "free"}) == "compact"  # never up to a paid model
+    assert pipeline.context_policy_for(rt, {"requested_model": "free"}).ladder == []  # never up to a paid model
 
 
 def test_a_requested_review_stays_requested_when_taken_again(

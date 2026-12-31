@@ -78,7 +78,7 @@ def test_the_effort_asked_for_reaches_every_call_and_the_record(
     )
     assert {r.reasoning_effort for r in fake.requests} == {"high"}
     assert out["effort"] == "high"
-    assert 0 <= out["usage"]["resend_thinking_runs"] <= out["usage"]["agent_runs"] == 1
+    assert out["usage"]["agent_runs"] == 1
     assert out["usage"]["thinking_sent_runs"] == 0  # the fake returns no thinking, whatever the draw
 
 
