@@ -390,14 +390,14 @@ class RunBox:
             projects = self._projects(work)
             for rel, content in files.items():
                 path = work / rel
-                # the copy holds the pull request's links: a write must not follow one out of it
-                if path.is_symlink():
-                    return err(f"files: {rel!r} is a symbolic link in the repository: write to another path.")
-                if not path.resolve().is_relative_to(work.resolve()):
-                    return err(f"files: {rel!r} goes through a symbolic link that leads outside the repository.")
-                if path.is_dir():
-                    return err(f"files: {rel!r} is a folder: name a file in it.")
-                try:
+                try:  # a name the system refuses (too long, say) fails on the first look at it
+                    # the copy holds the pull request's links: a write must not follow one out of it
+                    if path.is_symlink():
+                        return err(f"files: {rel!r} is a symbolic link in the repository: write to another path.")
+                    if not path.resolve().is_relative_to(work.resolve()):
+                        return err(f"files: {rel!r} goes through a symbolic link that leads outside the repository.")
+                    if path.is_dir():
+                        return err(f"files: {rel!r} is a folder: name a file in it.")
                     path.parent.mkdir(parents=True, exist_ok=True)
                     path.write_text(content)
                 except (FileExistsError, NotADirectoryError):
@@ -432,8 +432,10 @@ class RunBox:
             took = time.monotonic() - started
         ended = f"exit {code}" if code is not None else f"stopped after {timeout:.0f} s"
         if code == 141 and "|" in command:  # 128 + SIGPIPE, which pipefail now shows
+            # not proof: a command can exit 141 itself, and with pipefail a later stage's 141 hides an earlier failure
             ended += (
-                " (a command in a pipe was cut off when its reader, such as `head`, stopped: not a failure of its own)"
+                " (SIGPIPE: often only a reader such as `head` stopping early, but a command can fail this way too and an "
+                "earlier failure in the pipe can be hidden behind it: run without the cut to be sure)"
             )
         notes = "" if all("installed from" in line for line in installed.splitlines()) else f"setup:\n{installed}\n"
         return ToolResult(text=f"{ended} in {took:.1f} s\n{notes}{out.strip() or '(no output)'}")
@@ -452,6 +454,8 @@ def _bad_file(path: str, content: str) -> str:
     """Why a file of `files` is refused before the box is made ('' when it is not)."""
     if not path.strip() or not PurePosixPath(path).parts:
         return "names no file"
+    if "\0" in path:
+        return "holds a NUL character"
     if path.startswith("/"):
         return "is an absolute path"
     if ".." in PurePosixPath(path).parts:

@@ -6,10 +6,11 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 
 Asked (the owner, 2026-12-31): fix the problem reports about `RunCode`, `Grep`, `ReadFile`, `Dependency` and `run_python`.
 
-- `review/runbox.py`: a command runs with `pipefail`, so `pytest | tail` reports the tests' failure (a pipe cut by `head`, exit 141, is explained); a refused `files` path or `folder` is named with the reason, and a write that fails is no longer "the box could not run".
+- `review/runbox.py`: a command runs with `pipefail`, so `pytest | tail` reports the tests' failure (exit 141 carries what SIGPIPE can mean); a refused `files` path or `folder` is named with the reason, and a write that fails is no longer "the box could not run".
 - `repotools.py`: `Grep` whose `paths` and include globs all name no file is an error that says so (with close file names), not "No matches" under a note. `ReadFile` takes several windows mixed with single lines (`1-20,35,50-60`), as a list, or after the path (`a.py:1-20,50-60`). An inline source map is cut from every shown line, and `Definition` (so `Dependency` `symbol`) skips `.map` files.
 - `sandbox.py`: a failed `run_python` (Monty) or `run_javascript` keeps the exception first and adds the traceback with line numbers.
-- `docs/review.md`; `tests/unit/test_review_runbox.py`, `test_review_tool_filters.py`, **new** `test_review_tool_reports_reading.py`.
+- From the review of this change: `lines` is a string or a list in the schema; several windows take every spelling one does; only a source map comment is cut, `chars` reads included; `Grep` suggests files of the revision searched; a NUL or over-long `files` name is refused by name; exit 141 is no longer called harmless; a Monty traceback marks frames from earlier calls.
+- `docs/review.md`; `tests/unit/test_review_runbox.py`, `test_review_tool_filters.py`, `test_sandbox.py`, **new** `test_review_tool_reports_reading.py`.
 
 ## 2026-12-31: the plan as numbered items, with one authoring platform
 

@@ -64,7 +64,8 @@ def safe_path(root: Path, raw: str) -> tuple[Path, str] | str:
     return full, str(rel)
 
 
-_SOURCE_MAP = re.compile(r"(sourceMappingURL=data:)[^\s'\"]{40,}")
+# Only the comment a build tool writes (`//#` or `/*#`, not right after a quote), and never the `*/` that closes it.
+_SOURCE_MAP = re.compile(r"((?<!['\"`])/[/*][#@] ?sourceMappingURL=data:)(?:(?!\*/)[^\s'\"]){40,}")
 
 
 def drop_source_map(line: str) -> str:
@@ -106,12 +107,18 @@ def _chars(line: str, window: tuple[int, int | None]) -> str:
     return part + (f" [+{rest} chars]" if rest > 0 else "")
 
 
-def _suggest_paths(ws: RepoView, rel: str) -> list[str]:
-    """Tracked files that look like the path the model asked for: the same file name elsewhere, or a close spelling."""
+def _tracked(ws: RepoView, rev: str = "HEAD") -> list[str]:
+    """Every file of the checkout, or of another revision."""
+    argv = ["ls-files"] if rev == "HEAD" else ["ls-tree", "-r", "--name-only", rev]
     try:
-        listed = [r for r in ws.co.git("ls-files", check=False, timeout=30).split("\n") if r]
+        return [r for r in ws.co.git(*argv, check=False, timeout=30).split("\n") if r]
     except CheckoutError:
         return []
+
+
+def _suggest_paths(ws: RepoView, rel: str, listed: list[str] | None = None) -> list[str]:
+    """Tracked files that look like the path the model asked for: the same file name elsewhere, or a close spelling."""
+    listed = _tracked(ws) if listed is None else listed
     base = PurePosixPath(rel).name
     same = [f for f in listed if PurePosixPath(f).name == base]
     close = difflib.get_close_matches(rel, listed, n=3, cutoff=0.6)
@@ -316,9 +323,12 @@ _PATH_WINDOW = re.compile(
 )
 
 
+_OPEN_WINDOW = re.compile(r"\d\s*(?:-|:|\.\.|\u2013|to)\s*[\])]?\s*$", re.IGNORECASE)  # `40-`: to the window's end
+
+
 def _several_windows(args: dict[str, Any]) -> list[str] | None:
-    """`lines: "10-20, 40, 55-60"` (or `;`, or a list of strings): each range, when there are two or more, every one is a window and at
-    least one is written as a range (`5,9` alone stays the window 5 to 9, and `[5, 9]` too)."""
+    """`lines: "10-20, 40, 55-60"` (or `;`, or a list of strings): each range, when there are two or more, every one a window in any spelling
+    `lines` takes, and at least one is a range (`5,9` alone stays the window 5 to 9, and `[5, 9]` too)."""
     raw = args.get("lines")
     if isinstance(raw, list):
         items = cast(list[Any], raw)
@@ -329,10 +339,18 @@ def _several_windows(args: dict[str, Any]) -> list[str] | None:
         parts = [p.strip() for p in re.split(r"[;,]", raw) if p.strip()]
     else:
         return None
-    if len(parts) < 2 or not any("-" in p for p in parts) or any(repogit.parse_window(p) is None for p in parts):
+    windows = [repogit.parse_window(p) for p in parts]
+    if len(parts) < 2 or any(w is None for w in windows):
         return None
-    # A lone number is that one line, not "from here on" as `lines: "40"` is by itself.
-    return [p if not p.lstrip("Ll").isdigit() else f"{p.lstrip('Ll')}-{p.lstrip('Ll')}" for p in parts]
+    out: list[str] = []
+    ranged = False
+    for part, window in zip(parts, windows, strict=True):
+        first, last = cast(tuple[int, int | None], window)
+        open_ended = bool(_OPEN_WINDOW.search(part))
+        ranged = ranged or last is not None or open_ended
+        # A lone number is that one line, not "from here on" as `lines: "40"` is by itself.
+        out.append(part if last is not None or open_ended else f"{first}-{first}")
+    return out if ranged else None
 
 
 def _same_file_elsewhere(ws: RepoView, rel: str) -> str | None:
@@ -500,7 +518,7 @@ def make_read_file(ws: RepoView) -> ToolSpec:
             return ToolResult(
                 text=f"Error: chars={asked!r} is not a range: give it as `200-600` or `200-`.", is_error=True
             )
-        parts = [clip(t) if chars is None else _chars(t, chars) for t in shown]
+        parts = [clip(t) if chars is None else _chars(drop_source_map(t), chars) for t in shown]
         body = "\n".join(t if plain else f"{n:>6}  {t}" for n, t in enumerate(parts, start=start))
         more = f"\n[{len(lines) - end} more lines: pass start_line={end + 1}]" if end < len(lines) else ""
         head = f"{rel} @ {label}, lines {start}-{start + len(shown) - 1} of {len(lines)}"
@@ -531,8 +549,8 @@ def make_read_file(ws: RepoView) -> ToolSpec:
                 "start_line": {"type": "integer"},
                 "end_line": {"type": "integer"},
                 "lines": {
-                    "type": "string",
-                    "description": "A window as one value: `120-160`, `120:160`, `L120-L160`, `120-` (to the window's end) or `120`.",
+                    "anyOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}],
+                    "description": "`120-160`, `120:160`, `L120-L160`, `120-` (to the window's end) or `120`; several windows as `10-20,40,80-95` or a list of them.",
                 },
                 "match": {
                     "type": "string",
@@ -1020,7 +1038,12 @@ def make_grep(ws: RepoView) -> ToolSpec:
         if empty:
             named = ", ".join(repr(e) for e in empty)
             if len(empty) == len(filters):  # nothing to search: "No matches" would read as "it is not there"
-                near = [p for e in empty if not any(c in e for c in "*?[{") for p in _suggest_paths(ws, e.rstrip("/"))]
+                # From the revision searched, listed once; no further than the four that are shown.
+                listed = _tracked(ws, rev)
+                near: list[str] = []
+                for e in empty:
+                    if len(near) < 4 and not any(c in e for c in "*?[{"):
+                        near += [p for p in _suggest_paths(ws, e.rstrip("/"), listed) if p not in near]
                 hint = f" Did you mean: {', '.join(near[:4])}?" if near else " Check it with ListFiles."
                 return err(
                     f"nothing was searched: no file at {label} matches {named} (a path that is not there).{hint}"

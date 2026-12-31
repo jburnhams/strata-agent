@@ -442,12 +442,18 @@ def _monty_error(e: Any) -> str:
         trace = str(e.display()).strip()
     except Exception:  # the traceback is a help; the exception is the answer
         return said
-    lines = [ln for ln in re.sub(r"<python-input-\d+>", "<code>", trace).splitlines() if ln.startswith(" ")]
+    # The first frame is always in the call that just ran; another input name is code an earlier call defined.
+    current = re.search(r"<python-input-(\d+)>", trace)
+
+    def label(m: re.Match[str]) -> str:
+        return "<this code>" if current and m[1] == current[1] else f"<earlier call {m[1]}>"
+
+    lines = [ln for ln in re.sub(r"<python-input-(\d+)>", label, trace).splitlines() if ln.startswith(" ")]
     if not lines:
         return said
     if len(lines) > 16:
         lines = [*lines[:4], "  ...", *lines[-12:]]
-    return said + "\nTraceback (line numbers are of the code that was run):\n" + "\n".join(ln[:200] for ln in lines)
+    return said + "\nTraceback (line numbers are of the call each frame names):\n" + "\n".join(ln[:200] for ln in lines)
 
 
 def _kill_worker(pid: int | None) -> None:

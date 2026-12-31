@@ -216,6 +216,7 @@ def test_a_git_dependency_that_cannot_be_fetched_is_said(
         ({"command": "x", "files": {"../a": "b"}}, "'../a' contains '..'"),
         ({"command": "x", "files": {"/etc/a": "b"}}, "'/etc/a' is an absolute path"),
         ({"command": "x", "files": {"": "b"}}, "'' names no file"),
+        ({"command": "x", "files": {"a\0b": "b"}}, "holds a NUL character"),
         ({"command": "x", "files": {"big": "b" * 100_001}}, "'big' holds 100,001 characters"),
     ],
 )
@@ -231,6 +232,7 @@ def test_bad_arguments_are_refused(ws: RepoView, tmp_path: Path, args: dict[str,
     ("files", "folder", "why"),
     [
         ({"outside/x": "1"}, ".", "'outside/x' goes through a symbolic link"),
+        ({"n" * 300: "1"}, ".", "cannot be written: File name too long"),
         ({"outside": "1"}, ".", "'outside' is a symbolic link"),
         ({"app.py/x": "1"}, ".", "'app.py/x' cannot be written"),
         ({}, "app.py", "'app.py' is a file, not a folder"),
@@ -250,4 +252,5 @@ def test_a_pipe_does_not_hide_a_failure(ws: RepoView, tmp_path: Path) -> None:
     box = box_for(ws, tmp_path)
     assert box.run("sh -c 'exit 3' | tail -1", {}, ".", 60).text.startswith("exit 3 ")
     cut = box.run("yes | head -1", {}, ".", 60).text
-    assert cut.startswith("exit 141 (a command in a pipe was cut off")
+    assert cut.startswith("exit 141 (SIGPIPE: often only")
+    assert "can fail this way too" in box.run("sh -c 'exit 141' | cat", {}, ".", 60).text
