@@ -265,7 +265,7 @@ RETIRED_FIELDS = frozenset({"compaction", "context_cope", "context_cope_alts"})
 
 
 # Fields added since configurations were first frozen, with what an older one meant by leaving them out.
-ADDED_FIELDS: dict[str, Any] = {"switch_models": True}
+ADDED_FIELDS: dict[str, Any] = {"switch_models": True, "context_restarts": "0"}
 
 
 def restore(rt: ReviewRuntime, input_json: str | Mapping[str, Any]) -> ReviewRuntime:

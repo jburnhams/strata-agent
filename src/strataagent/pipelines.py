@@ -395,6 +395,7 @@ def _schedule_retry(
     else:
         old = json.loads(run.state_json)
         messages = old["messages"]
+        engine.cancel_summary(old)  # the note below would bury a summary request where nothing could take it back
         messages.append(
             {
                 "role": "user",

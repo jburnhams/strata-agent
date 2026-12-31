@@ -59,6 +59,7 @@ def make_runtime(
         sandbox_engines=settings.review_sandbox_engines(),
         context_limits=settings.review_context_limits(),
         context_route=settings.review_context_route(),
+        context_restarts=settings.review_context_restarts(),
     )
     normal = profiles.PROFILES["normal"]
     configured_normal = (

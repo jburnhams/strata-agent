@@ -28,7 +28,7 @@ Ends when every ending of a live run has a cause that can be read, and the known
 | 1.10 | Engine guards to the letter of the design: tool error streaks counted by model response on the same failure; overflow ends `budget_exhausted`; the `unknown` cache-collapse class with the read ratio; the `<subagent_report>` wrapper at the lowest trust. | A test named for each clause. | |
 | 1.11 | **Done** 2026-12-31: decisions in agent-design #90 (thinking always sent back, `Dependency` and `RunCode` for every review, `Query` removed, the findings-weighted draw kept), and the code matches them. | | |
 | 1.12 | The second-model check of review findings (`spec/review.md` §3a), as an option drawn on a share of pull requests, off by default. | Drawn runs record the check's verdict for each finding. | |
-| 1.13 | Context policy (`spec/tools.md`, "When a conversation nears its model's limit"). Switching up the ladder without editing a sent result is **built** (2026-12-31). Left: the new conversation from a summary (`budgets.context_restarts`, a `conversation_restart` record with reason `context`, ending `budget_exhausted` where a restart is not allowed or did not help). | A test named for each clause. | |
+| 1.13 | **Done** 2026-12-31: switch up the ladder, then a new conversation from a summary, else the final turn; no sent result is edited (`spec/tools.md`, "When a conversation nears its model's limit"). Each tier's own ladder comes with 3.4. | | |
 
 ### Phase 2: one authoring platform
 
