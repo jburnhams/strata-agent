@@ -40,6 +40,7 @@ import hashlib
 import importlib
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -426,12 +427,27 @@ class _MontySession:
             if time.monotonic() >= self._deadline:  # its worker was killed: there is nothing to restore into
                 raise RuntimeError("The sandbox reached its lifetime.") from e
             self._open(self._snap)
-            return SandboxResult(False, error=f"The code failed: {_clip(str(e).strip())}")
+            return SandboxResult(False, error=f"The code failed: {_monty_error(e)}")
         if size > MAX_OUTPUT:
             self._open(self._snap)
             return SandboxResult(False, error=f"The code printed {size} characters; the most is {MAX_OUTPUT}.")
         self._snap = self._session.dump()
         return SandboxResult(True, output="".join(lines), value="" if value is None else repr(value))
+
+
+def _monty_error(e: Any) -> str:
+    """The exception, then where it was raised: `str(e)` alone names no line, so the model cannot tell which of its statements failed."""
+    said = _clip(str(e).strip())
+    try:
+        trace = str(e.display()).strip()
+    except Exception:  # the traceback is a help; the exception is the answer
+        return said
+    lines = [ln for ln in re.sub(r"<python-input-\d+>", "<code>", trace).splitlines() if ln.startswith(" ")]
+    if not lines:
+        return said
+    if len(lines) > 16:
+        lines = [*lines[:4], "  ...", *lines[-12:]]
+    return said + "\nTraceback (line numbers are of the code that was run):\n" + "\n".join(ln[:200] for ln in lines)
 
 
 def _kill_worker(pid: int | None) -> None:
@@ -625,7 +641,9 @@ class _QuickJSSession:
             out = "".join(f"{ln}\n" for ln in lines)
         except Exception as e:
             self._rollback()
-            return SandboxResult(False, error=f"The code failed: {_clip(str(e).strip())}")
+            stack = str(getattr(e, "stack", None) or "").rstrip()
+            where = f"\n{stack[:1200]}" if stack else ""
+            return SandboxResult(False, error=f"The code failed: {_clip(str(e).strip())}{where}")
         if len(out) > MAX_OUTPUT:
             self._rollback()
             return SandboxResult(False, error=f"The code printed {len(out)} characters; the most is {MAX_OUTPUT}.")

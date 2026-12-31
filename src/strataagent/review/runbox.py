@@ -391,13 +391,25 @@ class RunBox:
             for rel, content in files.items():
                 path = work / rel
                 # the copy holds the pull request's links: a write must not follow one out of it
-                if not path.resolve().is_relative_to(work.resolve()) or path.is_symlink():
-                    return err(f"files: {rel} leaves the repository.")
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text(content)
+                if path.is_symlink():
+                    return err(f"files: {rel!r} is a symbolic link in the repository: write to another path.")
+                if not path.resolve().is_relative_to(work.resolve()):
+                    return err(f"files: {rel!r} goes through a symbolic link that leads outside the repository.")
+                if path.is_dir():
+                    return err(f"files: {rel!r} is a folder: name a file in it.")
+                try:
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_text(content)
+                except (FileExistsError, NotADirectoryError):
+                    return err(f"files: {rel!r} cannot be written: a folder on its way is a file.")
+                except (OSError, ValueError) as e:
+                    return err(f"files: {rel!r} cannot be written: {getattr(e, 'strerror', None) or e}.")
             at = (work / folder).resolve()
-            if not at.is_relative_to(work.resolve()) or not at.is_dir():
-                return err(f"folder: {folder} is not a folder of the repository.")
+            if not at.is_relative_to(work.resolve()):
+                return err(f"folder: {folder!r} leads outside the repository.")
+            if not at.is_dir():
+                why = "is a file, not a folder" if at.is_file() else "does not exist"
+                return err(f"folder: {folder!r} {why} in the repository.")
             binds, venv = self._mounts(work, projects, offline=True)
             tools = toolchains()
             roots = [PurePosixPath("/work", f) for _, f in projects] + [PurePosixPath("/work")]
@@ -408,7 +420,8 @@ class RunBox:
             started = time.monotonic()
             code, out = self._run(
                 self._bwrap(
-                    ["/bin/bash", "-c", command],
+                    # pipefail: `pytest | tail` must not report tail's success for the tests' failure
+                    ["/bin/bash", "-o", "pipefail", "-c", command],
                     network=False,
                     cwd=str(PurePosixPath("/work", folder)),
                     extra=binds,
@@ -418,6 +431,10 @@ class RunBox:
             )
             took = time.monotonic() - started
         ended = f"exit {code}" if code is not None else f"stopped after {timeout:.0f} s"
+        if code == 141 and "|" in command:  # 128 + SIGPIPE, which pipefail now shows
+            ended += (
+                " (a command in a pipe was cut off when its reader, such as `head`, stopped: not a failure of its own)"
+            )
         notes = "" if all("installed from" in line for line in installed.splitlines()) else f"setup:\n{installed}\n"
         return ToolResult(text=f"{ended} in {took:.1f} s\n{notes}{out.strip() or '(no output)'}")
 
@@ -431,6 +448,19 @@ def box_of(checkout: Path) -> Path:
     return checkout.with_name(checkout.name + "-box")
 
 
+def _bad_file(path: str, content: str) -> str:
+    """Why a file of `files` is refused before the box is made ('' when it is not)."""
+    if not path.strip() or not PurePosixPath(path).parts:
+        return "names no file"
+    if path.startswith("/"):
+        return "is an absolute path"
+    if ".." in PurePosixPath(path).parts:
+        return "contains '..'"
+    if len(content) > MAX_FILE_CHARS:
+        return f"holds {len(content):,} characters, over the {MAX_FILE_CHARS:,} limit"
+    return ""
+
+
 def make_run_code(box: RunBox) -> ToolSpec:
     def handle(_ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
         command = str(args.get("command") or "").strip()
@@ -440,10 +470,9 @@ def make_run_code(box: RunBox) -> ToolSpec:
         if not isinstance(given, dict) or len(cast(dict[str, Any], given)) > MAX_FILES:
             return err(f"files is an object of at most {MAX_FILES} paths to contents.")
         files = {str(k): str(v) for k, v in cast(dict[str, Any], given).items()}
-        if any(
-            len(v) > MAX_FILE_CHARS or k.startswith("/") or ".." in PurePosixPath(k).parts for k, v in files.items()
-        ):
-            return err("files: paths are inside the repository and each under 100,000 characters.")
+        bad = [f"{k!r} {why}" for k, v in files.items() if (why := _bad_file(k, v))]
+        if bad:
+            return err(f"files: {'; '.join(bad)}. Paths are relative to the repository root.")
         folder = str(args.get("folder") or ".").strip("/") or "."
         asked = args.get("timeout_s")
         timeout = min(MAX_TIMEOUT_S, max(1, asked)) if isinstance(asked, int) else DEFAULT_TIMEOUT_S
@@ -460,7 +489,7 @@ def make_run_code(box: RunBox) -> ToolSpec:
             "the behaviour you doubt and run them. No network and no services (tests that need a database fail unless they start one). "
             "Dependencies from uv.lock, package-lock.json and Cargo.lock are installed (the first call takes longer; npm install "
             "scripts are not run). Each call starts from a fresh copy of the pull request's head, so put everything a check needs in one "
-            "call. Python: `python`, `pytest`; Node: `npm`, `node`; Rust: `cargo`."
+            "call. A pipe fails when any command in it fails (`pipefail`). Python: `python`, `pytest`; Node: `npm`, `node`; Rust: `cargo`."
         ),
         parameters={
             "type": "object",
