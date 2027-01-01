@@ -576,9 +576,7 @@ def run_round_review(
         context={"workload": WORKLOAD, "kind": kitlib.kind_id(kit.kind), "solver_model": solver, "audio": audio},
     )
     run = engine.create_run(s, spec)
-    row = engine.step_run(s, run.id, tools=tools, llm_client=client, artifact_root=root)
-    while row.status in ("queued", "running"):
-        row = engine.step_run(s, run.id, tools=tools, llm_client=client, artifact_root=root)
+    row = engine.drive_run(s, run.id, tools=tools, llm_client=client, artifact_root=root, max_steps=None)
     summary = store.get_run(s, row.id)
     notes: list[str] = []
     if sess.done is None:

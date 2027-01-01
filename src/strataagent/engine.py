@@ -1993,11 +1993,13 @@ def drive_run(
     llm_client: llm.LlmClient,
     tools: ToolGroup,
     artifact_root: Path | None = None,
-    max_steps: int = 100,
+    max_steps: int | None = 100,
     may_defer: bool = False,
     takeover: bool = False,
 ) -> AgentRun:
-    """Drive `run_id` until it reaches a terminal status or parks for a model, tool, or human."""
+    """Drive `run_id` until it reaches a terminal status or parks for a model, tool, or human.
+    Every driver that takes more than one step does it through here (`max_steps=None` for no limit), so its later steps are
+    fenced by its own claim."""
 
     claim = Claim()
 
@@ -2015,7 +2017,7 @@ def drive_run(
 
     run = step(takeover)  # only the first step joins the run; the later ones follow this driver's own
     steps = 1
-    while run.status in ("queued", "running") and run.not_before is None and steps < max_steps:
+    while run.status in ("queued", "running") and run.not_before is None and (max_steps is None or steps < max_steps):
         run = step()
         steps += 1
     return run
