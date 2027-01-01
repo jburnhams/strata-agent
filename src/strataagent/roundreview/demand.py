@@ -136,8 +136,9 @@ def _primary(kind: Mapping[str, Any]) -> str:
 
 
 def asks_reading(kind: Mapping[str, Any]) -> bool:
-    """Whether reading is what the kind is for, so that print nobody reads out is the point of it."""
-    return bool(re.search(r"english|literacy|phonics|reading|spelling", _primary(kind)))
+    """Whether reading is what the kind is for, so that print nobody reads out is the point of it. Not all English is:
+    `english.oral...` is listening and talk, and grammar is asked of learners who may still have a sentence read to them."""
+    return bool(re.search(r"reading|phonics|spelling|transcription|comprehension|literacy", _primary(kind)))
 
 
 def starts(kind: Mapping[str, Any]) -> bool:
@@ -230,7 +231,8 @@ def findings(kit: Kit) -> list[fnd.Finding]:
     steps = summary(demands)
     first = steps.get(0)
     if first and starts(kit.kind):
-        answers, largest = first
+        largest = first[1]
+        answers = _most(demands, 0)  # the most of any round, not the usual: each round is somebody's first
         if answers > FIRST_ANSWERS:
             out.append(
                 _finding(
@@ -251,12 +253,13 @@ def findings(kit: Kit) -> list[fnd.Finding]:
                 )
             )  # fmt: skip
     second = steps.get(1)
-    if second and not first and starts(kit.kind) and second[0] > SECOND_ANSWERS:
+    at_second = _most(demands, 1)
+    if second and not first and starts(kit.kind) and at_second > SECOND_ANSWERS:
         out.append(
             _finding(
                 fnd.KIND, "Step 1 asks for too many answers",
-                f"One step after meeting this, a learner must get {second[0]} things right in one round.",
-                f"step 1 wants {second[0]} answers; a second step has at most {SECOND_ANSWERS}.",
+                f"One step after meeting this, a learner must get {at_second} things right in one round.",
+                f"step 1 wants {at_second} answers; a second step has at most {SECOND_ANSWERS}.",
                 "Make one thing harder at a time, with a step between.",
             )
         )  # fmt: skip
@@ -276,6 +279,10 @@ def findings(kit: Kit) -> list[fnd.Finding]:
                 )
             )  # fmt: skip
     return out
+
+
+def _most(demands: Sequence[Demand], step: int) -> int:
+    return max((d.answers for d in demands if d.step == step), default=0)
 
 
 def summary(demands: Sequence[Demand]) -> dict[int, tuple[int, int | None]]:

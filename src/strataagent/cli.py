@@ -581,6 +581,13 @@ def cmd_lesson_specs(a: argparse.Namespace) -> int:
     return 0
 
 
+def _note_files(paths: Sequence[str]) -> list[str]:
+    try:  # read once, before any run: a typo is an error, not a traceback halfway through the kits
+        return [Path(f).read_text(encoding="utf-8").strip() for f in paths]
+    except OSError as e:
+        sys.exit(f"--note-file: {e}")
+
+
 def _round_cases(a: argparse.Namespace) -> int:
     """Score the reviewer on the rounds of a folder's `cases.json` (docs/round-review.md, "Cases")."""
     from strataagent.roundreview import cases
@@ -589,14 +596,18 @@ def _round_cases(a: argparse.Namespace) -> int:
 
     if len(a.kits) < 2:
         sys.exit("usage: strata-agent round-review cases FOLDER [CASE ...] [--counted-only]")
+    notes = [*a.note, *_note_files(a.note_file)]
 
     def review(kit: Path) -> tuple[list[Finding], float]:
         with db.session() as s:
             res = rr.run_round_review(
-                s, kit, model=a.model, solver_model=a.solver_model, max_turns=a.max_turns, max_cost_usd=a.max_cost
-            )
+                s, kit, model=a.model, solver_model=a.solver_model, max_turns=a.max_turns, max_cost_usd=a.max_cost,
+                audio=a.audio, extra_notes=notes,
+            )  # fmt: skip
             if not res.summary:
-                raise RuntimeError(f"the review did not finish (run #{res.run.id}, {res.run.status})")
+                raise cases.Unfinished(
+                    f"the review did not finish (run #{res.run.id}, {res.run.status})", float(res.run.cost_usd)
+                )
             return [Finding.model_validate(f.model_dump()) for f in res.findings], res.run.cost_usd
 
     try:
@@ -733,10 +744,7 @@ def cmd_round_review(a: argparse.Namespace) -> int:
     out = Path(a.out) if a.out else None
     if out:
         out.mkdir(parents=True, exist_ok=True)
-    try:  # read once, before any run: a typo is an error, not a traceback halfway through the kits
-        note_files = [Path(f).read_text(encoding="utf-8").strip() for f in a.note_file]
-    except OSError as e:
-        sys.exit(f"--note-file: {e}")
+    note_files = _note_files(a.note_file)
     bad = 0
     for kit in map(Path, a.kits):
         with db.session() as s:

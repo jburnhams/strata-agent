@@ -285,7 +285,7 @@ def test_a_review_is_refused_until_the_gate_passes_then_ends_with_its_findings(
         [done],
     ]  # fmt: skip
     res = harness.run_round_review(
-        db_session, kit_dir, model="reviewer", solver_model="solver", llm_client=Reviewer(steps), root=tmp_path,
+        db_session, kit_dir, model="reviewer", solver_model="solver", llm_client=Reviewer(steps), look_fn=lambda prompt, shots, model: {}, root=tmp_path,
         listen_fn=lambda p: "how many foxes are there", audio=True,
         solve_fn=lambda prompt, model, shot: {"answer": "n3", "sure": True, "also_possible": [], "reason": "3"},
         max_turns=8,
@@ -343,7 +343,7 @@ def test_a_blocked_review_says_why_and_keeps_what_it_found(kit_dir: Path, db_ses
     blocked = _c(1, "Complete", status="blocked", summary="No round loads.", findings=[finding],
                  criteria=[{"criterion": c, "status": "unmet", "evidence": "nothing loads"} for c in harness.CRITERIA])  # fmt: skip
     res = harness.run_round_review(
-        db_session, kit_dir, model="reviewer", solver_model="solver", llm_client=Reviewer([[blocked]]), root=tmp_path,
+        db_session, kit_dir, model="reviewer", solver_model="solver", llm_client=Reviewer([[blocked]]), look_fn=lambda prompt, shots, model: {}, root=tmp_path,
         max_turns=2,
     )  # fmt: skip
     assert res.summary == ""
@@ -469,7 +469,7 @@ def test_the_cli_reviews_a_kit_and_writes_json_and_markdown(
     def fake(s: Session, kit: Any, **kw: Any) -> Any:
         given.append(kw["extra_notes"])
         kw.update(
-            llm_client=Reviewer(steps), root=tmp_path, listen_fn=lambda p: "x",
+            llm_client=Reviewer(steps), look_fn=lambda prompt, shots, model: {}, root=tmp_path, listen_fn=lambda p: "x",
             solve_fn=lambda prompt, model, shot: {"answer": "n3", "sure": True, "also_possible": [], "reason": "3"},
         )  # fmt: skip
         return real(s, kit, **kw)

@@ -69,6 +69,33 @@ def test_code_alone_is_scored_for_nothing_and_a_failed_review_does_not_stop_the_
     assert (failed.error, len(failed.missed), control.passed) == ("no answer", 2, True)
 
 
+def test_what_a_review_cost_is_kept_when_it_does_not_finish(tmp_path: Path) -> None:
+    def review(kit: Path) -> tuple[list[Finding], float]:
+        raise cases.Unfinished("out of turns", 0.4)
+
+    (odd, _control) = cases.run(_folder(tmp_path), review)
+    assert (odd.error, odd.cost_usd) == ("out of turns", 0.4)
+
+
+@pytest.mark.parametrize(
+    ("report", "alarm"),
+    [
+        ('{"rounds": [{"id": "r1", "issues": [{"code": "STUCK", "severity": "error", "message": "stuck"}]}]}', "STUCK"),
+        ("{bad", "RENDER_CHECKS_INVALID"),
+        ('{"rounds": 123}', "RENDER_CHECKS_INVALID"),
+    ],
+)
+def test_the_browsers_findings_are_scored_and_a_report_it_cannot_read_is_one(
+    tmp_path: Path, report: str, alarm: str
+) -> None:
+    folder = _folder(tmp_path)
+    (folder / "fine" / "render-report.json").write_text(report, encoding="utf-8")
+    for review in (None, lambda kit: ([], 0.0)):  # pyright: ignore[reportUnknownLambdaType, reportUnknownVariableType]
+        (control,) = cases.run(folder, review, ["control"])  # pyright: ignore[reportUnknownArgumentType]
+        assert len(control.false_alarms) == 1
+        assert alarm in control.false_alarms[0]
+
+
 def test_a_missing_list_kit_or_name_is_said_before_anything_runs(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match=r"holds no cases\.json"):
         cases.run(tmp_path, None)

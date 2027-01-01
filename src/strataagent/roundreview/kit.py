@@ -93,17 +93,9 @@ def seen_by_browser(kit: Kit) -> dict[str, Json]:
     except ValueError:  # the render check itself is reported as broken where its issues are read
         return {}
     rounds = cast(Json, doc).get("rounds") if isinstance(doc, dict) else None
-    return {str(cast(Json, r).get("id")): cast(Json, r) for r in cast("list[Any]", rounds or []) if isinstance(r, dict)}
-
-
-def rendered(kit: Kit) -> list[Json]:
-    """The browser's issues with the kit's rounds, each naming its round."""
-    return [
-        {"round": rid, **cast(Json, i)}
-        for rid, r in seen_by_browser(kit).items()
-        for i in cast("list[Any]", r.get("issues") or [])
-        if isinstance(i, dict)
-    ]
+    if not isinstance(rounds, list):
+        return {}
+    return {str(cast(Json, r).get("id")): cast(Json, r) for r in cast("list[Any]", rounds) if isinstance(r, dict)}
 
 
 def played(kit: Kit, round_id: str) -> tuple[list[str], str | None]:

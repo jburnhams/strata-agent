@@ -49,7 +49,7 @@ class Drawing(ApiModel):
 class Doubt(ApiModel):
     picture: int = 1
     sees: str = ""
-    trouble: str = Field(min_length=1)
+    trouble: str = Field(min_length=3)  # becomes a finding's title
 
 
 class Look(ApiModel):
@@ -61,7 +61,7 @@ class Look(ApiModel):
 class Settled(ApiModel):
     doubt: str = Field(min_length=1)
     real: bool
-    why: str = Field(min_length=1)
+    why: str = Field(min_length=5)  # becomes its evidence
 
 
 LookFn = Callable[[str, Sequence[Path], str], Mapping[str, Any]]
@@ -225,5 +225,5 @@ def findings(kit: kitlib.Kit, looks: Mapping[str, Look], settled: object = None)
     for s in parse(settled)[0]:
         if s.real and (had := each.pop(s.doubt.strip().upper(), None)):
             rid, d = had
-            out.append(_finding(rid, "visual", d.trouble, f"{d.sees} {d.trouble}".strip(), s.why, ""))
+            out.append(_finding(rid, "visual", d.trouble, f"Seen by two models: {d.sees} {d.trouble}", s.why, ""))
     return out

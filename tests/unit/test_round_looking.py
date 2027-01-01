@@ -9,7 +9,7 @@ import pytest
 from sqlalchemy.orm import Session
 
 from strataagent.roundreview import looking
-from strataagent.roundreview.kit import Kit, rendered
+from strataagent.roundreview.kit import Kit
 
 
 def _round(rid: str, *, step: int = 0, show: str | None = None, drawn: bool = True) -> dict[str, Any]:
@@ -98,7 +98,6 @@ def test_the_looker_is_told_what_is_asked_and_shown_the_board_before_and_after(t
     assert "dig" not in prompt  # what a tile is for is what it must not be told
     with pytest.raises(ValueError, match="trouble"):
         looking.look(kit, kit.rounds[0], lambda *_: {"doubts": [{"picture": 1}]}, "m")
-    assert rendered(kit) == [{"round": "r1", "code": "STUCK", "message": "no way on"}]
 
 
 def test_each_step_is_looked_at_before_any_twice(tmp_path: Path) -> None:
@@ -161,3 +160,26 @@ def test_complete_wants_the_doubts_settled_and_reports_the_real_ones(tmp_path: P
     told = group.execute(ctx, "Complete", args, endings_only=False).text
     assert "`look_check` is required" in told
     assert '"look_check": [{"doubt": "D1"' in told
+
+
+def test_only_the_real_doubts_reach_the_saved_report(tmp_path: Path, db_session: Session) -> None:
+    from strataagent import engine
+    from strataagent.roundreview import harness
+    from strataagent.tools import ToolContext
+
+    looks = {"r1": _look(doubts=[DOUBT, {"trouble": "The sun is small."}])}
+    sess = harness.ReviewSession(kit=_kit(tmp_path, _round("r1")), solver_model="b", looks=looks)
+    sess.tried, sess.seen, sess.solve_failed = {"r1": True}, {"r1"}, True
+    spec = engine.RunSpec(template_name="t", system_prompt="s", model="m", priority="high", initial_user_message="u")
+    ctx = ToolContext(session=db_session, run_id=engine.create_run(db_session, spec).id, artifact_root=tmp_path)
+    args = {
+        "status": "done", "summary": "One thing to fix.", "findings": [], "negative_steps": [],
+        "criteria": [{"criterion": c, "status": "met", "evidence": "seen"} for c in harness.CRITERIA],
+        "level_check": [{"step": 0, "does": "Picks a picture.", "answers_by": "choice", "must_read": "", "manages": True, "why": "It is one tap."}],
+        "picture_check": [{"picture": p, "seen": ["thing"]} for p in ("etch:dog", "etch:dig", "☀️")],
+        "look_check": [{"doubt": "D1", "real": True, "why": "No road to see."}, {"doubt": "D2", "real": False, "why": "As big as the rest."}],
+    }  # fmt: skip
+    res = harness.build_tool_group(sess).execute(ctx, "Complete", args, endings_only=False)
+    assert not res.is_error, res.text
+    assert sess.done is not None
+    assert [f.title for f in sess.done.findings] == ["It does not look like a road."]

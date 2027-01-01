@@ -21,6 +21,7 @@ Asked (the owner, 2027-01-01): "Look at how to improve review to pick up issues 
   - `harness.py`: the solver is shown the board's picture. It had only the text, where a picture is an id ("concept-1382"), so it failed good rounds it could not see (3 of 4 in one review) and the template's `sanity_ok` with them.
   - `cases.py`, `kit.py` (`rendered`): the browser's own findings are scored with the reviewer's, as the nightly review reports them. They were left out, so a board that locked after a wrong answer was scored as missed.
   - `demand.py` says when nothing says the names that tell things apart; `findings.py` names every bad field of a finding at once.
+  - From the pull request's review: the most answers of any round count at a first step, not the usual; grammar and listening in English are not taken for reading; an unreadable `render-report.json` is a finding in `cases` too, and an unfinished review's cost is kept; `cases` takes `--note`, `--note-file` and `--audio`.
 - **New** `tests/unit/test_round_demand.py`, `tests/unit/test_round_looking.py`, `tests/unit/test_round_pictures.py`, `tests/unit/test_round_cases.py`, `tests/unit/test_school_years.py`; `tests/unit/test_round_review.py`; `docs/round-review.md`.
 
 ## 2027-01-01: review stage runs go back to the queue on a spent plan too

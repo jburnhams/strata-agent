@@ -20,7 +20,7 @@ from strata_python.contracts import ApiModel
 
 from strataagent.roundreview import demand
 from strataagent.roundreview.findings import Category, Finding
-from strataagent.roundreview.kit import load, rendered
+from strataagent.roundreview.kit import load
 from strataagent.roundreview.made import render_findings
 
 LIST = "cases.json"
@@ -52,6 +52,14 @@ class CaseResult(ApiModel):
     @property
     def passed(self) -> bool:
         return not (self.missed or self.false_alarms or self.error)
+
+
+class Unfinished(RuntimeError):
+    """A review that ended with no findings to score, and what it cost all the same."""
+
+    def __init__(self, why: str, cost_usd: float) -> None:
+        super().__init__(why)
+        self.cost_usd = cost_usd
 
 
 def read(folder: Path) -> dict[str, Case]:
@@ -95,6 +103,8 @@ def run(
 ) -> list[CaseResult]:
     """Every case scored, or those named in `only`. `review` gives a kit's findings and its cost; None scores what code
     counts alone, which costs nothing. A review that fails is its case's error, and the rest still run."""
+    from strataagent.authoring.kinds.round_template import load_render_checks
+
     cases, wanted = read(folder), set(only)
     if unknown := sorted(wanted - cases.keys()):
         raise ValueError(f"No case named {', '.join(unknown)}. There are: {', '.join(cases)}.")
@@ -104,7 +114,7 @@ def run(
             continue
         kit = load(folder / case.kit)
         # The nightly review hands the browser's own findings back beside the reviewer's, so they are scored with it.
-        browser = [Finding.model_validate(f) for f in render_findings(rendered(kit))]
+        browser = [Finding.model_validate(f) for f in render_findings(load_render_checks(folder / case.kit))]
         counted = [*demand.findings(kit), *browser]
         if review is None:
             out.append(score(name, case, counted, counted))
@@ -112,7 +122,8 @@ def run(
         try:
             found, cost = review(folder / case.kit)
         except (KeyError, ValueError, RuntimeError) as e:
-            out.append(CaseResult(name=name, missed=[f.fault for f in case.must_find], error=str(e)))
+            spent = e.cost_usd if isinstance(e, Unfinished) else 0.0
+            out.append(CaseResult(name=name, missed=[f.fault for f in case.must_find], error=str(e), cost_usd=spent))
             continue
         out.append(score(name, case, [*found, *browser], counted).model_copy(update={"cost_usd": cost}))
     return out

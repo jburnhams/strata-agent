@@ -4,6 +4,8 @@ import json
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from strataagent.roundreview import demand, findings, harness
 from strataagent.roundreview.kit import Kit
 
@@ -167,3 +169,14 @@ def test_the_reviewer_is_told_that_too_hard_is_never_minor() -> None:
     told = harness.system_prompt(False, words=False)
     assert "Too hard is never minor" in told
     assert "`level_check`" in told
+
+
+def test_one_overfull_round_is_enough_at_a_first_step() -> None:
+    kit = _kit([_sort(0, 1, 2), _sort(0, 3, 4), _sort(0, 1, 2, 3, 4, 5, 6, 7, 8)])
+    assert any("The first step asks for too many answers" in t for t in _titles(kit))
+
+
+@pytest.mark.parametrize("skill", ["english.oral.follow_instructions", "english.grammar.plurals"])
+def test_english_that_is_not_reading_may_not_rest_on_printed_names(skill: str) -> None:
+    kit = _kit([_line("Hal", "Ann", "Eve")], skill={"id": skill, "role": "primary"}, band="L0.4")
+    assert any("Only printed names tell the things apart" in t for t in _titles(kit))
