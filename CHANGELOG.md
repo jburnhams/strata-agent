@@ -18,6 +18,8 @@ look's 3, 2, 1 read as the answer given away, the Wait and Go lamp read as a but
 - `roundreview/harness.py` `SYSTEM_PROMPT`: says what the count and the lamp are, and that a wrong number of drawn things is
   reported only after counting row by row, with that count as its evidence. `roundreview/looking.py` `PROMPT`: the same of the
   lamp and of counts. Not scored again on the test set. Flashtap's side (the picture waits for the count) is in its #447.
+- The same prompt: a short printed tile that is said aloud is no fault (the owner, 2027-01-01: "Short tiles with voice over
+  are ok"). About 30 of the 131 findings on the story drafts were that. Six words as the length of "short" is ours.
 
 ## 2027-01-01: a model over its limit is no fault of the round
 

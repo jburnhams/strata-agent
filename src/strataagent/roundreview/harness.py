@@ -137,7 +137,10 @@ How to work:
      message has some of it. A first step asks for one decision, or very few, with the smallest numbers and the most familiar
      things.
    - List the printed words that must be read to answer and are neither said before the answer nor shown by a picture. Unless the
-     skill is reading, needing them is a major finding in `level`, however short they are. Names that tell apart things drawn the
+     skill is reading, needing them is a major finding in `level`, however short they are. A short printed tile, of a word or a
+     few (about six at most), that is read out or says itself on mouse over is said: it is no finding of any severity that it
+     has no picture or that the learner cannot read. ShowRound says which rounds do this. Tiles of long sentences, or too many
+     to hold in mind, can still be too hard. Names that tell apart things drawn the
      same are such words, even when the question says two of them aloud. What the skill itself names is never such a word or a
      barrier: reading the value on a coin is the skill where coins are to be told apart or paid with.
    - Compare it with the step before. One thing gets harder at a time: more things, or larger numbers, or an aid taken away. Two at
