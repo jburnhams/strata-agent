@@ -114,7 +114,11 @@ def test_direct_arm_without_a_submission_records_no_candidate(db_session: Sessio
         [
             llm.LlmResponse(
                 tool_calls=[
-                    llm.LlmToolCall(id="f1", name="Complete", arguments={"status": "failed", "summary": "gave up"})
+                    llm.LlmToolCall(
+                        id="f1",
+                        name="Complete",
+                        arguments={"status": "failed", "summary": "gave up", "reason": "readers_disagree"},
+                    )
                 ]
             )
         ]

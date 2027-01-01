@@ -11,6 +11,15 @@ Asked (the owner, 2026-12-31): plan item 1.8, also raised by the review of #337.
 - `tests/unit/test_review_runbox.py`, `.github/workflows/ci.yml`: a host without the scope gets no tool; CI enables a user manager so the box's limits are tested there.
 - `docs/review.md`, `docs/implementation-plan.md`: say so; 1.8 done.
 
+## 2026-12-31: every authoring ending that is not done says why
+
+Asked (the owner, 2026-12-30, the reconciled plan, item 1.2): agent-design §4k clause 8.
+
+- **new** `authoring/endings.py`: one of seven classes, set from recorded facts (a stop, a limit, a reader that will not run, a filed generator or blocking request, an engine error), else the author's `reason`.
+- `authoring/tools.py`, `tools.py`: `Complete` takes `reason`, asked for when the harness cannot tell.
+- `models.py`, **new** migration `7c1e4a9b2f60`: `ending_reason` and who said it; stored runs are filled from their facts and marked `backfill`, and one with no fact stays empty.
+- `authoring/saved.py`, `web/`: the Authoring page shows each reason and counts them.
+
 ## 2026-12-31: a run at the top of its ladder restarts from a summary
 
 Asked (the owner, 2026-12-31): the rest of the context policy of agent-design #90 (plan item 1.13).

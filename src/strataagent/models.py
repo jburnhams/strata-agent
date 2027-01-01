@@ -903,6 +903,9 @@ class AuthoringRun(Base):
     run_id: Mapped[int | None] = mapped_column(Integer, ForeignKey("runs.id"), nullable=True, index=True, default=None)
     status: Mapped[str] = mapped_column(String(32), default="finished")
     passed_candidate_id: Mapped[int | None] = mapped_column(Integer, nullable=True, default=None)
+    # Why a run that is not `done` ended (authoring/endings.py), and whose word it is: harness, author or backfill.
+    ending_reason: Mapped[str | None] = mapped_column(String(32), nullable=True, default=None)
+    ending_reason_by: Mapped[str | None] = mapped_column(String(16), nullable=True, default=None)
     created: Mapped[datetime.datetime] = mapped_column(
         DateTime(timezone=True), default_factory=lambda: datetime.datetime.now(datetime.UTC)
     )

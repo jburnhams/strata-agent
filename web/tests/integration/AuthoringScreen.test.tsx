@@ -1,7 +1,7 @@
 import { HttpResponse, http } from 'msw'
 import { describe, expect, it } from 'vite-plus/test'
 import { openApp, screen, within } from '../utils/render'
-import { authoringRunDoc } from '../../src/mocks/fixtures'
+import { authoringRunDoc, authoringRunRow } from '../../src/mocks/fixtures'
 import { mock, server } from '../utils/server'
 
 describe('Authoring', () => {
@@ -10,6 +10,22 @@ describe('Authoring', () => {
     expect(await screen.findByRole('link', { name: /#3/ })).toHaveAttribute('href', '/authoring/3')
     expect(screen.getByText('version 2 passed')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: '#40' })).toHaveAttribute('href', '/runs/40')
+  })
+
+  it('says why a run ended without a result, whose word it is, and counts the reasons', async () => {
+    server.use(
+      http.get('*/api/authoring', () =>
+        HttpResponse.json([
+          { ...authoringRunRow, id: 1, status: 'blocked', ending_reason: 'wanted', ending_reason_by: 'harness' },
+          { ...authoringRunRow, id: 2, status: 'failed', ending_reason: 'wanted', ending_reason_by: 'author' },
+          { ...authoringRunRow, id: 4, status: 'failed', ending_reason: 'limit', ending_reason_by: 'backfill' },
+        ]),
+      ),
+    )
+    openApp('/authoring')
+    expect(await screen.findByText('Ended without a result. Something is missing: 2 · Hit a limit: 1')).toBeInTheDocument()
+    expect(screen.getByText("author's word")).toBeInTheDocument()
+    expect(screen.getByText("backfill's word")).toBeInTheDocument()
   })
 
   it('says how to start one when there are none', async () => {

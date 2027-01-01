@@ -513,6 +513,7 @@ def make_complete_tool(
     spinoffs: SpinoffPolicy | None = None,
     starts_on: dict[str, list[str]] | None = None,
     check_every_status: bool = False,
+    reasons: list[str] | None = None,
 ) -> ToolSpec:
     """Keel's structured `Complete` ending tool with frozen acceptance-criteria and deterministic post-checks."""
     frozen = list(criteria or [])
@@ -591,6 +592,12 @@ def make_complete_tool(
         "summary": {"type": "string", "description": "Concise human-readable summary of the outcome."},
     }
     required = ["status", "summary"]
+    if reasons:
+        props["reason"] = {
+            "type": "string",
+            "enum": reasons,
+            "description": "When the status is not 'done': the one class that says why.",
+        }
     if frozen:
         props["criteria"] = {
             "type": "array",

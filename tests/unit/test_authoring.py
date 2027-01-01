@@ -111,6 +111,7 @@ def _complete(kind: Kind, status: str = "done") -> llm.LlmToolCall:
         status=status,
         summary="finished",
         criteria=[{"criterion": c, "status": "met", "evidence": "readings"} for c in kind.criteria],
+        **({} if status == "done" else {"reason": "readers_disagree"}),
     )
 
 
@@ -228,7 +229,9 @@ def test_a_reader_that_did_not_pass_blocks_done_and_a_run_that_never_passed_has_
     assert not res.approved
     assert res.artifact_sha256 is None
     assert "No version of the fake_gate passed the gate" in res.notes[0]
-    assert db_session.get_one(AuthoringRun, res.authoring_run_id).passed_candidate_id is None
+    saved = db_session.get_one(AuthoringRun, res.authoring_run_id)
+    assert saved.passed_candidate_id is None
+    assert (saved.ending_reason, saved.ending_reason_by) == ("readers_disagree", "author")
 
 
 def test_a_reader_has_a_call_budget_and_a_bad_write_or_edit_changes_nothing(db_session: Session, tmp_path: Path):

@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from strata_python.contracts import ApiModel
 
 from strataagent.authoring.candidates import artifact_text, text_diff
+from strataagent.authoring.endings import EndingBy, EndingReason
 from strataagent.authoring.verdicts import Reason, Verdict, VerdictOut, of_runs
 from strataagent.models import (
     AgentRun,
@@ -35,6 +36,10 @@ class AuthoringRunRow(ApiModel):
     created: str
     verdict: Verdict | None = None  # the one that stands, None until a person has judged the run
     verdict_reason: Reason = ""
+    ending_reason: str | None = (
+        None  # why a run that is not `done` ended (authoring/endings.py); None when done or unknown
+    )
+    ending_reason_by: EndingBy | None = None
 
 
 class ReadingView(ApiModel):
@@ -91,6 +96,8 @@ def _row(a: AuthoringRun, cands: list[AuthoringCandidate], given: list[VerdictOu
         created=a.created.isoformat(),
         verdict=given[0].verdict if given else None,
         verdict_reason=given[0].reason if given else "",
+        ending_reason=cast(EndingReason | None, a.ending_reason),
+        ending_reason_by=cast(EndingBy | None, a.ending_reason_by),
     )
 
 

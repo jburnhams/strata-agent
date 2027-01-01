@@ -900,6 +900,8 @@ export const authoringRunRow: AuthoringRunRow = {
   created: '2026-12-18T12:00:00Z',
   verdict: null,
   verdict_reason: '',
+  ending_reason: null,
+  ending_reason_by: null,
 }
 export const authoringRunDoc: AuthoringRunDoc = {
   ...authoringRunRow,

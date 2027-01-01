@@ -41,6 +41,18 @@ const columns: Column<AuthoringRunRow>[] = [
   { key: 'candidates', header: 'Versions', value: r => r.candidates, cell: r => format.integer(r.candidates) },
   { key: 'status', header: 'Ended', value: r => r.status, cell: r => r.status },
   {
+    key: 'why',
+    header: 'Why',
+    value: r => r.ending_reason,
+    cell: r =>
+      r.ending_reason && (
+        <span className="grid">
+          <span>{ENDING_WORDS[r.ending_reason]}</span>
+          <span className="type-body-sm text-ink-soft">{`${r.ending_reason_by}'s word`}</span>
+        </span>
+      ),
+  },
+  {
     key: 'models',
     header: 'Models',
     value: r => Object.values(r.models).join(' '),
@@ -55,6 +67,26 @@ const columns: Column<AuthoringRunRow>[] = [
   { key: 'created', header: 'Started', value: r => r.created, cell: r => format.dateTime(r.created) },
 ]
 
+const ENDING_WORDS: Record<NonNullable<AuthoringRunRow['ending_reason']>, string> = {
+  source_fault: 'A source is wrong',
+  wanted: 'Something is missing',
+  readers_disagree: 'Readers disagree',
+  check_could_not_run: 'A check could not run',
+  limit: 'Hit a limit',
+  harness_fault: 'Harness fault',
+  stopped_by_person: 'Stopped by a person',
+}
+
+/** How many runs ended for each reason, most first: which fault to fix next. */
+function endingCounts(rows: AuthoringRunRow[]): string {
+  const counts = new Map<keyof typeof ENDING_WORDS, number>()
+  for (const { ending_reason: why } of rows) if (why) counts.set(why, (counts.get(why) ?? 0) + 1)
+  return [...counts]
+    .sort((a, b) => b[1] - a[1])
+    .map(([why, n]) => `${ENDING_WORDS[why]}: ${format.integer(n)}`)
+    .join(' · ')
+}
+
 export function AuthoringScreen() {
   const load = useLoad({ queryKey: keys.authoring, queryFn: () => api.get('/api/authoring') })
   return (
@@ -66,7 +98,7 @@ export function AuthoringScreen() {
       <DataView
         state={load}
         isEmpty={rows => rows.length === 0}
-        skeleton={<TableSkeleton rows={4} columns={8} />}
+        skeleton={<TableSkeleton rows={4} columns={9} />}
         empty={
           <EmptyState title="No authoring runs yet">
             Run <span className="font-mono">strata-agent author &lt;kind&gt; &lt;brief.json&gt;</span>; every version it writes is kept
@@ -74,7 +106,12 @@ export function AuthoringScreen() {
           </EmptyState>
         }
       >
-        {rows => <DataTable caption="Authoring runs" rows={rows} rowKey={r => String(r.id)} columns={columns} sortParam="sort" />}
+        {rows => (
+          <div className="grid gap-3">
+            {endingCounts(rows) && <p className="type-body-sm text-ink-soft">{`Ended without a result. ${endingCounts(rows)}`}</p>}
+            <DataTable caption="Authoring runs" rows={rows} rowKey={r => String(r.id)} columns={columns} sortParam="sort" />
+          </div>
+        )}
       </DataView>
     </>
   )
