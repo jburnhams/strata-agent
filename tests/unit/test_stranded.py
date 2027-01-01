@@ -163,12 +163,15 @@ def test_a_threshold_too_large_to_subtract_is_refused(client: TestClient) -> Non
 
 
 @pytest.mark.parametrize("child_status", ["running", "done"])  # done: finished, not yet recorded on the parent
-def test_a_parent_whose_sub_agent_is_moving_is_not_abandoned(db_session: Session, child_status: str) -> None:
+@pytest.mark.parametrize("child_hours", [0, 2])  # however old: the parent's first driver cannot be fenced
+def test_a_run_that_spawned_one_is_never_taken_over_by_age(
+    db_session: Session, child_status: str, child_hours: float
+) -> None:
     parent, child = _run(db_session), _run(db_session)
-    child.parent_run_id, child.status = parent.id, child_status
+    child.parent_run_id, child.status, child.updated = parent.id, child_status, _old(child_hours)
     _spent(parent)
     db_session.commit()
     worker.tick(db_session, llm_client=Waiting(0), tools_for_run=lambda _: ToolGroup([]))
     db_session.refresh(parent)
     assert (parent.status, parent.turns) == ("running", 0)
-    assert store.stranded_runs(db_session, 3600) == []
+    assert (parent.id in {r.id for r in store.stranded_runs(db_session, 3600)}) == (child_hours > 0)

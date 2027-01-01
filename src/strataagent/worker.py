@@ -209,6 +209,13 @@ def _generic_tools_fit(s: Session, run: AgentRun) -> bool:
     return pr is None or pr.pipeline_name == gates.PIPELINE or spinoffs.is_template(pr)
 
 
+def _safe_to_take(s: Session, run: AgentRun) -> bool:
+    """Whether a stalled run holding no lease may be driven by the worker. One that has spawned a run may still be inside that
+    tool call however old it looks, and with no lease there is nothing to fence the first driver with: it is only listed."""
+    spawned = s.scalar(select(AgentRun.id).where(AgentRun.parent_run_id == run.id).limit(1))
+    return spawned is None and _generic_tools_fit(s, run)
+
+
 def step_one(
     s: Session,
     run_id: int,
@@ -353,10 +360,8 @@ def tick(
     for row in queued:
         if _is_stage_handover(s, row):
             continue
-        if row.status == "running" and row.lease_token is None:
-            cutoff = now - datetime.timedelta(seconds=engine.LEASE_SECONDS)
-            if not _generic_tools_fit(s, row) or engine.waiting_on_a_child(s, row, cutoff):
-                continue
+        if row.status == "running" and row.lease_token is None and not _safe_to_take(s, row):
+            continue
         if slots is not None:
             slots.offer(row.id)
             continue
