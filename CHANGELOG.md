@@ -9,8 +9,9 @@ answered, so a stop in between lost it. Needs strata-models #434; an older one i
 
 - `engine.py`: **new** `_submit_key`, sent with every batch-priority turn; a job lost to a strata-models restart is submitted
   again (up to `MAX_LOST_JOBS` in a row) instead of failing the run, as §10b says.
-- `llm.py`: `LlmRequest.submit_key`; **new** `LlmJobLost` from `poll_async`, which no longer fails a parked run when
-  strata-models cannot be reached or answers 5xx: the run stays parked until the job can be asked about.
+- `llm.py`: `LlmRequest.submit_key`; **new** `LlmJobLost` and `LlmUnreachable` from `poll_async`. A parked run is no longer
+  failed at the first poll that cannot reach strata-models: it stays parked until the job can be asked about, for up to
+  an hour (`MAX_UNREACHABLE_S`) or its own `max_seconds`.
 - `pyproject.toml`, `uv.lock`: strata-python 1.18.5 (`chat_submit(key=)`).
 - `tests/unit/test_engine.py`: a worker stopped between submit and commit; a job lost repeatedly.
 - `tests/unit/test_acp.py`: the unpriced count is asserted exactly (review comment on #352).

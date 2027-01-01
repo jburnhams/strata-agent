@@ -1173,6 +1173,43 @@ def test_a_parked_run_waits_out_a_strata_models_that_cannot_be_asked(
     run = engine.drive_run(db_session, run.id, llm_client=down, tools=tools, artifact_root=tmp_path)
 
     assert (run.status, run.pending_llm_job_id) == ("waiting_llm", job)
+    assert "unreachable_since" in json.loads(run.state_json)
+    run = engine.drive_run(db_session, run.id, llm_client=client, tools=tools, artifact_root=tmp_path)
+    assert "unreachable_since" not in json.loads(run.state_json)  # back again: the clock starts over next time
+
+
+@pytest.mark.parametrize(
+    ("max_seconds", "gone_for", "status"),
+    [(None, engine.MAX_UNREACHABLE_S + 1, "failed"), (1.0, 60, "budget_exhausted")],
+)
+def test_a_parked_run_does_not_wait_for_ever_on_an_unreachable_strata_models(
+    db_session: Session,
+    tmp_path: Path,
+    fake_models: testing.FakeModels,
+    max_seconds: float | None,
+    gone_for: int,
+    status: str,
+):
+    tools = ToolGroup([make_complete_tool()])
+    spec = engine.RunSpec(
+        model="claude-haiku-5-5-api",
+        priority="low",
+        initial_user_message="go",
+        budgets=engine.RunBudgets(max_seconds=max_seconds),
+    )
+    run = engine.create_run(db_session, spec)
+    client = llm.StrataModelsClient(os.environ["STRATA_MODELS_URL"])
+    run = engine.drive_run(db_session, run.id, llm_client=client, tools=tools, artifact_root=tmp_path)
+    then = datetime.datetime.now(datetime.UTC) - datetime.timedelta(seconds=gone_for)
+    state = json.loads(run.state_json)
+    state["unreachable_since"] = state[engine.DRIVEN_AT] = then.isoformat()
+    run.state_json = json.dumps(state)
+    db_session.commit()
+
+    down = llm.StrataModelsClient("http://127.0.0.1:1")
+    run = engine.drive_run(db_session, run.id, llm_client=down, tools=tools, artifact_root=tmp_path)
+
+    assert (run.status, run.pending_llm_job_id) == (status, None)
 
 
 def test_only_restarts_in_a_row_count_against_a_parked_run(db_session: Session, tmp_path: Path):

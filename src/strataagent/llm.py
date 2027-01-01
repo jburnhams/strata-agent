@@ -238,6 +238,10 @@ class LlmJobLost(LlmInfrastructureError):
     """A submitted job went with a strata-models restart: nothing was billed, so the turn is to be submitted again."""
 
 
+class LlmUnreachable(LlmInfrastructureError):
+    """strata-models could not be asked about a submitted job. The job is not known to be lost."""
+
+
 def _failure(e: sm.JobFailed) -> LlmError:
     """The error a failed job becomes: a context overflow, an outage of the provider, or any other failure of the call."""
     detail = str(e)
@@ -582,10 +586,7 @@ class StrataModelsClient:
                 raise LlmJobLost(str(e)) from e
             raise _failure(e) from e
         except sm.Unavailable as e:
-            # The job is not lost because strata-models cannot be asked (it may be restarting): the run stays parked on it,
-            # and the next look says whether it finished or went with the restart (§10b).
-            logger.warning("strata-models job %d could not be asked about: %s", job_id, e)
-            return None
+            raise LlmUnreachable(str(e)) from e
         if raw is None:
             return None
         return _from_chat_answer(sm.ChatAnswer.from_json(raw), raw)

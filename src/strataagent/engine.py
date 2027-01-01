@@ -13,6 +13,7 @@ Built-in harness safeguards:
 
 import datetime
 import json
+import logging
 import re
 import time
 import uuid
@@ -47,6 +48,8 @@ RunStatus = Literal[
     "queued", "running", "waiting_llm", "waiting_tool", "waiting_human", "done", "failed", "blocked", "budget_exhausted"
 ]
 TERMINAL_STATUSES: frozenset[str] = frozenset({"done", "failed", "blocked", "budget_exhausted"})
+logger = logging.getLogger(__name__)
+
 DRIVEN_AT = "driven_at"  # run state: when a driver first took the run up (`max_seconds` counts from then)
 # Run state key holding `{server_key: catalog digest}` pins (see `worker._attach_mcp_tools`).
 MCP_SNAPSHOTS_KEY = "mcp_tool_snapshots"
@@ -1688,6 +1691,7 @@ def _end_lease(s: Session, run_id: int, token: str) -> None:
 MAX_FINAL_REPAIRS = 2  # extra final turns for an ending call refused by its verification
 MAX_EMPTY_RETRIES = 2  # a turn the model answered with nothing is asked again this many times before the run fails
 MAX_LOST_JOBS = 3  # batch jobs in a row that a restart may take before the run fails
+MAX_UNREACHABLE_S = 3600  # how long a parked run waits for a strata-models that cannot be asked about its job
 MAX_TURN_TOKENS = 65_536  # the most a retried turn may be allowed to write
 
 
@@ -1719,11 +1723,36 @@ def _job_ended(run: AgentRun, state: dict[str, Any], *, lost: bool = False) -> N
     """A submitted turn's job has ended, however it ended: drop the handle, count it (`_submit_key` then names the next one
     anew) and keep `lost_jobs` to restarts in a row."""
     run.pending_llm_job_id = None
+    state.pop("unreachable_since", None)
     state["llm_jobs"] = int(state.get("llm_jobs", 0)) + 1
     if lost:
         state["lost_jobs"] = int(state.get("lost_jobs", 0)) + 1
     else:
         state.pop("lost_jobs", None)
+
+
+def _wait_out(s: Session, run: AgentRun, spec: RunSpec, state: dict[str, Any], e: llm.LlmError) -> None:
+    """strata-models cannot be asked about a parked turn's job. It may be restarting, so the run stays parked and the next look
+    says whether the job finished or went with the restart (§10b). Bounded: by the run's wall time, which parked time is part of,
+    and by `MAX_UNREACHABLE_S`, since a run need not have a wall-time budget."""
+    now = datetime.datetime.now(datetime.UTC)
+    since = state.get("unreachable_since")
+    if since is None:
+        state["unreachable_since"] = since = now.isoformat()
+        logger.warning(
+            "run %s stays parked: strata-models could not be asked about job %s: %s", run.id, run.pending_llm_job_id, e
+        )
+    elif (late := _time_reason(run, spec.budgets)) is not None:
+        _job_ended(run, state)
+        _finish_run(
+            s, run, state, status="budget_exhausted", outcome={"error": f"budget_exhausted: {late}"}, reason=late
+        )
+    elif (now - datetime.datetime.fromisoformat(since)).total_seconds() >= MAX_UNREACHABLE_S:
+        _job_ended(run, state)
+        _finish_run(s, run, state, status="failed", outcome=_llm_failure_outcome(e), reason=str(e))
+    else:
+        return  # nothing new to write down
+    _end_step(s, run, state)
 
 
 def _turn_max_tokens(spec: RunSpec, state: dict[str, Any]) -> int | None:
@@ -1883,6 +1912,9 @@ def step_run(
             raise RuntimeError(f"Run {run.id} is waiting_llm with no pending_llm_job_id.")
         try:
             polled = llm_client.poll_async(run.pending_llm_job_id)
+        except llm.LlmUnreachable as e:
+            _wait_out(s, run, spec, state, e)
+            return run
         except llm.LlmJobLost as e:
             # Nothing was billed (§10b): the turn goes again, unless jobs keep dying with the service.
             _job_ended(run, state, lost=True)
@@ -1914,6 +1946,8 @@ def step_run(
             return run
 
         if polled is None:
+            if state.pop("unreachable_since", None) is not None:
+                _end_step(s, run, state)  # it answers again
             return run  # still queued or running in strata-models' Batcher
         _job_ended(run, state)
         run.status = "running"
