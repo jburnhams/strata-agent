@@ -1687,6 +1687,7 @@ def _end_lease(s: Session, run_id: int, token: str) -> None:
 
 MAX_FINAL_REPAIRS = 2  # extra final turns for an ending call refused by its verification
 MAX_EMPTY_RETRIES = 2  # a turn the model answered with nothing is asked again this many times before the run fails
+MAX_LOST_JOBS = 3  # batch jobs in a row that a restart may take before the run fails
 MAX_TURN_TOKENS = 65_536  # the most a retried turn may be allowed to write
 
 
@@ -1703,6 +1704,15 @@ def _retry_empty_turn(s: Session, run: AgentRun, state: dict[str, Any], e: llm.L
         state["final_turn_awaiting_ending"] = True
     _emit(s, run, state, "empty_response_retry", {"error": str(e), "retry": state["empty_retries"]})
     return True
+
+
+def _submit_key(run: AgentRun, state: dict[str, Any]) -> str:
+    """The name this turn's job is submitted under (`spec/keel/triggers-and-runs.md` §10b): made only of what the run already
+    holds, so a worker that stops between strata-models' acceptance and the commit asks under the same name and gets the same
+    job. The creation time keeps two databases' run 5 apart, and `llm_jobs` counts the jobs whose end has been committed, so
+    a turn that is asked again (an empty answer, a lost job) is a new submission."""
+    created = run.created.astimezone(datetime.UTC) if run.created.tzinfo else run.created  # SQLite drops the (UTC) zone
+    return f"run {run.id} of {created.replace(tzinfo=None).isoformat()} turn {run.turns} job {state.get('llm_jobs', 0)}"
 
 
 def _turn_max_tokens(spec: RunSpec, state: dict[str, Any]) -> int | None:
@@ -1862,13 +1872,32 @@ def step_run(
             raise RuntimeError(f"Run {run.id} is waiting_llm with no pending_llm_job_id.")
         try:
             polled = llm_client.poll_async(run.pending_llm_job_id)
+            if polled is not None:
+                state["llm_jobs"] = int(state.get("llm_jobs", 0)) + 1
+                state.pop("lost_jobs", None)
+        except llm.LlmJobLost as e:
+            # Nothing was billed (§10b): the turn goes again, unless jobs keep dying with the service.
+            run.pending_llm_job_id = None
+            state["llm_jobs"] = int(state.get("llm_jobs", 0)) + 1
+            state["lost_jobs"] = int(state.get("lost_jobs", 0)) + 1
+            _emit(s, run, state, "llm_error", {"error": str(e)[:500], "kind": type(e).__name__, "retries": e.retries})
+            if state["lost_jobs"] <= MAX_LOST_JOBS:
+                run.status = "running"
+                if state.get("final_turn_steered"):
+                    state["final_turn_awaiting_ending"] = True  # as for an empty answer: the ending turn is still owed
+            else:
+                _finish_run(s, run, state, status="failed", outcome=_llm_failure_outcome(e), reason=str(e))
+            _end_step(s, run, state)
+            return run
         except llm.ContextOverflowError:
+            state["llm_jobs"] = int(state.get("llm_jobs", 0)) + 1
             run.pending_llm_job_id = None
             run.status = "running"
             _handle_overflow(s, run, spec, state, artifact_root=artifact_root)
             _end_step(s, run, state)
             return run
         except llm.LlmError as e:
+            state["llm_jobs"] = int(state.get("llm_jobs", 0)) + 1
             run.pending_llm_job_id = None
             if _retry_empty_turn(s, run, state, e):
                 run.status = "running"
@@ -1987,7 +2016,8 @@ def step_run(
         answers_now and answers_now(str(state.get("model_now") or spec.model))
     ):
         try:
-            job_id = llm_client.submit_async(build_request())
+            request = build_request()
+            job_id = llm_client.submit_async(request.model_copy(update={"submit_key": _submit_key(run, state)}))
         except llm.LlmError as e:
             _emit(s, run, state, "llm_error", {"error": str(e)[:500], "kind": type(e).__name__, "retries": e.retries})
             _finish_run(s, run, state, status="failed", outcome=_llm_failure_outcome(e), reason=str(e))
