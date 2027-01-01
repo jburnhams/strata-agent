@@ -618,6 +618,39 @@ def cmd_round_review(a: argparse.Namespace) -> int:
             )
         return 0
 
+    if a.made:
+        from strataagent.roundreview import made
+
+        made_req = made.MadeBatchIn(
+            flashtap_url=a.flashtap_url,
+            limit=a.limit,
+            max_cost_usd=a.budget,
+            max_item_cost_usd=a.max_cost,
+            model=a.model,
+            solver_model=a.solver_model,
+            max_turns=a.max_turns,
+        )
+        with db.session() as s:
+            try:
+                done = made.review_made(s, made_req)
+            except (KeyError, ValueError, RuntimeError) as e:
+                sys.exit(str(e))
+        if a.json:
+            print(done.model_dump_json(indent=1))
+        else:
+            for r in done.reviews:
+                kept = ", ".join(f"{k} {v}" for k, v in r.flashtap.items() if isinstance(v, int))
+                print(
+                    f"  {r.template_id}@{r.version}: {r.rounds} rounds, {r.findings} findings, ${r.cost_usd:.4f}"
+                    + (f" ({kept})" if kept else "")
+                    + (f" ERROR {r.error}" if r.error else "")
+                )
+            print(
+                f"  templates waiting={done.waiting} reviewed={sum(r.posted for r in done.reviews)} "
+                f"spent=${done.spent_usd:.4f}" + (f" stopped={done.stopped_reason}" if done.stopped_reason else "")
+            )
+        return 1 if any(r.error for r in done.reviews) else 0
+
     if a.templates:
         req = triage.TriageBatchIn(
             flashtap_url=a.flashtap_url,
@@ -663,7 +696,7 @@ def cmd_round_review(a: argparse.Namespace) -> int:
         return 1 if batch.errors else 0
 
     if not a.kits:
-        sys.exit("Pass kit folders, `--templates`, or `refine <verdict_id_or_template_id>`.")
+        sys.exit("Pass kit folders, `--templates`, `--made`, or `refine <verdict_id_or_template_id>`.")
 
     out = Path(a.out) if a.out else None
     if out:
@@ -1879,6 +1912,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     sp.add_argument(
         "--templates", action="store_true", help="batch-triage templates fetched from GET /api/v1/templates"
+    )
+    sp.add_argument(
+        "--made",
+        action="store_true",
+        help="review the rounds Flashtap made overnight and hand the findings back (docs/round-review.md)",
     )
     sp.add_argument("--flashtap-url", help="Flashtap server base URL (default: FLASHTAP_URL env var)")
     sp.add_argument("--status", help="with --templates: filter templates by Flashtap status")

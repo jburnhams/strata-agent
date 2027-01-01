@@ -1073,8 +1073,12 @@ def make_kit(
     shots: bool,
     template_ref: str | None = None,
     author_run_id: str | None = None,
+    rounds: str | None = None,
 ) -> tuple[Path, list[dict[str, Any]]]:
-    """Build a DB-backed review kit (`--template` or `--template-file`) and optional screenshots + render checks."""
+    """Build a DB-backed review kit (`--template` or `--template-file`) and optional screenshots + render checks.
+
+    `rounds` (`step:seed,...`) puts exactly those rounds in the kit in place of a sample: the rounds Flashtap made
+    for play (`roundreview/made.py`)."""
     tid = _template_id(brief)
     seeds = str(_review_seeds(brief))
     kit_dir = out / tid
@@ -1084,6 +1088,8 @@ def make_kit(
             if template_ref is not None
             else ("kinds", "kit", "--template-file", str(path), "--out", str(out), "--seeds", seeds)
         )
+        if rounds:
+            cmd = (*cmd, "--rounds", rounds)
         done = flashtap_cli(*cmd)
         if done.returncode != 0:
             raise RuntimeError("The review kit could not be made: " + (done.stderr or done.stdout).strip()[-300:])

@@ -33,6 +33,7 @@ error answers ({detail, payload}), and the web app's pages. Keel Core routes:
     POST   /api/round-review/triage       run batch Stage 2 template triage against Flashtap
     GET    /api/round-review/triage/{id}  one Stage 2 template triage verdict
     POST   /api/round-review/triage/{id}/refine  queue a round_template refinement run from the verdict
+    POST   /api/round-review/made         review the rounds Flashtap made overnight and hand the findings back
     POST   /api/authoring                 queue an authoring run from a brief, for the worker (`strata-agent submit`)
     GET    /api/artifacts/{sha256}        artifact metadata
     GET    /api/artifacts/{sha256}/raw    raw artifact bytes with media_type
@@ -77,6 +78,7 @@ from strataagent.etch import http as etch_http
 from strataagent.review import bench_results
 from strataagent.review import listing as review_listing
 from strataagent.reviewdata import compare as review_compare
+from strataagent.roundreview import made as round_made
 from strataagent.roundreview import saved as round_saved
 from strataagent.roundreview import triage as round_triage
 from strataagent.vectorise import agent_harness as vec_agent
@@ -243,6 +245,13 @@ def create_app() -> FastAPI:
     def post_round_triage(b: round_triage.TriageBatchIn, s: DbSession) -> round_triage.TriageBatchOut:
         try:
             return round_triage.run_batch_triage(s, b, enforce_configured_url=True)
+        except RuntimeError as e:
+            raise HTTPException(status_code=502, detail=str(e)) from e
+
+    @app.post("/api/round-review/made")
+    def post_round_review_made(b: round_made.MadeBatchIn, s: DbSession) -> round_made.MadeBatchOut:
+        try:
+            return round_made.review_made(s, b, enforce_configured_url=True)
         except RuntimeError as e:
             raise HTTPException(status_code=502, detail=str(e)) from e
 

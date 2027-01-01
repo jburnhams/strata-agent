@@ -2,6 +2,16 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2027-01-01: the round review reads the rounds Flashtap made overnight
+
+Asked (the owner, 2026-12-31, of Flashtap's review of made rounds: "why wouldnt we use the existing strata-agent judge? they can see the board and other supporting stuff. don't duplicate it with a worse version"). Flashtap's side is flashtap #420.
+
+- **New** `roundreview/made.py`: `review_made` reads the rounds waiting on Flashtap (`GET /api/v1/made/reviews/due`), builds a kit of exactly those rounds for each template version, reviews it with `run_round_review` and posts the findings back (`POST /api/v1/made/reviews`); a run budget and a budget for one template; a review that did not finish posts nothing.
+- `authoring/kinds/round_template.py`: `make_kit(rounds=)` passes `--rounds` to `flashtap kinds kit`.
+- `cli.py`: `round-review --made`. `server/app.py`: **new** `POST /api/round-review/made`; `web/openapi.json` and `web/src/api.generated.ts` follow.
+- **New** `tests/unit/test_round_made.py`: against a real local server standing in for Flashtap.
+- Answering the review of #341: an entry Flashtap sends with no template, version or rounds is that entry's error and the rest are still reviewed; an empty rounds argument no longer builds a sample kit.
+- `docs/round-review.md`: "The rounds Flashtap made overnight". Not built: the nightly run itself, which is a deployment's timer.
 ## 2026-12-31: `RunCode` only where all its limits can be applied
 
 Asked (the owner, 2026-12-31): plan item 1.8, also raised by the review of #337.
