@@ -865,19 +865,14 @@ def _uses_overlays(artifact: Any) -> bool:
 
 
 def _copy_overlays(home: Path) -> None:
-    """Give a throwaway home the source database's overlays: without them a kind that draws from one makes no rounds."""
+    """Give a throwaway home the source database's overlays: without them a kind that draws from one makes no rounds.
+
+    Flashtap copies them row for row. Through an export and import they were numbered again from 1, and a round
+    pinned to an overlay's version 2 was answered 404."""
     home.mkdir(parents=True, exist_ok=True)
-    bundle = home.parent / "overlays.json"
-    done = flashtap_cli("templates", "export", "--include-drafts", "--out", str(bundle), timeout=300)
+    done = flashtap_cli("templates", "copy-overlays", str(home.resolve()), timeout=300)
     if done.returncode != 0:
-        raise RuntimeError("Could not export the overlays: " + (done.stderr or done.stdout).strip()[-300:])
-    doc = cast(dict[str, Any], json.loads(bundle.read_text(encoding="utf-8")))
-    doc["templates"] = []
-    bundle.write_text(json.dumps(doc), encoding="utf-8")
-    cmd = ("templates", "import", str(bundle), "--skip-voice-check", "--no-publish")
-    done = flashtap_cli(*cmd, env=throwaway_env(home), timeout=300)
-    if done.returncode != 0:
-        raise RuntimeError("Could not load the overlays: " + (done.stderr or done.stdout).strip()[-300:])
+        raise RuntimeError("Could not copy the overlays: " + (done.stderr or done.stdout).strip()[-300:])
 
 
 def _copy_wordlists(home: Path) -> None:
