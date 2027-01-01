@@ -208,3 +208,22 @@ def test_a_slot_that_starts_late_leaves_a_run_whose_driver_came_back(db_session:
     client = Waiting(0)
     worker.step_one(db_session, run.id, llm_client=client, tools_for_run=tools)
     assert client.calls == 0
+
+
+def test_a_driver_that_comes_back_after_a_takeover_stops(db_session: Session) -> None:
+    run = _run(db_session)
+    tools = ToolGroup([make_complete_tool()])
+    claim = engine.Claim()
+    engine.step_run(db_session, run.id, llm_client=Waiting(0), tools=tools, claim=claim)  # then it pauses
+    with Session(db_session.get_bind()) as other:
+        taker = other.get_one(AgentRun, run.id)
+        taker.lease_until = _old()
+        other.commit()
+        engine.step_run(other, run.id, llm_client=Waiting(0), tools=tools, takeover=True)
+        taker = other.get_one(AgentRun, run.id)
+        taker.lease_until = None  # the taker is now in a turn whose tool has committed
+        other.commit()
+    client = Waiting(0)
+    with pytest.raises(engine.RunClaimLost):
+        engine.step_run(db_session, run.id, llm_client=client, tools=tools, claim=claim)
+    assert client.calls == 0

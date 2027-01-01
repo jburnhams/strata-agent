@@ -18,6 +18,7 @@ import time
 import uuid
 from collections import Counter
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal, cast
 
@@ -1695,6 +1696,13 @@ def _end_step(s: Session, run: AgentRun, state: dict[str, Any]) -> None:
     s.commit()
 
 
+@dataclass
+class Claim:
+    """One driver's hold on a run between its steps: the run's claim count as this driver's last step left it."""
+
+    number: int | None = None
+
+
 def step_run(
     s: Session,
     run_id: int,
@@ -1704,10 +1712,12 @@ def step_run(
     artifact_root: Path | None = None,
     may_defer: bool = False,
     takeover: bool = False,
+    claim: Claim | None = None,
 ) -> AgentRun:
     """Advance a run or poll its parked model job or MCP task. With `may_defer` (the worker, for a run nothing is waiting
     on inline) a model call with no plan allowance puts the run back to `queued` until `not_before` instead of waiting. With `takeover` (a caller that did
-    not drive the run's last step), a `running` run nobody holds is claimed only if its deadline has passed."""
+    not drive the run's last step), a `running` run nobody holds is claimed only if its deadline has passed.
+    A driver taking several steps passes the same `claim` to each, and loses the run if another driver has claimed it in between."""
     run = s.get(AgentRun, run_id)
     if run is None:
         raise KeyError(f"There is no run {run_id}.")
@@ -1723,37 +1733,46 @@ def step_run(
     # already claimed. A crash rolls the lock back, so a claim cannot strand the run.
     if run.status == "queued" or (run.status == "running" and run.lease_token is None):
         match = [AgentRun.id == run.id, AgentRun.status == run.status, AgentRun.state_json == run.state_json]
+        if claim is not None and claim.number is not None:
+            match.append(AgentRun.claims == claim.number)
         if takeover and run.status == "running":
             # Matched in the claim itself: the run's own driver may have started a turn since this caller chose it.
             match.append(AgentRun.lease_until < datetime.datetime.now(datetime.UTC))
         claimed = s.scalars(
             update(AgentRun)
             .where(*match)
-            .values(updated=AgentRun.updated, lease_until=None)
-            .returning(AgentRun.id)
+            .values(updated=AgentRun.updated, lease_until=None, claims=AgentRun.claims + 1)
+            .returning(AgentRun.claims)
             .execution_options(synchronize_session="fetch")
         ).first()
         if claimed is None:
             s.rollback()
             raise RunClaimLost(run_id)
+        if claim is not None:
+            claim.number = claimed
     if run.status == "running" and run.lease_token is not None:
         if not lease_expired(run):
             raise RunClaimLost(run_id)  # another driver is waiting on the model for this step
+        match = [
+            AgentRun.id == run.id,
+            AgentRun.lease_token == run.lease_token,
+            # The expiry is matched too: the holder may have renewed the lease since it was read.
+            or_(AgentRun.lease_until.is_(None), AgentRun.lease_until <= datetime.datetime.now(datetime.UTC)),
+        ]
+        if claim is not None and claim.number is not None:
+            match.append(AgentRun.claims == claim.number)
         taken = s.scalars(
             update(AgentRun)
-            # The expiry is matched too: the holder may have renewed the lease since it was read.
-            .where(
-                AgentRun.id == run.id,
-                AgentRun.lease_token == run.lease_token,
-                or_(AgentRun.lease_until.is_(None), AgentRun.lease_until <= datetime.datetime.now(datetime.UTC)),
-            )
-            .values(lease_token=None, lease_until=None)
-            .returning(AgentRun.id)
+            .where(*match)
+            .values(lease_token=None, lease_until=None, claims=AgentRun.claims + 1)
+            .returning(AgentRun.claims)
             .execution_options(synchronize_session=False)  # SQLite's naive times cannot be compared in Python
         ).first()
         if taken is None:
             s.rollback()
             raise RunClaimLost(run_id)
+        if claim is not None:
+            claim.number = taken
         run.lease_token = None
         run.lease_until = None  # the step below repeats the call from the saved checkpoint
 
@@ -1975,6 +1994,8 @@ def drive_run(
 ) -> AgentRun:
     """Drive `run_id` until it reaches a terminal status or parks for a model, tool, or human."""
 
+    claim = Claim()
+
     def step(takeover: bool = False) -> AgentRun:
         return step_run(
             s,
@@ -1984,6 +2005,7 @@ def drive_run(
             artifact_root=artifact_root,
             may_defer=may_defer,
             takeover=takeover,
+            claim=claim,
         )
 
     run = step(takeover)  # only the first step joins the run; the later ones follow this driver's own

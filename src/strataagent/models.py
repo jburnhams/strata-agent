@@ -114,6 +114,8 @@ class AgentRun(Base):
     # The claim on a step that is waiting on a model call with no transaction open (engine.step_run): who holds it and until when.
     lease_token: Mapped[str | None] = mapped_column(String(40), nullable=True, default=None)
     lease_until: Mapped[datetime.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, default=None)
+    # Counts the claims on the run, so a driver can tell that another one has been inside it since its own last step.
+    claims: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"))
     # Waiting on a spent plan: since when (cleared by the next answer), and for a run put back in the queue, when to try it.
     waiting_since: Mapped[datetime.datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True, default=None
