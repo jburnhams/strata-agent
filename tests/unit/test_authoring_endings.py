@@ -1,7 +1,9 @@
 """Every authoring ending that is not `done` records why (agent-design §4k clause 8), from facts first."""
 
 import datetime
+import importlib
 import json
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -76,3 +78,24 @@ def test_an_open_generator_request_says_which_side_is_wrong(db_session: Session,
     )
     db_session.flush()
     assert endings.classify(db_session, run, {}) == (expected, "harness")
+
+
+@pytest.mark.parametrize(
+    ("results", "expected"),
+    [
+        ([{"is_error": True, "record": {"broken": 2}}], "check_could_not_run"),
+        ([{"is_error": True, "record": {"broken": 2}}, {"is_error": False, "record": {"broken": 0}}], None),
+    ],
+)
+def test_the_backfill_counts_a_reader_only_while_it_stays_broken(
+    db_session: Session, results: list[dict[str, Any]], expected: str | None
+) -> None:
+    migration = importlib.import_module("strataagent.migrations.20261231_7c1e4a9b2f60_authoring_ending_reason")
+    run = _run(db_session, "blocked")
+    now = datetime.datetime.now(datetime.UTC)
+    for seq, result in enumerate(results):
+        payload = json.dumps({"name": "judge", **result})
+        db_session.add(RunEvent(run_id=run.id, seq=seq, kind="tool_result", payload_json=payload, created=now))
+    db_session.flush()
+    row = SimpleNamespace(id=0, run_id=run.id, status="blocked", outcome_json="{}")
+    assert migration._reason(db_session.connection(), row) == expected

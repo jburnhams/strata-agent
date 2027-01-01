@@ -27,13 +27,20 @@ def _reason(bind: Any, row: Any) -> str | None:
     if error == "gate_cancelled":
         return "stopped_by_person"
     events = bind.execute(
-        sa.text("SELECT kind, payload_json FROM run_events WHERE run_id = :run"), {"run": row.run_id}
+        sa.text("SELECT seq, kind, payload_json FROM run_events WHERE run_id = :run"), {"run": row.run_id}
     ).all()
     kinds = {e.kind for e in events}
     if row.status == "budget_exhausted" or error == "context_overflow" or kinds & {"budget_stop", "context_overflow"}:
         return "limit"
-    note = "you may end with Complete(status="  # what a reader that failed twice told the author
-    if any(e.kind == "tool_result" and "could not run" in e.payload_json and note in e.payload_json for e in events):
+    broken: dict[str, int] = {}  # each reader's failures in a row at the end: a reading that worked since clears them
+    for event in sorted((e for e in events if e.kind == "tool_result"), key=lambda e: e.seq):
+        result = cast(dict[str, Any], json.loads(event.payload_json))
+        name, failed = str(result.get("name")), cast(dict[str, Any], result.get("record") or {}).get("broken")
+        if failed:
+            broken[name] = int(failed)
+        elif not result.get("is_error"):
+            broken.pop(name, None)
+    if any(n >= 2 for n in broken.values()):
         return "check_could_not_run"
     problems = [
         p.problem

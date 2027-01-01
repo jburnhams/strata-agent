@@ -48,11 +48,11 @@ def classify(s: DbSession, run: AgentRun, broken: dict[str, int]) -> tuple[str, 
 
 
 def _asked_for(s: DbSession, run: AgentRun, outcome: dict[str, Any]) -> str:
-    """An open want or change request this run filed: a generator fault is the source's, anything else is missing."""
+    """A want or change request this run filed, answered since or not: a generator fault is the source's, anything else
+    is missing."""
     reports = s.scalars(
         select(ProblemReport).where(
             ProblemReport.run_id == run.id,
-            ProblemReport.status == "open",
             ProblemReport.subject_name.startswith("generator:"),
         )
     )

@@ -23,7 +23,7 @@ describe('Authoring', () => {
       ),
     )
     openApp('/authoring')
-    expect(await screen.findByText('Ended without a result. Something is missing: 2 · Hit a limit: 1')).toBeInTheDocument()
+    expect(await screen.findByText('Why runs ended early. Something is missing: 2 · Hit a limit: 1')).toBeInTheDocument()
     expect(screen.getByText("author's word")).toBeInTheDocument()
     expect(screen.getByText("backfill's word")).toBeInTheDocument()
   })

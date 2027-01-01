@@ -18,7 +18,10 @@ Asked (the owner, 2026-12-30, the reconciled plan, item 1.2): agent-design §4k 
 - **new** `authoring/endings.py`: one of seven classes, set from recorded facts (a stop, a limit, a reader that will not run, a filed generator or blocking request, an engine error), else the author's `reason`.
 - `authoring/tools.py`, `tools.py`: `Complete` takes `reason`, asked for when the harness cannot tell.
 - `models.py`, **new** migration `7c1e4a9b2f60`: `ending_reason` and who said it; stored runs are filled from their facts and marked `backfill`, and one with no fact stays empty.
-- `authoring/saved.py`, `web/`: the Authoring page shows each reason and counts them.
+- `authoring/runner.py`: the reason is stored when a finished run is saved.
+- `authoring/saved.py`, `web/openapi.json`, `web/src/api.generated.ts`, `web/src/screens/AuthoringScreen.tsx`, `web/src/mocks/fixtures.ts`: the API carries the reason and the Authoring page shows each and counts them.
+- `tests/unit/test_authoring_endings.py` (**new**), `test_authoring.py`, `test_agent_harness.py`, `test_diagram_authoring_arms.py`, `web/tests/integration/AuthoringScreen.test.tsx`: cover it; scripted endings name a reason.
+- `docs/authoring.md`, `docs/implementation-plan.md`: say so; 1.2 done.
 
 ## 2026-12-31: a run at the top of its ladder restarts from a summary
 

@@ -108,7 +108,7 @@ export function AuthoringScreen() {
       >
         {rows => (
           <div className="grid gap-3">
-            {endingCounts(rows) && <p className="type-body-sm text-ink-soft">{`Ended without a result. ${endingCounts(rows)}`}</p>}
+            {endingCounts(rows) && <p className="type-body-sm text-ink-soft">{`Why runs ended early. ${endingCounts(rows)}`}</p>}
             <DataTable caption="Authoring runs" rows={rows} rowKey={r => String(r.id)} columns={columns} sortParam="sort" />
           </div>
         )}
