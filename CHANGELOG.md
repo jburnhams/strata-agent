@@ -17,6 +17,12 @@ answered, so a stop in between lost it. Needs strata-models #434; an older one i
 - `tests/unit/test_acp.py`: the unpriced count is asserted exactly (review comment on #352).
 - `docs/implementation-plan.md`: 1.7 done; `docs/overview.md`: how a parked turn is found again; `AGENTS.md`: the strata-python floor.
 
+## 2027-01-01: gpt-6.1-terra takes gpt-6-luna's place in `acp-small`
+
+The owner asked to retire luna, which over 28 to 31 December found the fewest acted-on findings per token of the four review models.
+
+- `acp_groups.py`: the default `acp-small` names `codex/gpt-6.1-terra` instead of `codex/gpt-6-luna`. The live setting was changed the same way.
+
 ## 2027-01-01: a model over its limit is no fault of the round
 
 From the first real use of the stricter round reviewer, on number drafts: a free model over its limit was written down as a
