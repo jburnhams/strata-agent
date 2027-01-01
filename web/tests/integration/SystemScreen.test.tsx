@@ -2,7 +2,7 @@ import { createQueryClient } from 'strata-react'
 import { describe, expect, it } from 'vite-plus/test'
 import { keys } from '../../src/api'
 import { systemStatus } from '../../src/mocks/fixtures'
-import { systemError, systemNearlyFull, systemUnread } from '../../src/mocks/handlers'
+import { noStrandedRuns, strandedError, strandedRuns, systemError, systemNearlyFull, systemUnread } from '../../src/mocks/handlers'
 import { openApp, screen } from '../utils/render'
 import { server } from '../utils/server'
 
@@ -44,5 +44,26 @@ describe('System', () => {
     server.use(systemError)
     openApp('/system')
     expect(await screen.findByRole('alert')).toHaveTextContent('The server could not answer (503)')
+  })
+
+  it('lists the runs that should be moving and are not', async () => {
+    openApp('/system')
+    expect(await screen.findByText('Waiting for a plan to have allowance')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Run 4' })).toHaveAttribute('href', '/runs/4')
+  })
+
+  it('says so when no run is stranded', async () => {
+    server.use(noStrandedRuns)
+    openApp('/system')
+    expect(await screen.findByText('No run is stranded')).toBeInTheDocument()
+  })
+
+  it('says how old the list is when a later read fails', async () => {
+    const client = createQueryClient({ defaultOptions: { queries: { retry: false } } })
+    client.setQueryData(keys.strandedRuns, strandedRuns, { updatedAt: Date.UTC(2026, 10, 9, 8, 50) })
+    server.use(strandedError)
+    openApp('/system', { client })
+    expect(await screen.findByText(/This list is from (\w+ )?08:50\./)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Run 4' })).toBeInTheDocument()
   })
 })

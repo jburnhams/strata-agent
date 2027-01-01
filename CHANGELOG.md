@@ -2,6 +2,18 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2027-01-01: no run stays `running` past its lease, and stranded runs are listed
+
+Asked: item 1.1 of the implementation plan (agent-design `spec/keel/run-spec.md` §3f).
+
+- `llm.py`, `acp.py`: a client tells the caller (`LlmRequest.on_wait`) before it sleeps for want of a place or of plan allowance.
+- `engine.py`: the lease is renewed at each such wait; with `may_defer` a run with no allowance goes back to `queued` until `not_before` (event `allowance_wait`). A `running` run with no lease is now claimed like a queued one.
+- `worker.py`: defers runs that are neither a pipeline stage nor a sub-agent, skips ones not yet due, and takes over a `running` run with no lease that nothing has touched for a lease's length.
+- `models.py`, **new** migration `20270101_4a7d2e91c5b8`: `runs.waiting_since` and `runs.not_before`.
+- `store.py`, `server/app.py`, `settings.py`: **new** `GET /api/runs/stranded` and the `stranded_after_s` setting (default 3600).
+- `web/`: a "Stranded runs" table on the System screen, with its mocks, tests, OpenAPI types and 14 visual baselines; review fixes: a run is taken over only when its model call's lease has lapsed or it was left between turns (a `lease_until` with no token), and the worker rechecks that deadline in the claim itself, so a late slot leaves a run whose driver came back, and a claim count (`runs.claims`) stops a driver that comes back after a takeover (the authoring and stage harnesses now drive through `engine.drive_run` for it); a sub-agent or stage run that died in a model call is no longer taken over with generic tools; one left mid-turn in a tool, and stalled sub-agent and stage runs, are listed.
+- **New** `tests/unit/test_stranded.py`; `docs/acp.md`, `docs/implementation-plan.md`.
+
 ## 2027-01-01: the round review marks negative questions and holds them to two rules
 
 Asked (the owner's plan for Flashtap, phase 4): a first step never asks a "not" or "different" question, and an odd one out needs at least three things. The tap-only rule was already told to writers and reviewer.

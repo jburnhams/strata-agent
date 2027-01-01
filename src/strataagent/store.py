@@ -10,7 +10,7 @@ import urllib.parse
 from typing import Any, Literal, cast
 
 from pydantic import Field, model_validator
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import and_, delete, func, or_, select, update
 from sqlalchemy.orm import Session
 from strata_python.contracts import ApiModel, Page
 
@@ -198,6 +198,59 @@ def list_child_runs(s: Session, parent_run_id: int) -> list[engine.RunSummary]:
         raise KeyError(f"There is no run {parent_run_id}.")
     rows = s.scalars(select(AgentRun).where(AgentRun.parent_run_id == parent_run_id).order_by(AgentRun.id.asc())).all()
     return [engine.summarize_run(r) for r in rows]
+
+
+class StrandedRun(ApiModel):
+    """A run that should be moving and is not."""
+
+    id: int
+    template_name: str
+    status: str
+    priority: str
+    reason: Literal["waiting_allowance", "lapsed_lease", "not_started"]
+    since: datetime.datetime
+
+
+def stranded_runs(s: Session, after_s: float) -> list[StrandedRun]:
+    """Runs waiting on a spent plan or never started for `after_s` (agent-design run-spec §3f, pipelines `stranded`), and runs
+    `running` past their lease, which a live worker takes over at once: one still listed means no worker is doing so."""
+    now = datetime.datetime.now(datetime.UTC)
+    cutoff = now - datetime.timedelta(seconds=after_s)
+    waiting = and_(AgentRun.status.in_(("queued", "running")), AgentRun.waiting_since <= cutoff)
+    idle = now - datetime.timedelta(seconds=engine.LEASE_SECONDS)  # between turns a run holds no lease
+    lapsed = and_(
+        AgentRun.status == "running",
+        or_(
+            AgentRun.lease_until < now,
+            and_(AgentRun.lease_token.is_(None), AgentRun.lease_until.is_(None), AgentRun.updated < idle),
+        ),
+    )
+    unstarted = and_(
+        AgentRun.status == "queued", AgentRun.turns == 0, AgentRun.waiting_since.is_(None), AgentRun.created <= cutoff
+    )
+    out: list[StrandedRun] = []
+    for run in s.scalars(select(AgentRun).where(or_(waiting, lapsed, unstarted)).order_by(AgentRun.id)):
+        reason: Literal["waiting_allowance", "lapsed_lease", "not_started"] = "not_started"
+        since = run.created
+        dropped = run.lease_token is None and run.lease_until is None and engine.aware(run.updated) < idle
+        if dropped and run.status == "running" and engine.waiting_on_a_child(s, run, idle):
+            continue
+        lapsed_at = run.lease_until
+        if run.status == "running" and (dropped or (lapsed_at is not None and engine.aware(lapsed_at) <= now)):
+            reason, since = "lapsed_lease", run.lease_until or run.updated
+        elif run.waiting_since is not None:
+            reason, since = "waiting_allowance", run.waiting_since
+        out.append(
+            StrandedRun(
+                id=run.id,
+                template_name=run.template_name,
+                status=run.status,
+                priority=run.priority,
+                reason=reason,
+                since=since if since.tzinfo else since.replace(tzinfo=datetime.UTC),
+            )
+        )
+    return out
 
 
 def page_runs(s: Session, after: int | None = None, limit: int = 20) -> Page[engine.RunSummary]:

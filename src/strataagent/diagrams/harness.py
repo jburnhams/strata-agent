@@ -1066,9 +1066,7 @@ def run_diagram(
     )
     run = engine.create_run(s, spec)
     t0 = time.monotonic()
-    row = engine.step_run(s, run.id, tools=tools, llm_client=client, artifact_root=root)
-    while row.status in ("queued", "running"):
-        row = engine.step_run(s, run.id, tools=tools, llm_client=client, artifact_root=root)
+    row = engine.drive_run(s, run.id, tools=tools, llm_client=client, artifact_root=root, max_steps=None)
     result = finalize(s, row.id, root=root, seconds=time.monotonic() - t0)
     # Every finished run is looked over, one that ran out of turns or failed included.
     try:

@@ -1,8 +1,10 @@
 // The one question: "Is strata-agent healthy, and will its disk hold?"
 import type { ReactNode } from 'react'
 import {
+  type Column,
   CompositionBar,
   crossedThreshold,
+  DataTable,
   DataView,
   EmptyState,
   format,
@@ -14,9 +16,11 @@ import {
   Skeleton,
   StaleNotice,
   Status,
+  TableSkeleton,
+  TextLink,
   useLoad,
 } from 'strata-react'
-import { api, type Folder, keys, type SystemStatus } from '../api'
+import { api, type Folder, keys, type StrandedRun, type SystemStatus } from '../api'
 
 export const diskThresholds: MeterThreshold[] = [
   { at: 0.8, tone: 'warning', label: 'Filling up' },
@@ -55,6 +59,40 @@ function Fact({ term, children }: { term: string; children: ReactNode }) {
       <dt className="w-28 shrink-0 text-muted-foreground">{term}</dt>
       <dd>{children}</dd>
     </div>
+  )
+}
+
+const strandedWhy: Record<StrandedRun['reason'], string> = {
+  waiting_allowance: 'Waiting for a plan to have allowance',
+  lapsed_lease: 'Its worker stopped and none has taken it over',
+  not_started: 'Queued and never started',
+}
+
+const strandedColumns: Column<StrandedRun>[] = [
+  { key: 'run', header: 'Run', value: r => r.id, cell: r => <TextLink to={`/runs/${r.id}`}>{`Run ${r.id}`}</TextLink> },
+  { key: 'template', header: 'Template', value: r => r.template_name, cell: r => r.template_name },
+  { key: 'why', header: 'Why', value: r => strandedWhy[r.reason], cell: r => strandedWhy[r.reason] },
+  { key: 'since', header: 'Since', value: r => r.since, cell: r => format.dateTime(r.since) },
+]
+
+/** Runs that should be moving and are not, so a spent plan or a dead worker is seen without opening each run. */
+function Stranded() {
+  const load = useLoad({ queryKey: keys.strandedRuns, queryFn: () => api.get('/api/runs/stranded'), refetchInterval: 60_000 })
+  return (
+    <section aria-labelledby="stranded" className="grid gap-3">
+      <h2 id="stranded" className="type-heading">
+        Stranded runs
+      </h2>
+      <DataView
+        state={load}
+        isEmpty={rows => rows.length === 0}
+        skeleton={<TableSkeleton />}
+        staleNotice={stale => <StaleNotice stale={stale} shown={when => `This list is from ${when}.`} />}
+        empty={<EmptyState title="No run is stranded">Every queued and running run is moving.</EmptyState>}
+      >
+        {rows => <DataTable caption="Stranded runs" rows={rows} rowKey={r => String(r.id)} columns={strandedColumns} />}
+      </DataView>
+    </section>
   )
 }
 
@@ -151,6 +189,8 @@ export function SystemScreen() {
                   </Fact>
                 </dl>
               </section>
+
+              <Stranded />
 
               <section aria-labelledby="next" className="grid gap-3">
                 <h2 id="next" className="type-heading">

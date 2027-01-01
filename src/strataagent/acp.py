@@ -28,7 +28,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 from strataagent import acp_gate, llm
 from strataagent.acp_agents import HOLD_S, OPENCODE_PREFIXES, SERVER, Agent, Usage, UsageReader, agent_for, is_agent_id
@@ -509,11 +509,16 @@ class AcpClient:
             self.gate.clear(name)
         return response
 
-    def _pause(self, what: str, models: list[str]) -> None:
+    def _pause(self, what: str, models: list[str], req: llm.LlmRequest) -> None:
         """Sleep until the first of these harnesses is due another try, or for the whole interval when none is marked spent."""
         waits = [w for m in models if (w := self.gate.wait(acp_gate.allowance(m))) > 0]
         seconds = max(1.0, min(waits, default=self.gate.every))
         log.warning("acp: no allowance for %s, trying again in %d s", what, int(seconds))
+        self._wait(req, "allowance", seconds)
+
+    def _wait(self, req: llm.LlmRequest, reason: Literal["busy", "allowance"], seconds: float) -> None:
+        if req.on_wait is not None:
+            req.on_wait(reason, seconds)
         self.sleep(seconds)
 
     def _efforts(self, member: Member, req: llm.LlmRequest) -> dict[str, float]:
@@ -601,11 +606,11 @@ class AcpClient:
                     self._member[key] = (member.model, effort)
                 return response
             if busy:
-                self.sleep(BUSY_S)
+                self._wait(req, "busy", BUSY_S)
                 continue
             if failure is not None and not short:
                 raise failure
-            self._pause(name, [m.model for m in members])
+            self._pause(name, [m.model for m in members], req)
 
     def complete(self, req: llm.LlmRequest) -> llm.LlmResponse:
         name = llm.split_fallback(req.model)[0].partition(":")[0]
@@ -622,11 +627,11 @@ class AcpClient:
             try:
                 response = self._ask(model, req)
             except _Busy:
-                self.sleep(BUSY_S)
+                self._wait(req, "busy", BUSY_S)
                 continue
             if response is not None:
                 return response
-            self._pause(model, [model])
+            self._pause(model, [model], req)
 
     def _agent_turn(self, model: str, req: llm.LlmRequest) -> llm.LlmResponse:
         """One turn on an agent, keeping it for the next while it waits on tool results."""

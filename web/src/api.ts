@@ -17,6 +17,7 @@ export type VectorItemDetail = Schema<'VectorItemDetail'>
 export type AgentArmResult = Schema<'AgentArmResult'>
 export type ProblemReportOut = Schema<'ProblemReportOut'>
 export type ClusterOut = Schema<'ClusterOut'>
+export type StrandedRun = Schema<'StrandedRun'>
 export type ProblemStatus = Schema<'ProblemReportUpdateIn'>['status']
 export type LearningCandidateOut = Schema<'LearningCandidateOut'>
 export type LearningStatus = Schema<'LearningStatusUpdateIn'>['status']
@@ -48,6 +49,7 @@ export const keys = {
   system: ['system'],
   settings: ['settings'],
   runs: ['runs'],
+  strandedRuns: ['runs', 'stranded'] as const,
   run: (id: number) => ['runs', id] as const,
   runEvents: (id: number) => ['runs', id, 'events'] as const,
   runChildren: (id: number) => ['runs', id, 'children'] as const,

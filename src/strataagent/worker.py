@@ -152,9 +152,9 @@ def _superseded(s: Session, run: AgentRun) -> bool:
 
 
 def _is_stage_handover(s: Session, run: AgentRun) -> bool:
-    """A queued run that an approval made its pipeline stage's attempt. Only `advance_pipeline` has the stage's own
+    """A queued or stalled run that an approval made its pipeline stage's attempt. Only `advance_pipeline` has the stage's own
     tools (and completion gate) for it; the generic tools here would act without them and finish the stage early."""
-    if run.status != "queued" or run.pipeline_run_id is None:
+    if run.status not in ("queued", "running") or run.pipeline_run_id is None:
         return False
     pr = s.get(PipelineRun, run.pipeline_run_id)
     if pr is None or pr.pipeline_name == gates.PIPELINE or spinoffs.is_template(pr):
@@ -192,6 +192,23 @@ def _resolve_tools_for_run(
     return _default
 
 
+def _may_defer(run: AgentRun) -> bool:
+    """Only a run that nothing is waiting on inline can go back to the queue on a spent plan: a pipeline stage or a sub-agent is
+    driven by whatever made it, with its own tools, so it waits in place and keeps its lease instead."""
+    return run.pipeline_run_id is None and run.parent_run_id is None
+
+
+def _generic_tools_fit(s: Session, run: AgentRun) -> bool:
+    """Whether the worker's generic tools are this run's own. A sub-agent's and most pipeline stages' tools exist only in
+    whatever drives them, so a stalled one is left for that driver and listed as stranded."""
+    if run.parent_run_id is not None:
+        return False
+    if run.pipeline_run_id is None:
+        return True
+    pr = s.get(PipelineRun, run.pipeline_run_id)
+    return pr is None or pr.pipeline_name == gates.PIPELINE or spinoffs.is_template(pr)
+
+
 def step_one(
     s: Session,
     run_id: int,
@@ -209,6 +226,8 @@ def step_one(
     if row.status == "waiting_human":
         # Parked on a question: nothing to drive, and rebuilding its tools (MCP discovery) could fail the run.
         return engine.summarize_run(row)
+    if row.status == "queued" and row.not_before and engine.aware(row.not_before) > datetime.datetime.now(datetime.UTC):
+        return engine.summarize_run(row)  # a slot or a step request must not undo the wait the queue scan honours
     pending = engine.pending_mcp_task(row)
     if pending and time.time() < min(pending.poll_at, pending.deadline):
         return engine.summarize_run(row)
@@ -224,7 +243,15 @@ def step_one(
             return _finish(s, engine.hold_refused_run(s, run_id, message), artifact_root)
         cause: Literal["lease_lost"] | None = "lease_lost" if outcome == "lease_lost" else None
         return _finish(s, engine.fail_run(s, run_id, message, failure_kind=cause), artifact_root, client)
-    updated = engine.drive_or_yield(s, run_id, llm_client=client, tools=tools, artifact_root=artifact_root)
+    updated = engine.drive_or_yield(
+        s,
+        run_id,
+        llm_client=client,
+        tools=tools,
+        artifact_root=artifact_root,
+        may_defer=_may_defer(row),
+        takeover=True,
+    )
     if updated is None:
         # Another worker holds this run's step; report it as it stands rather than driving it here.
         return engine.summarize_run(s.get_one(AgentRun, run_id))
@@ -297,18 +324,22 @@ def tick(
             logger.exception("retrying finalizing authoring run %s failed", row.id)
             s.rollback()
 
-    resumed = engine.resume_waiting_runs(s, llm_client=client, tools_for_run=resolver, artifact_root=artifact_root)
+    resumed = engine.resume_waiting_runs(
+        s, llm_client=client, tools_for_run=resolver, artifact_root=artifact_root, may_defer=_may_defer
+    )
     touched.extend(_finish(s, r, artifact_root, client) for r in resumed)
 
-    # A run whose model call lost its driver (the process was killed) stays `running` with a lapsed lease: take it over from its checkpoint.
+    # A run whose driver was killed stays `running` with a lapsed lease: held by a token if it died in a model call, none
+    # if it died between turns. Take both over from the checkpoint.
     now = datetime.datetime.now(datetime.UTC)
     queued = list(
         s.scalars(
             select(AgentRun)
             .where(
                 or_(
-                    AgentRun.status == "queued",
+                    and_(AgentRun.status == "queued", or_(AgentRun.not_before.is_(None), AgentRun.not_before <= now)),
                     and_(AgentRun.status == "running", AgentRun.lease_token.is_not(None), AgentRun.lease_until < now),
+                    and_(AgentRun.status == "running", AgentRun.lease_token.is_(None), AgentRun.lease_until < now),
                 )
             )
             .order_by(
@@ -324,6 +355,8 @@ def tick(
     for row in queued:
         if _is_stage_handover(s, row):
             continue
+        if row.status == "running" and not _generic_tools_fit(s, row):
+            continue
         if slots is not None:
             slots.offer(row.id)
             continue
@@ -332,7 +365,15 @@ def tick(
         except mcp_client.McpError as e:
             touched.append(_finish(s, engine.fail_run(s, row.id, _mcp_failure(e)), artifact_root))
             continue
-        updated = engine.drive_or_yield(s, row.id, llm_client=client, tools=tools, artifact_root=artifact_root)
+        updated = engine.drive_or_yield(
+            s,
+            row.id,
+            llm_client=client,
+            tools=tools,
+            artifact_root=artifact_root,
+            may_defer=_may_defer(row),
+            takeover=True,
+        )
         if updated is not None:
             touched.append(_finish(s, updated, artifact_root, client))
     # Last, so a run that ended in this pass has its proposals filed now; its parent resumes on a later pass.

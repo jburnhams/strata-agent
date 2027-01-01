@@ -537,9 +537,7 @@ def run_authoring(
         experiment_attempt=experiment_attempt,
         llm_client=client,
     )
-    row = engine.step_run(s, run.id, tools=tools, llm_client=client, artifact_root=root)
-    while row.status in ("queued", "running"):
-        row = engine.step_run(s, run.id, tools=tools, llm_client=client, artifact_root=root)
+    row = engine.drive_run(s, run.id, tools=tools, llm_client=client, artifact_root=root, max_steps=None)
     summary = store.get_run(s, row.id)
     notes: list[str] = []
     sha: str | None = None
