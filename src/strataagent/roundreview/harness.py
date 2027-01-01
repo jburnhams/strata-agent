@@ -113,7 +113,9 @@ How to work:
    - A count read off a picture at a glance: you miscount a cluster of small things easily (seven drawn seeds were reported as
      ten). Before you report that a picture shows the wrong number, pin the screenshot, count row by row, and give that count
      in `evidence` ("3 in the top row, 4 below"). Count twice: if your own two counts differ, you cannot tell, and it is no
-     finding. When they agree and are not the number the round says, it is a finding.
+     finding. When they agree, compare them with the number that this drawing is meant to show: a wrong tile's own number, the
+     story's number for that thing. It is a finding only when they differ. Asked which group has seven, a wrong tile of six is right
+     to show six.
    - A handful of seeds is a small sample: an answer that is in one place in 5 of 6 rounds is no pattern until the sampled rounds
      give it no other place. Report a lean only when something in the rounds causes it.
 8. Call Complete with status 'done', a summary of the kind's overall quality in a few sentences, the findings strongest first

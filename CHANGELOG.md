@@ -2,6 +2,14 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2027-01-01: a counted drawing is held to its own number
+
+Found by the review of #360: the count rule of #355 had a drawing reported when it differed from the number in the question, but a
+wrong tile rightly shows another.
+
+- `roundreview/harness.py`: the count is compared with the number that drawing is meant to show.
+- `tests/unit/test_round_review.py`: the rule's wording, which had no test.
+
 ## 2027-01-01: a word picked out by a few letters is a fault of the wrong tiles, not of the spoken names
 
 Reviewing "Read a long word" again, the reviewer no longer said that a picture's name gave the answer away, but asked for silent
