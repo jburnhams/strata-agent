@@ -162,9 +162,10 @@ def test_a_threshold_too_large_to_subtract_is_refused(client: TestClient) -> Non
     assert client.get("/api/runs/stranded").status_code == 200
 
 
-def test_a_parent_whose_sub_agent_is_moving_is_not_abandoned(db_session: Session) -> None:
+@pytest.mark.parametrize("child_status", ["running", "done"])  # done: finished, not yet recorded on the parent
+def test_a_parent_whose_sub_agent_is_moving_is_not_abandoned(db_session: Session, child_status: str) -> None:
     parent, child = _run(db_session), _run(db_session)
-    child.parent_run_id, child.status = parent.id, "running"
+    child.parent_run_id, child.status = parent.id, child_status
     _spent(parent)
     db_session.commit()
     worker.tick(db_session, llm_client=Waiting(0), tools_for_run=lambda _: ToolGroup([]))
