@@ -1844,6 +1844,7 @@ def step_run(
             artifact_root=artifact_root,
             may_defer=may_defer,
         )
+        _settle(s, run, state, llm_client, artifact_root=artifact_root)
         _end_step(s, run, state)
         return run
 
