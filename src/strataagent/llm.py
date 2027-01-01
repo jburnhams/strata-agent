@@ -101,6 +101,11 @@ class LlmRequest(ApiModel):
     # The efforts an ACP group may set the member it picks to; with them the group also weighs its members by what earlier reviews found
     # (`armodds.py`). Empty keeps `reasoning_effort` and the plain draw. Not sent to strata-models.
     effort_choices: list[str] = Field(default_factory=_empty_strs)
+    # Told before a client sleeps for want of a free place ("busy") or of plan allowance ("allowance"), with the seconds it
+    # means to sleep. The engine renews the run's lease there, or raises out of the call to put the run back in the queue.
+    on_wait: Callable[[Literal["busy", "allowance"], float], None] | None = Field(
+        default=None, exclude=True, repr=False
+    )
 
 
 class LlmResponse(ApiModel):

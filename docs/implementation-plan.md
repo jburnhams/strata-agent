@@ -16,7 +16,7 @@ Ends when every ending of a live run has a cause that can be read, and the known
 
 | Item | What | Done when | Needs |
 |---|---|---|---|
-| 1.1 | Close stale runs and report stranded ones (`spec/keel/run-spec.md` §3f): a run waiting on a spent plan or a lapsed lease. | No run is `running` past its lease; stranded runs are listed on the System page. | |
+| 1.1 | **Done** 2027-01-01, except that a pipeline stage or sub-agent run still waits in place (`running`, lease renewed) rather than going back to `queued`, because whatever made it drives it with its own tools. Close stale runs and report stranded ones (`spec/keel/run-spec.md` §3f): a run waiting on a spent plan or a lapsed lease. | No run is `running` past its lease; stranded runs are listed on the System page. | |
 | 1.2 | **Done** 2026-12-31 (stored runs with no recorded fact stay without a class): a reason class on every authoring ending that is not `done`: source fault, missing artwork, readers disagree, reader could not run, turn or budget limit, harness fault, cancelled by a person. Backfill the stored runs. | Every stored round template run that did not end `done` has a class, and the Authoring page counts them. | |
 | 1.3 | Fix the three largest classes from 1.2 that are faults of this code, one pull request each. | A fresh batch of ten round templates is run and its `done` share recorded beside the earlier one. | 1.2 |
 | 1.4 | Model sources, cost: a list cost on every turn served over ACP, and a limit that needs no price (R23) checked at admission. | A run over ACP stops at its token or time limit, and its page shows a list cost. | |

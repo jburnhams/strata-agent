@@ -75,6 +75,7 @@ describe('Settings', () => {
       authoring_code_mode: 'off|python',
       authoring_report_problem_share: '15',
       review_llm_timeout: '1800',
+      stranded_after_s: '3600',
       review_model: 'claude-haiku',
       review_post: 'false',
       review_settle: '120',

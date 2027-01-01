@@ -6180,6 +6180,51 @@
     "title": "StatusCount",
     "type": "object"
    },
+   "StrandedRun": {
+    "description": "A run that should be moving and is not.",
+    "properties": {
+     "id": {
+      "title": "Id",
+      "type": "integer"
+     },
+     "priority": {
+      "title": "Priority",
+      "type": "string"
+     },
+     "reason": {
+      "enum": [
+       "waiting_allowance",
+       "lapsed_lease",
+       "not_started"
+      ],
+      "title": "Reason",
+      "type": "string"
+     },
+     "since": {
+      "format": "date-time",
+      "title": "Since",
+      "type": "string"
+     },
+     "status": {
+      "title": "Status",
+      "type": "string"
+     },
+     "template_name": {
+      "title": "Template Name",
+      "type": "string"
+     }
+    },
+    "required": [
+     "id",
+     "template_name",
+     "status",
+     "priority",
+     "reason",
+     "since"
+    ],
+    "title": "StrandedRun",
+    "type": "object"
+   },
    "StrataAgentSettings": {
     "properties": {
      "acp_agy_command": {
@@ -6521,6 +6566,10 @@
       "title": "Story Sanity Model",
       "type": "string"
      },
+     "stranded_after_s": {
+      "title": "Stranded After S",
+      "type": "string"
+     },
      "worker_parallel": {
       "title": "Worker Parallel",
       "type": "string"
@@ -6539,6 +6588,7 @@
      "review_details_url",
      "review_model",
      "review_llm_timeout",
+     "stranded_after_s",
      "review_settle",
      "review_workers",
      "review_profile",
@@ -10367,6 +10417,28 @@
      }
     },
     "summary": "Get Runs Page"
+   }
+  },
+  "/api/runs/stranded": {
+   "get": {
+    "operationId": "get_stranded_runs_api_runs_stranded_get",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/StrandedRun"
+         },
+         "title": "Response Get Stranded Runs Api Runs Stranded Get",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "summary": "Get Stranded Runs"
    }
   },
   "/api/runs/{run_id}": {

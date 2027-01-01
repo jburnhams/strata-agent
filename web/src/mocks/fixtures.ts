@@ -75,6 +75,7 @@ export const defaultSettings: Settings = {
   authoring_report_problem_share: '15',
   review_model: 'claude-haiku',
   review_llm_timeout: '1800',
+  stranded_after_s: '3600',
   review_post: 'false',
   review_settle: '120',
   review_diff_format: 'numbered',

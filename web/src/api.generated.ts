@@ -612,6 +612,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/runs/stranded": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Stranded Runs */
+        get: operations["get_stranded_runs_api_runs_stranded_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/runs/{run_id}": {
         parameters: {
             query?: never;
@@ -3249,6 +3266,30 @@ export interface components {
             /** Status */
             status: string;
         };
+        /**
+         * StrandedRun
+         * @description A run that should be moving and is not.
+         */
+        StrandedRun: {
+            /** Id */
+            id: number;
+            /** Priority */
+            priority: string;
+            /**
+             * Reason
+             * @enum {string}
+             */
+            reason: "waiting_allowance" | "lapsed_lease" | "not_started";
+            /**
+             * Since
+             * Format: date-time
+             */
+            since: string;
+            /** Status */
+            status: string;
+            /** Template Name */
+            template_name: string;
+        };
         /** StrataAgentSettings */
         StrataAgentSettings: {
             /** Acp Agy Command */
@@ -3420,6 +3461,8 @@ export interface components {
             story_model: string;
             /** Story Sanity Model */
             story_sanity_model: string;
+            /** Stranded After S */
+            stranded_after_s: string;
             /** Worker Parallel */
             worker_parallel: string;
             /** Worker Review Command */
@@ -5302,6 +5345,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_stranded_runs_api_runs_stranded_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StrandedRun"][];
                 };
             };
         };

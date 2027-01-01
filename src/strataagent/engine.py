@@ -18,11 +18,12 @@ import time
 import uuid
 from collections import Counter
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal, cast
 
 from pydantic import Field, model_validator
-from sqlalchemy import func, select, text, update
+from sqlalchemy import func, or_, select, text, update
 from sqlalchemy.orm import Session
 from strata_python.contracts import ApiModel
 
@@ -751,7 +752,7 @@ def _time_reason(run: AgentRun, budgets: RunBudgets) -> str | None:
         return None
     # From when a driver first took the run up: the wait in the queue is not the run's time.
     driven = json.loads(run.state_json).get(DRIVEN_AT)
-    started = datetime.datetime.fromisoformat(driven) if driven else _aware(run.created)
+    started = datetime.datetime.fromisoformat(driven) if driven else aware(run.created)
     if (datetime.datetime.now(datetime.UTC) - started).total_seconds() < budgets.max_seconds:
         return None
     return f"max_seconds ({budgets.max_seconds:g}) reached"
@@ -1560,6 +1561,14 @@ def _handle_overflow(
     return False
 
 
+class _Deferred(Exception):
+    """The model call gave up its wait for allowance so the run can go back to the queue."""
+
+    def __init__(self, seconds: float) -> None:
+        super().__init__(seconds)
+        self.seconds = seconds
+
+
 class RunClaimLost(Exception):
     """Another driver owns this run's next step. The losing driver must not submit, run tools or drive it further."""
 
@@ -1573,15 +1582,23 @@ class RunClaimLost(Exception):
 LEASE_SECONDS = 3600.0
 
 
-def _aware(when: datetime.datetime) -> datetime.datetime:
+def aware(when: datetime.datetime) -> datetime.datetime:
     return when if when.tzinfo else when.replace(tzinfo=datetime.UTC)
 
 
 def lease_expired(run: AgentRun) -> bool:
     """True for a run that was waiting on a model call whose driver has gone: the lease has lapsed."""
     return run.lease_token is not None and (
-        run.lease_until is None or _aware(run.lease_until) <= datetime.datetime.now(datetime.UTC)
+        run.lease_until is None or aware(run.lease_until) <= datetime.datetime.now(datetime.UTC)
     )
+
+
+def waiting_on_a_child(s: Session, run: AgentRun, since: datetime.datetime) -> bool:
+    """A run driving a sub-agent holds no lease once the spawn has committed, and its own row stops changing. It is not
+    abandoned while any run below it has moved since `since`: one that has just finished counts too, because its driver still
+    has to record the result on this run."""
+    children = s.scalars(select(AgentRun).where(AgentRun.parent_run_id == run.id)).all()
+    return any(aware(child.updated) >= since or waiting_on_a_child(s, child, since) for child in children)
 
 
 def _begin_lease(s: Session, run: AgentRun, state: dict[str, Any]) -> str:
@@ -1595,6 +1612,25 @@ def _begin_lease(s: Session, run: AgentRun, state: dict[str, Any]) -> str:
     run.updated = now
     s.commit()
     return token
+
+
+def _renew_lease(s: Session, run_id: int, token: str, *, allowance: bool) -> None:
+    """Keep the claim alive while the client waits inside one call, which can outlast the lease (a spent plan is tried every
+    ten minutes until it turns). `allowance` also stamps when the run began waiting for a plan, for the stranded report."""
+    now = datetime.datetime.now(datetime.UTC)
+    values: dict[str, Any] = {"lease_until": now + datetime.timedelta(seconds=LEASE_SECONDS), "updated": now}
+    if allowance:
+        values["waiting_since"] = func.coalesce(AgentRun.waiting_since, now)
+    held = s.scalars(
+        update(AgentRun)
+        .where(AgentRun.id == run_id, AgentRun.lease_token == token)
+        .values(**values)
+        .returning(AgentRun.id)
+    ).first()
+    if held is None:
+        s.rollback()
+        raise RunClaimLost(run_id)
+    s.commit()
 
 
 def _end_lease(s: Session, run_id: int, token: str) -> None:
@@ -1648,6 +1684,25 @@ def _llm_failure_outcome(e: llm.LlmError) -> dict[str, Any]:
     return outcome
 
 
+def _end_step(s: Session, run: AgentRun, state: dict[str, Any]) -> None:
+    """Commit a finished step. A run that stays `running` is between turns: nobody is inside it, so this same commit gives
+    it a deadline after which a worker may take it over. A commit made in the middle of a turn (a tool's own) carries none,
+    because the claim cleared it, and such a run is never taken over."""
+    now = datetime.datetime.now(datetime.UTC)
+    run.state_json = json.dumps(state)
+    run.updated = now
+    if run.status == "running" and run.lease_token is None:
+        run.lease_until = now + datetime.timedelta(seconds=LEASE_SECONDS)
+    s.commit()
+
+
+@dataclass
+class Claim:
+    """One driver's hold on a run between its steps: the run's claim count as this driver's last step left it."""
+
+    number: int | None = None
+
+
 def step_run(
     s: Session,
     run_id: int,
@@ -1655,11 +1710,20 @@ def step_run(
     llm_client: llm.LlmClient,
     tools: ToolGroup,
     artifact_root: Path | None = None,
+    may_defer: bool = False,
+    takeover: bool = False,
+    claim: Claim | None = None,
 ) -> AgentRun:
-    """Advance a run or poll its parked model job or MCP task."""
+    """Advance a run or poll its parked model job or MCP task. With `may_defer` (the worker, for a run nothing is waiting
+    on inline) a model call with no plan allowance puts the run back to `queued` until `not_before` instead of waiting. With `takeover` (a caller that did
+    not drive the run's last step), a `running` run nobody holds is claimed only if its deadline has passed.
+    A driver taking several steps passes the same `claim` to each, and loses the run if another driver has claimed it in between."""
     run = s.get(AgentRun, run_id)
     if run is None:
         raise KeyError(f"There is no run {run_id}.")
+    if claim is not None and claim.number is None:
+        # Taken on the way in: resuming a parked run claims nothing here, and the driver's next step must still be fenced.
+        claim.number = run.claims
     if run.status in TERMINAL_STATUSES or run.status == "waiting_human":
         return run
 
@@ -1670,28 +1734,53 @@ def step_run(
     # Claim the step before any model call or tool runs. The UPDATE holds the row lock until this step commits, and it
     # matches the checkpoint it read, so a racing driver either waits and then finds the row changed, or finds it
     # already claimed. A crash rolls the lock back, so a claim cannot strand the run.
-    if run.status == "queued":
+    if run.status == "queued" or (run.status == "running" and run.lease_token is None):
+        match = [
+            AgentRun.id == run.id,
+            AgentRun.status == run.status,
+            AgentRun.state_json == run.state_json,
+            AgentRun.lease_token.is_(None),  # a model call begun since the read need not have changed the checkpoint
+        ]
+        if claim is not None and claim.number is not None:
+            match.append(AgentRun.claims == claim.number)
+        if takeover and run.status == "running":
+            # Matched in the claim itself: the run's own driver may have started a turn since this caller chose it.
+            match.append(AgentRun.lease_until < datetime.datetime.now(datetime.UTC))
         claimed = s.scalars(
             update(AgentRun)
-            .where(AgentRun.id == run.id, AgentRun.status == "queued", AgentRun.state_json == run.state_json)
-            .values(updated=AgentRun.updated)
-            .returning(AgentRun.id)
+            .where(*match)
+            .values(updated=AgentRun.updated, lease_until=None, claims=AgentRun.claims + 1)
+            .returning(AgentRun.claims)
+            .execution_options(synchronize_session="fetch")
         ).first()
         if claimed is None:
             s.rollback()
             raise RunClaimLost(run_id)
+        if claim is not None:
+            claim.number = claimed
     if run.status == "running" and run.lease_token is not None:
         if not lease_expired(run):
             raise RunClaimLost(run_id)  # another driver is waiting on the model for this step
+        match = [
+            AgentRun.id == run.id,
+            AgentRun.lease_token == run.lease_token,
+            # The expiry is matched too: the holder may have renewed the lease since it was read.
+            or_(AgentRun.lease_until.is_(None), AgentRun.lease_until <= datetime.datetime.now(datetime.UTC)),
+        ]
+        if claim is not None and claim.number is not None:
+            match.append(AgentRun.claims == claim.number)
         taken = s.scalars(
             update(AgentRun)
-            .where(AgentRun.id == run.id, AgentRun.lease_token == run.lease_token)
-            .values(lease_token=None, lease_until=None)
-            .returning(AgentRun.id)
+            .where(*match)
+            .values(lease_token=None, lease_until=None, claims=AgentRun.claims + 1)
+            .returning(AgentRun.claims)
+            .execution_options(synchronize_session=False)  # SQLite's naive times cannot be compared in Python
         ).first()
         if taken is None:
             s.rollback()
             raise RunClaimLost(run_id)
+        if claim is not None:
+            claim.number = taken
         run.lease_token = None
         run.lease_until = None  # the step below repeats the call from the saved checkpoint
 
@@ -1714,9 +1803,7 @@ def step_run(
         run.status = "running"
         calls = [llm.LlmToolCall.model_validate(call) for call in continuation["calls"]]
         _apply_tool_calls(s, run, spec, state, calls, tools, endings_only=endings_only, artifact_root=artifact_root)
-        run.state_json = json.dumps(state)
-        run.updated = datetime.datetime.now(datetime.UTC)
-        s.commit()
+        _end_step(s, run, state)
         return run
 
     if run.status == "waiting_llm":
@@ -1728,9 +1815,7 @@ def step_run(
             run.pending_llm_job_id = None
             run.status = "running"
             _handle_overflow(s, run, spec, state, artifact_root=artifact_root)
-            run.state_json = json.dumps(state)
-            run.updated = datetime.datetime.now(datetime.UTC)
-            s.commit()
+            _end_step(s, run, state)
             return run
         except llm.LlmError as e:
             run.pending_llm_job_id = None
@@ -1738,9 +1823,7 @@ def step_run(
                 run.status = "running"
             else:
                 _finish_run(s, run, state, status="failed", outcome=_llm_failure_outcome(e), reason=str(e))
-            run.state_json = json.dumps(state)
-            run.updated = datetime.datetime.now(datetime.UTC)
-            s.commit()
+            _end_step(s, run, state)
             return run
 
         if polled is None:
@@ -1748,12 +1831,11 @@ def step_run(
         run.pending_llm_job_id = None
         run.status = "running"
         _apply_response(s, run, spec, state, polled, tools, endings_only=endings_only, artifact_root=artifact_root)
-        run.state_json = json.dumps(state)
-        run.updated = datetime.datetime.now(datetime.UTC)
-        s.commit()
+        _end_step(s, run, state)
         return run
 
     run.status = "running"
+    run.not_before = None
     _patch_dangling_tool_calls(state["messages"])
     full = None if endings_only or "summarising" in state else fit_context(s, run, state, spec, tools, llm_client)
     _note_repeats(s, run, state)
@@ -1767,15 +1849,18 @@ def step_run(
     if exhausted is None and full is not None:
         exhausted = full
         _emit(s, run, state, "budget_stop", {"budget": full, "admission_point": "model_request"})
+    granted: str | None = None  # the ending turn this step used up, given back if the call defers
     if exhausted is not None:
         if "summarising" in state:
             cancel_summary(state)  # no summary turn once the budget is gone
         if state.get("final_turn_awaiting_ending") and tools.ending_names():
             state["final_turn_awaiting_ending"] = False
             endings_only = True
+            granted = "awaiting"
         elif not state.get("final_turn_steered") and tools.ending_names():
             state["final_turn_steered"] = True
             endings_only = True
+            granted = "steered"
             state["messages"].append(
                 {
                     "role": "user",
@@ -1794,9 +1879,7 @@ def step_run(
                 outcome={"error": f"budget_exhausted: {exhausted}"},
                 reason=exhausted,
             )
-            run.state_json = json.dumps(state)
-            run.updated = datetime.datetime.now(datetime.UTC)
-            s.commit()
+            _end_step(s, run, state)
             return run
 
     def build_request() -> llm.LlmRequest:
@@ -1846,9 +1929,7 @@ def step_run(
             run.pending_llm_job_id = job_id
             run.status = "waiting_llm"
             _emit(s, run, state, "llm_submitted", {"job_id": job_id, "priority": spec.priority})
-        run.state_json = json.dumps(state)
-        run.updated = datetime.datetime.now(datetime.UTC)
-        s.commit()
+        _end_step(s, run, state)
         return run
 
     # High-priority synchronous turn with one automatic overflow-stub retry. No transaction is open while the model answers: the
@@ -1856,40 +1937,55 @@ def step_run(
     for _attempt in range(2):
         request = build_request()
         token = _begin_lease(s, run, state)
+
+        def on_wait(reason: str, seconds: float, token: str = token) -> None:
+            if reason == "allowance" and may_defer:
+                raise _Deferred(seconds)
+            _renew_lease(s, run_id, token, allowance=reason == "allowance")
+
+        request.on_wait = on_wait
         try:
             resp = llm_client.complete(request)
+        except _Deferred as e:
+            _end_lease(s, run.id, token)
+            now = datetime.datetime.now(datetime.UTC)
+            if run.waiting_since is None:
+                _emit(s, run, state, "allowance_wait", {"retry_in_s": int(e.seconds)})
+                run.waiting_since = now
+            if granted == "awaiting":
+                state["final_turn_awaiting_ending"] = True
+            elif granted == "steered":
+                state["final_turn_steered"] = False
+                state["messages"].pop()  # the notice is appended again when the turn is taken
+            run.status = "queued"
+            run.not_before = now + datetime.timedelta(seconds=e.seconds)
+            _end_step(s, run, state)
+            return run
         except llm.ContextOverflowError:
             _end_lease(s, run.id, token)
             if _handle_overflow(s, run, spec, state, artifact_root=artifact_root):
                 endings_only = bool(state.get("final_turn_steered"))
                 continue
-            run.state_json = json.dumps(state)
-            run.updated = datetime.datetime.now(datetime.UTC)
-            s.commit()
+            _end_step(s, run, state)
             return run
         except llm.LlmError as e:
             _end_lease(s, run.id, token)
             if not _retry_empty_turn(s, run, state, e):
                 _finish_run(s, run, state, status="failed", outcome=_llm_failure_outcome(e), reason=str(e))
-            run.state_json = json.dumps(state)
-            run.updated = datetime.datetime.now(datetime.UTC)
-            s.commit()
+            _end_step(s, run, state)
             return run
         _end_lease(s, run.id, token)
+        run.waiting_since = None
         break
     else:
         # Both attempts overflowed (first stubbed trailing tool results, second armed the final-turn steer);
         # persist the updated state so the next step runs the final-turn steer rather than replaying unstubbed history.
-        run.state_json = json.dumps(state)
-        run.updated = datetime.datetime.now(datetime.UTC)
-        s.commit()
+        _end_step(s, run, state)
         return run
 
     _apply_response(s, run, spec, state, resp, tools, endings_only=endings_only, artifact_root=artifact_root)
     _settle(s, run, state, llm_client, artifact_root=artifact_root)
-    run.state_json = json.dumps(state)
-    run.updated = datetime.datetime.now(datetime.UTC)
-    s.commit()
+    _end_step(s, run, state)
     return run
 
 
@@ -1900,13 +1996,32 @@ def drive_run(
     llm_client: llm.LlmClient,
     tools: ToolGroup,
     artifact_root: Path | None = None,
-    max_steps: int = 100,
+    max_steps: int | None = 100,
+    may_defer: bool = False,
+    takeover: bool = False,
 ) -> AgentRun:
-    """Drive `run_id` until it reaches a terminal status or parks for a model, tool, or human."""
-    run = step_run(s, run_id, llm_client=llm_client, tools=tools, artifact_root=artifact_root)
+    """Drive `run_id` until it reaches a terminal status or parks for a model, tool, or human.
+    Every driver that takes more than one step does it through here (`max_steps=None` for no limit), so its later steps are
+    fenced by its own claim."""
+
+    claim = Claim()
+
+    def step(takeover: bool = False) -> AgentRun:
+        return step_run(
+            s,
+            run_id,
+            llm_client=llm_client,
+            tools=tools,
+            artifact_root=artifact_root,
+            may_defer=may_defer,
+            takeover=takeover,
+            claim=claim,
+        )
+
+    run = step(takeover)  # only the first step joins the run; the later ones follow this driver's own
     steps = 1
-    while run.status in ("queued", "running") and steps < max_steps:
-        run = step_run(s, run_id, llm_client=llm_client, tools=tools, artifact_root=artifact_root)
+    while run.status in ("queued", "running") and run.not_before is None and (max_steps is None or steps < max_steps):
+        run = step()
         steps += 1
     return run
 
@@ -1918,10 +2033,20 @@ def drive_or_yield(
     llm_client: llm.LlmClient,
     tools: ToolGroup,
     artifact_root: Path | None = None,
+    may_defer: bool = False,
+    takeover: bool = False,
 ) -> AgentRun | None:
     """Drive a run, or return None when another driver holds it, so the caller leaves the run to that driver."""
     try:
-        return drive_run(s, run_id, llm_client=llm_client, tools=tools, artifact_root=artifact_root)
+        return drive_run(
+            s,
+            run_id,
+            llm_client=llm_client,
+            tools=tools,
+            artifact_root=artifact_root,
+            may_defer=may_defer,
+            takeover=takeover,
+        )
     except RunClaimLost:
         return None
 
@@ -2093,6 +2218,7 @@ def resume_waiting_runs(
     llm_client: llm.LlmClient,
     tools_for_run: Callable[[AgentRun], ToolGroup],
     artifact_root: Path | None = None,
+    may_defer: Callable[[AgentRun], bool] = lambda _: False,
 ) -> list[AgentRun]:
     """Advance parked model jobs and acknowledged MCP tasks whose next poll is due."""
     waiting = list(
@@ -2116,7 +2242,9 @@ def resume_waiting_runs(
             cause: Literal["lease_lost"] | None = "lease_lost" if outcome == "lease_lost" else None
             advanced.append(fail_run(s, run.id, f"Tool setup failed: {e}", failure_kind=cause))
             continue
-        updated = drive_or_yield(s, run.id, llm_client=llm_client, tools=tools, artifact_root=artifact_root)
+        updated = drive_or_yield(
+            s, run.id, llm_client=llm_client, tools=tools, artifact_root=artifact_root, may_defer=may_defer(run)
+        )
         if updated is not None:
             advanced.append(updated)
     return advanced
