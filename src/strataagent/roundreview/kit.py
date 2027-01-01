@@ -326,7 +326,7 @@ def judge(r: Mapping[str, Any], answer: Any, mark: Marker | None = None) -> tupl
     k = cast(Json, r["key"])
     if k["kind"] == "choose":
         opt = next((o for o in k["options"] if o["id"] == str(answer)), None)
-        if opt is None:  # a tile named by its word is as clear as its id, when only one tile has that word
+        if opt is None:  # a tile named by its word or picture is as clear as its id, when only one has it
             opt = _tile_named(r, k, str(answer)) or _clock_tile(r, k, answer)
         if opt is None:
             ids = ", ".join(o["id"] for o in k["options"])
