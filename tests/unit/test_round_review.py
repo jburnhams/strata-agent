@@ -438,10 +438,10 @@ def test_the_models_readers_call_the_speech_and_text_roles(monkeypatch: pytest.M
     )
     assert harness.models_listen(wav) == "how many foxes"
     monkeypatch.setattr(readers, "_ask", lambda prompt, schema, **kw: 'noise {"answer": "n3", "sure": true} noise')
-    assert harness.models_solve("p", "solver")["answer"] == "n3"
+    assert harness.models_solve("p", "solver", None)["answer"] == "n3"
     monkeypatch.setattr(readers, "_ask", lambda prompt, schema, **kw: "no json")
     with pytest.raises(ValueError, match="no JSON"):
-        harness.models_solve("p", "solver")
+        harness.models_solve("p", "solver", None)
 
 
 def test_the_cli_reviews_a_kit_and_writes_json_and_markdown(
