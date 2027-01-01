@@ -2,6 +2,15 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2027-01-01: a picture that says its own name is not the answer given away
+
+Asked: the owner passed two Flashtap reading drafts whose only major finding was that the pictures say their names. The word is
+printed and never said, so it still has to be read.
+
+- `roundreview/harness.py`: the reviewer's list of things that are not faults says so, and says when it is one: the answer's name said
+  by the question or a cue in a round that credits reading.
+- `docs/round-review.md`; `tests/unit/test_round_review.py`.
+
 ## 2027-01-01: a model over its limit is no fault of the round
 
 From the first real use of the stricter round reviewer, on number drafts: a free model over its limit was written down as a

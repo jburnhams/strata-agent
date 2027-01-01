@@ -1032,3 +1032,9 @@ def test_a_tile_named_by_its_picture_is_that_tile() -> None:
         kitlib.judge(r, "concept-1194")
     r["blind"]["options"][1]["picture"] = "frost"  # a word is read before a picture
     assert kitlib.judge(r, "frost") == (True, "Yes!")
+
+
+def test_the_reviewer_is_told_that_a_picture_saying_its_name_is_no_give_away() -> None:
+    told = " ".join(harness.system_prompt(False, words=False).split())
+    assert "A picture that says its own name gives nothing away when" in told
+    assert "It does when the question or a cue says the answer's name aloud" in told  # and still a fault there
