@@ -13,7 +13,7 @@ a coin's value was called a barrier in a round about paying.
   `notes`, which Flashtap counts against the round.
 - `roundreview/harness.py`: a solver that could not run is told to the reviewer as the service's fault, never a finding.
   Two rules in the prompt: what the skill names is no barrier, and a smaller first step means fewer and smaller, not another skill.
-- `tests/unit/test_round_looking.py`, `tests/unit/test_round_review.py`.
+- `docs/round-review.md`; `tests/unit/test_round_looking.py`, `tests/unit/test_round_review.py`.
 
 ## 2027-01-01: a run over ACP shows a list cost
 

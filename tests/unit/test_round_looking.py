@@ -146,6 +146,7 @@ def test_a_review_goes_on_without_the_looker_and_says_so(tmp_path: Path, db_sess
     )  # fmt: skip
     assert asked == ["b"]  # the next round would have failed the same way
     assert res.not_looked[0] == "The second model could not look at r1: out of allowance"
+    assert not any("could not look" in n for n in res.notes)  # a note counts against the round
 
 
 def test_complete_wants_the_doubts_settled_and_reports_the_real_ones(tmp_path: Path, db_session: Session) -> None:
