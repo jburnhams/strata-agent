@@ -322,6 +322,8 @@ def review_pr(
         existing.detail = f"replaced; head {existing.head_sha}"  # the key below is renamed to free the unique slot
         existing.head_sha = f"{existing.head_sha[:30]}~{existing.id:09d}"[:40]
         s.commit()
+        # At once: a GitHub call below may raise, and nothing else would find the replaced row's parked runs until the next review.
+        _drop_superseded_parked(s, rt, repo, number)
 
     # A head taken again (`--force`, `@bot re-review`) was reviewed before: that review is the prior session, and what is asked is a second look.
     retrigger = existing is not None and asked_again
@@ -1364,7 +1366,14 @@ def _abandon_parked(s: Session, rt: ReviewRuntime, row: PrReview, what: str) -> 
             details_base=rt.details_url,
         )
         note.start()
-        note.finish(row.status, row.detail, row.findings_total, row.findings_posted, _usage(s, row))
+        note.finish(
+            row.status,
+            row.detail,
+            row.findings_total,
+            row.findings_posted,
+            _usage(s, row),
+            details_url=_details_url(s, rt, row),
+        )
 
 
 def _drop_superseded_parked(s: Session, rt: ReviewRuntime, repo: str, number: int) -> None:

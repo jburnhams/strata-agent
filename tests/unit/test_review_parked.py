@@ -1,6 +1,7 @@
 """A review whose stage run finds no plan allowance gives its queue slot back and is carried on later (run-spec §3f)."""
 
 import datetime
+import json
 from pathlib import Path
 
 from sqlalchemy import select
@@ -8,7 +9,7 @@ from sqlalchemy.orm import Session
 from strata_python.http_server import ScriptedServer
 
 from strataagent import llm, store, worker
-from strataagent.models import AgentRun, PrReview, PrReviewQueue
+from strataagent.models import AgentRun, PrReview, PrReviewQueue, RdReviewRun
 from strataagent.review import dispatcher, queue
 from strataagent.tools import ToolGroup
 from tests.unit.test_engine import FakeLlm
@@ -116,6 +117,8 @@ def test_a_review_run_by_hand_that_supersedes_a_parked_one_ends_its_runs(
     remote = make_remote(tmp_path)
     script_pr(http_server, remote)
     rt = runtime(http_server, remote, tmp_path)
+    rt.log_review_data = True
+    http_server.route("POST", "/graphql", {"data": {"repository": None}})  # no features to collect here
     queue.enqueue(db_session, REPO, 7)
     dispatcher.work(db_session, rt, llm_client=Spent(read_then_complete([])), worker="w1")
     old = db_session.scalars(select(PrReview)).one()
@@ -124,6 +127,8 @@ def test_a_review_run_by_hand_that_supersedes_a_parked_one_ends_its_runs(
 
     db_session.refresh(old)
     assert old.status == "replaced"
+    record = db_session.scalars(select(RdReviewRun).where(RdReviewRun.pr_review_id == old.id)).one()
+    assert json.loads(record.config_json)["settled"] is True
     first = db_session.scalars(select(AgentRun).order_by(AgentRun.id).limit(1)).one()
     assert first.status == "failed"
     assert dispatcher.parked_review(db_session, REPO, 7) is None
