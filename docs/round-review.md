@@ -23,7 +23,7 @@ Output: `<kind>.json` (summary and findings) and `<kind>.md` per kind, and the f
 | `Listen` (only with `--audio`) | what a speech model (strata-models `transcribe`) hears in the clip of each line said before any answer, or one line; a clip that does not say its line shows |
 | `Attempt` | answer a round (a tile id, or place id to piece ids) and be told right or wrong and what that tap says. The first attempt is kept as evidence |
 | `ShowKey` | only after an attempt: the keyed answer, every tile's feedback and the generator that made each wrong tile |
-| `Solve` | a **different** model solves the round blind from the text as a learner at the step might (strata-models `text` role with a schema): its answer, whether it was sure, what else seemed right, whether it agrees with the key. A disagreement or an unsure solver marks an ambiguous round |
+| `Solve` | a **different** model solves the round blind from the screenshot and the text as a learner at the step might (strata-models `text` role with a schema): its answer, whether it was sure, what else seemed right, whether it agrees with the key. A disagreement or an unsure solver marks an ambiguous round |
 | `Complete` | ends with the summary and findings |
 
 ## The gate
@@ -78,7 +78,7 @@ strata-agent round-review --made [--flashtap-url URL] [--limit N] [--budget 5.0]
 
 ## Not built
 
-- No calibration: how many of a person's own findings it finds, and its false alarms, are unmeasured (a set of kinds with known faults would do, as ReviewBench does for code).
+- Calibration on more than one day of play: the case set ("Cases" below) is small, and its good rounds are ones nobody complained of.
 - Posting findings into Flashtap's kinds review screen: findings are files and `round_triage_verdicts` rows for now.
 
 ## Audio is opt-in, and notes at every level
@@ -95,4 +95,25 @@ A fault in a round is often a fault in the word list (a picture that is not the 
 
 **Negative questions.** A step that asks for the one that is not, is different or is wrong is named in `negative_steps` when the review completes (a field it must give, `[]` when there is none). Two rules go with it, and the gate refuses a review that names a step and leaves its break out (`findings.negative_gate`): a first step never asks one (a major in `level`; not for a `held_out` kind, which has no first step to speak of), and an odd one out needs at least three things (a major in `ambiguous`). Flashtap keeps the marked steps with the review, and its night job makes few of them (its `docs/night-job.md`). The writers are told the same rules and to set `extensions.negative` (`tap_only.NEGATIVE`).
 
+**Level.** A reviewer that reads and counts without effort does not notice that a learner cannot, and rounds far too hard for a first meeting passed (2027-01-01). Two things answer that:
+
+- `roundreview/demand.py` counts from the kit, with no model, and adds a major `level` finding for what is plainly too much: a first step that wants more than 4 answers in a round (a second step sampled alone, more than 6), or numbers past its band (10 up to L0.4, 20 up to L1.1); a step that wants more than 3 answers more than the one before, or 2 more with numbers more than doubled; and things drawn the same that only a printed name tells apart (below L1.3, unless the skill is reading). The most of any round counts, not the usual. The limit of 4 is what Flashtap's built-in kinds keep at their first steps. The reviewer is told what was counted, and cannot argue it away.
+- `level_check`: the reviewer answers for every step what a learner does in one round, which printed words must be read that nobody says, and whether a learner who can only do the step before would manage. A "no", or words to read, without a major finding in `level` or `aids` is refused. Too hard is never minor.
+
+The reviewer is told the school year a kind is for, from its band (`school_years.py`: `L0.3` is Reception, `L1.1` Year 1), and `year_check` asks whether the round is an age-appropriate way to test that skill (the owner, 2027-01-01): first how a teacher of that year would check it, then whether the round is like that, then what to ask instead. "No" must come with a major finding in `level`, `skill` or `aids`. For the first step it also says the smallest, easiest possible way to introduce the topic to a child, and whether step 0 is that. The curriculum is taken as right and the round as what to change. The years say who a round is written for; what a learner gets next still comes only from what they have shown.
+
+A picture is judged by what it shows, not by the word it is for (the owner, 2027-01-01: asked for "dog", the picture for "dig" was a dog digging). `picture_check` lists every word a learner might say on seeing each picture, and `roundreview/pictures.py` compares them with the word asked for: a wrong tile that also shows it is a major `ambiguous` finding. It is only as good as what the reviewer says it sees, and on the first trial it named each picture by the word it was for.
+
+So another model looks first (`roundreview/looking.py`, the solver's model, one call for each of at most 6 boards, the steps in turn). It is shown the board, and the board after the browser played it, and told only what the board asks: no words of tiles, no skill, no key. Code takes two things from its answer as major findings: more than one drawing of the word asked for (`ambiguous`), and one thing of a row left alone on a second line (`visual`). What else it doubts (a thing that does not look like what the words call it, a printed number that could be taken for something else, drawings over each other) is listed in the reviewer's first message, and `look_check` must settle each one from the board: a doubt that holds becomes a `visual` finding, major if a learner would be misled or stopped and minor if they would manage. If that model cannot be reached the review goes on without it, and the result's `notes` say so.
+
+How a learner answers climbs with the steps (the owner, 2027-01-01): multiple choice first, then a single entry, several entries only on later steps, and everything with a mouse alone. `level_check` names it for each step, and the same rules are counted from the boxes and on-screen keys the browser saw (`board` in the kit's `render-report.json`; a kit without it is judged by the reviewer alone). A kind whose dossier says it `follows` a multiple-choice kind of the same skill may start with an entry.
+
+It does not know the learner: a round that is right for its skill and given too early (bridge or bride, for a learner on first letters) is Flashtap's choosing rule to stop.
+
 **What is not a fault.** The prompt also names what reviews of the early English drafts reported wrongly (2026-12-24 to 31): the notation for recorded sounds (`/m.ʌ.d@60/`), a held-out form taken for a level fault, and a lean read from a few seeds.
+
+## Cases: rounds known to be broken
+
+`strata-agent round-review cases FOLDER` scores the reviewer on rounds a learner found broken after a review had passed them, and on good rounds as controls. `FOLDER/cases.json` is `{"cases": [{"id", "kit": "<folder>", "must_find": [{"fault", "categories", "words", "seen_in"}]}]}`; a case with an empty `must_find` is a control, where any major finding is a false alarm. The first set (2027-01-01: nine broken rounds, seven nobody complained of) is in the private learning-research, `evals/round-review/`: keep sets there, not in a public repository. A fault is found when a major or blocker finding is in one of its `categories` and says one of its `words` (if it has any). What the browser's own check found (`render-report.json`) counts too, as it does on the nightly path. `--note`, `--note-file` and `--audio` apply as to any review. `--counted-only` scores what code finds alone, with no model and no cost; names after the folder run only those cases.
+
+When a round is reported, freeze it before it is fixed: `flashtap kinds kit --template ID@VERSION --rounds step:seed`, then `web/scripts/review-shots.mjs`, from the Flashtap it was played on, because the board changes as well as the template. Keep the voice clips out, and check that the kit names no learner. The prompt's examples are never taken from the cases, or the score would only show that it read them. Run the cases after any change to the prompt or the rules, and compare with the last run: it is a small set, and a case's wording can be met by chance, so read the findings of a case that changed.

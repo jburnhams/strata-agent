@@ -112,13 +112,14 @@ def render_findings(issues: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]
     """The screenshot checks' issues in the shape of a finding, so Flashtap weighs them with the reviewer's."""
     out: list[dict[str, Any]] = []
     for ri in issues:
+        said = str(ri.get("message") or "")
         out.append(
             {
                 "round": str(ri.get("round") or "kind"),
                 "severity": "minor" if str(ri.get("severity") or "error") == "warning" else "major",
                 "category": "visual",
                 "title": f"Render check: {ri.get('code') or 'RENDER_ISSUE'}",
-                "body": str(ri.get("message") or ""),
+                "body": said if len(said) >= 10 else f"The browser's check of the board said: {said or 'nothing more'}",
                 "evidence": "review-shots.mjs render check",
             }
         )
