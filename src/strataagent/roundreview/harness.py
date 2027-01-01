@@ -141,7 +141,8 @@ How to work:
      few (about six at most), that is read out or says itself on mouse over is said: it is no finding of any severity that it
      has no picture or that the learner cannot read. ShowRound says which rounds do this. Tiles of long sentences, or too many
      to hold in mind, can still be too hard. Names that tell apart things drawn the
-     same are such words, even when the question says two of them aloud. What the skill itself names is never such a word or a
+     same are such words unless
+     each says itself: that the question says two of them aloud is not enough. What the skill itself names is never such a word or a
      barrier: reading the value on a coin is the skill where coins are to be told apart or paid with.
    - Compare it with the step before. One thing gets harder at a time: more things, or larger numbers, or an aid taken away. Two at
      once, or about twice as much of one, is too big a jump and a major finding in `level`.
