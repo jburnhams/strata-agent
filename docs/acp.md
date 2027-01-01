@@ -11,6 +11,7 @@ stories, diagrams. Embeddings and other non-chat calls stay on strata-models.
 | `llm_backend` | `strata-models` or `acp` | `strata-models` |
 | `review_llm_backend` | the same, for `strata-agent review` alone (poll, run, @mentions, follow-ups); empty follows `llm_backend` | empty |
 | `acp_models` | `requested=agent-model` pairs; `*` is every other id; the value `strata-models` keeps an id there | `*=google-ai-plan/gemini-helium` |
+| `acp_list_prices` | `agent-model=price-name` pairs for list cost (below); a model not named is priced under its own name | Claude and Gemini 4 names |
 | `acp_command` | OpenCode's executable | `opencode` |
 | `acp_agy_command` | Antigravity's executable | `agy` |
 
@@ -57,7 +58,7 @@ The tools a run repeats also take a list (`tools.with_many`):
 Kept per turn: response text, tool calls and arguments, tool results, stop reason, model, input, output and cache-read tokens
 (read from the agent's server once the step is over; reasoning tokens are counted as output).
 
-Not available: money cost or list price (a plan bills none, so `max_cost_usd` never stops a run), `max_tokens`, temperature, a forced
+Not available: money cost (a plan bills none, so `max_cost_usd` never stops a run; see "List cost and limits"), `max_tokens`, temperature, a forced
 `tool_choice`, batch priority (`normal` and `low` turns are taken at once), and a group's model preference.
 
 ## When the allowance is spent
@@ -84,8 +85,20 @@ waiting on a tool result holds no place, so an author waiting on its own review 
 
 ## What is recorded
 
-Money is always zero: a plan bills nothing. Each turn's `llm_response` event holds the model, the reasoning effort the agent
+Money charged is always zero: a plan bills nothing (the list cost is below). Each turn's `llm_response` event holds the model, the reasoning effort the agent
 was set to, and its tokens: in, out, cache read and write, the thinking part of the output, and how many model requests they cover.
+
+## List cost and limits
+
+A plan bills nothing, so each model request is also recorded at its **list cost** (agent-design `spec/keel/run-spec.md`
+§3f): strata-models `POST /api/list-cost` prices the tokens from its own tables, under the name `acp_list_prices` gives the
+agent's model. The run page shows it as "List cost (calculated)". It is for comparison only, and no budget reads it. A request
+that nothing prices (no price for the model, or a strata-models without the endpoint) is counted and shown as unpriced, never
+as $0. An agent that reports usage as it goes may fold several requests into one report, which then meets a long-context
+rate as one request.
+
+Money cannot stop such a run, so publish rule R23 asks for a turn limit and a token or time limit. Every run here has both
+`max_turns` and `max_tokens_in` (`RunBudgets` defaults them; `max_seconds` is optional), so none can be admitted without.
 
 ## Choosing an agent for one job
 

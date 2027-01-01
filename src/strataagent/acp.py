@@ -55,6 +55,10 @@ BUSY_S = 5.0  # between looks for a free place (`acp_concurrency`)
 DEFAULT_EFFORT = "low"
 
 
+# What `agent-model`'s requests would cost at list price (one `LlmUsage` per request), None when nothing prices it.
+Pricer = Callable[[str, list[llm.LlmUsage]], float | None]
+
+
 def as_usage(steps: list[Usage]) -> llm.LlmUsage:
     """OpenCode counts cached and reasoning tokens apart; ours are inside `tokens_in` and `tokens_out`. A plan bills no money."""
     total = llm.LlmUsage()
@@ -229,6 +233,7 @@ class _Process:
         parallel: list[str] | None = None,
     ) -> None:
         self.agent = agent
+        self.model = model  # the agent's own name for it
         self.parallel = frozenset(parallel or ())
         self.events: queue.Queue[tuple[str, Any]] = queue.Queue()
         self.text: list[str] = []
@@ -448,7 +453,9 @@ class AcpClient:
         gate: Gate | None = None,
         places: Places | None = None,
         odds: Callable[[Sequence[Arm]], list[float]] | None = None,
+        pricer: Pricer | None = None,
     ) -> None:
+        self.pricer = pricer
         self.odds = odds
         self.models = dict(models)
         self.groups = dict(groups or {})
@@ -776,9 +783,19 @@ class AcpClient:
             if agent.agent.reports_usage or len(steps) > agent.steps_read or time.monotonic() > deadline:
                 end = min(agent.steps_read + 1, len(steps)) if one else len(steps)
                 new, agent.steps_read = steps[agent.steps_read : end], max(agent.steps_read, end)
-                return as_usage(new)
+                return self._priced(agent.model, new)
             time.sleep(wait)  # each look is a process: back off
             wait = min(wait * 2, 4.0)
+
+    def _priced(self, model: str, steps: list[Usage]) -> llm.LlmUsage:
+        """`steps` summed, with their list cost: a plan bills nothing, and comparing it with the gateway needs what it would have."""
+        usage = as_usage(steps)
+        if not steps:
+            return usage
+        usage.list_cost_usd = self.pricer(model, [as_usage([s]) for s in steps]) if self.pricer else None
+        if usage.list_cost_usd is None:
+            usage.unpriced_steps = usage.model_steps
+        return usage
 
     def settle(self, run_id: int, messages: list[dict[str, Any]], *, over: bool) -> llm.LlmUsage | None:
         """Hand the last turn's tool results to the agent and return that step's usage. `over`: no further turn is wanted, so the

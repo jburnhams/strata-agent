@@ -26,6 +26,7 @@ def make_client(*args: Any, backend: str | None = None, **kwargs: Any) -> llm.Ll
         places=Places(settings.acp_concurrency()),
         timeout=timeout,
         odds=Odds(db.session),
+        pricer=lambda model, steps: direct.list_cost(settings.acp_list_price_name(model), steps),
     )
 
 

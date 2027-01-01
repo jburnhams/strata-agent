@@ -2916,6 +2916,11 @@ export interface components {
             digest: components["schemas"]["RunDigest"] | null;
             /** Id */
             id: number;
+            /**
+             * List Cost Usd
+             * @default 0
+             */
+            list_cost_usd: number;
             /** Model */
             model: string;
             observation: components["schemas"]["Observation"] | null;
@@ -2957,6 +2962,11 @@ export interface components {
             tokens_out: number;
             /** Turns */
             turns: number;
+            /**
+             * Unpriced Requests
+             * @default 0
+             */
+            unpriced_requests: number;
             /**
              * Updated
              * Format: date-time
@@ -3009,6 +3019,11 @@ export interface components {
             digest: components["schemas"]["RunDigest"] | null;
             /** Id */
             id: number;
+            /**
+             * List Cost Usd
+             * @default 0
+             */
+            list_cost_usd: number;
             /** Model */
             model: string;
             /** Outcome */
@@ -3049,6 +3064,11 @@ export interface components {
             tokens_out: number;
             /** Turns */
             turns: number;
+            /**
+             * Unpriced Requests
+             * @default 0
+             */
+            unpriced_requests: number;
             /**
              * Updated
              * Format: date-time
@@ -3304,6 +3324,8 @@ export interface components {
             acp_concurrency: string;
             /** Acp Groups */
             acp_groups: string;
+            /** Acp List Prices */
+            acp_list_prices: string;
             /** Acp Models */
             acp_models: string;
             /** Acp Reserve Percent */

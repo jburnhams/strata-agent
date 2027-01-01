@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vite-plus/test'
 import { statusTone, templateNameProblem } from '../../src/api'
 import { initialRuns, systemStatus } from '../../src/mocks/fixtures'
+import { describeListCost } from '../../src/screens/RunDetailScreen'
 import { describeRuns } from '../../src/screens/RunsScreen'
 import { describeDisk, homeDisk, ofSize } from '../../src/screens/SystemScreen'
 
@@ -43,5 +44,13 @@ describe('system disk helpers', () => {
     }
     expect(describeDisk(filling, true)).toMatch(/Nothing needs doing yet/)
     expect(describeDisk(filling, false)).toMatch(/When last read/)
+  })
+})
+
+describe('describeListCost', () => {
+  it('says which requests had no price rather than showing them as free', () => {
+    expect(describeListCost({ list_cost_usd: 0.05, unpriced_requests: 0 })).toContain('0.0500')
+    expect(describeListCost({ list_cost_usd: 0, unpriced_requests: 1 })).toBe('1 unpriced request')
+    expect(describeListCost({ list_cost_usd: 0.05, unpriced_requests: 2 })).toMatch(/0\.0500 \+ 2 unpriced requests/)
   })
 })

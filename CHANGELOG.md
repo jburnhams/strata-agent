@@ -2,6 +2,18 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2027-01-01: a run over ACP shows a list cost
+
+Asked: plan item 1.4 (agent-design `spec/keel/run-spec.md` §3f). Needs strata-models with `POST /api/list-cost`
+(strata-models #432); until that is deployed the requests show as unpriced.
+
+- `acp.py`, `clients.py`, `llm.py`: each model request an agent serves is priced through strata-models, and one with no price is counted.
+- `settings.py`: **new** `acp_list_prices`, the price name for an agent's model.
+- `engine.py`: a run's view carries `list_cost_usd` and `unpriced_requests`.
+- `web/`: the run page shows "List cost (calculated)"; API types, mocks and tests with it.
+- `docs/acp.md`: **new** "List cost and limits": also why R23 holds at admission (`max_turns` and `max_tokens_in` always exist).
+- `tests/unit/test_acp.py`: pricing per request, the endpoint call, and a run over ACP stopping at its token limit with a list cost.
+
 ## 2027-01-01: the round review catches rounds that are too hard for the learner who meets them
 
 Asked (the owner, 2027-01-01): "Look at how to improve review to pick up issues I raised": eight numbers to 50 to sort, "how many are between Hal and Ann?" with no voice, and bridge or bride, each met far too early. All had been reviewed that morning. The reviews had seen that names must be read and that a step went past its skill's numbers, and called both minor, which withdraws nothing; nothing asked them how much a round holds.

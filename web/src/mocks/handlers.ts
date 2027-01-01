@@ -459,6 +459,8 @@ export const handlers = [
       cache_read: 0,
       cache_write: 0,
       cost_usd: 0,
+      list_cost_usd: 0,
+      unpriced_requests: 0,
       thinking_returned: 0,
       thinking_sent: 0,
       outcome: null,
@@ -539,6 +541,8 @@ export const handlers = [
           status: 'running',
           turns: 0,
           cost_usd: 0,
+          list_cost_usd: 0,
+          unpriced_requests: 0,
           outcome: null,
         }
         mock.runs = [...mock.runs, child]
