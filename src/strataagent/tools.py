@@ -67,6 +67,10 @@ class ToolContext:
     # The turn offers only ending tools (the last one): a tool must not send the model off to read or look. Passed in because
     # the run's stored state is written only when the step ends.
     endings_only: bool = False
+    # Nothing is waiting on this run, so a tool that drives a sub-agent may let it go back to `queued` for want of plan
+    # allowance and return `pending_child`; the call is then made again, with `resume_child`, when the child is due.
+    may_defer: bool = False
+    resume_child: int | None = None
 
 
 @dataclass
@@ -82,6 +86,8 @@ class ToolResult:
     audio_refs: list[str] = field(default_factory=_empty_strs)
     is_error: bool = False
     pending_mcp: PendingMcpTask | None = None
+    # The sub-agent this call waits for (run id): the engine parks the run and repeats the call later.
+    pending_child: int | None = None
     outcome: Literal["unknown"] | None = None
     # An MCP tool asked for input that no one gave, so strata-python cancelled the call (see `mcp_client`). The
     # run detail shows this as a cancelled request, not a plain failure, because the call may have done part of its work.
