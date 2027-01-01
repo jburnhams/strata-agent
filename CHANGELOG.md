@@ -10,6 +10,14 @@ wrong tile rightly shows another.
 - `roundreview/harness.py`: the count is compared with the number that drawing is meant to show.
 - `tests/unit/test_round_review.py`: the rule's wording, which had no test.
 
+## 2027-01-01: a word picked out by a few letters is a fault of the wrong tiles, not of the spoken names
+
+Reviewing "Read a long word" again, the reviewer no longer said that a picture's name gave the answer away, but asked for silent
+pictures all the same, because a learner might know the word from part of its spelling. Silent pictures change nothing there.
+
+- `src/strataagent/roundreview/harness.py`: such a finding names the wrong tiles that one letter rules out, and asks for closer ones.
+- `tests/unit/test_round_review.py`, `docs/round-review.md`: to match.
+
 ## 2027-01-01: a story round is reviewed with the story it was made from
 
 A review of a story or lesson template ended with no screenshots: "Pinned overlay ... missing from template_overlay_versions".
