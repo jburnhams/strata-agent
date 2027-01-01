@@ -51,6 +51,11 @@ def test_sorting_six_numbers_then_eight_to_fifty_is_too_much_at_both_steps() -> 
     assert "leave these out of yours" in told
 
 
+def test_a_second_step_sampled_alone_is_held_to_its_own_limit() -> None:
+    assert _titles(_kit([_sort(1, 15, 22, 33, 32, 50, 16, 7, 38)])) == ["kind: Step 1 asks for too many answers"]
+    assert _titles(_kit([_sort(1, 15, 22, 33)])) == []
+
+
 def test_one_single_digit_number_then_a_few_is_a_fair_start() -> None:
     kit = _kit([_sort(0, 7), _sort(1, 4, 9), _sort(2, 3, 6, 11, 14)])
     assert _titles(kit) == []

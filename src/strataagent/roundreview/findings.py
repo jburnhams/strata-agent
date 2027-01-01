@@ -57,6 +57,8 @@ class RoundReport(ApiModel):
     findings: list[Finding] = Field(default_factory=lambda: cast(list[Finding], []))
     negative_steps: list[int] | None = None  # the steps that ask a negative question; None: a review that did not say
     level_check: list["StepLevel"] = Field(default_factory=lambda: cast(list[StepLevel], []))
+    year_check: "YearCheck | None" = None
+    picture_check: dict[str, list[str]] = Field(default_factory=dict[str, list[str]])  # each picture, and what it shows
 
 
 class StepLevel(ApiModel):
@@ -106,6 +108,88 @@ LEVEL_SCHEMA: dict[str, Any] = {
         "required": ["step", "does", "answers_by", "must_read", "manages", "why"],
     },
 }
+
+
+class YearCheck(ApiModel):
+    """Whether the round is how a learner of its school year would be asked its skill."""
+
+    in_class: str = Field(min_length=10)
+    fits: bool
+    unfit_steps: list[int] = Field(default_factory=list[int])
+    why: str = Field(min_length=10)
+    instead: str = ""
+    smallest_start: str = ""
+    starts_there: bool | None = (
+        None  # None: not asked, as a second form or a kind that follows another has no first meeting
+    )
+
+
+YEAR_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "description": "Whether this round is a fitting way to test this skill with a learner of the school year it is FOR.",
+    "properties": {
+        "in_class": {
+            "type": "string",
+            "description": "Said before judging the round: how a good teacher of that year checks this skill, with what things, numbers and words.",
+        },
+        "fits": {"type": "boolean", "description": "Whether every step asks the skill in a way that suits that year."},
+        "unfit_steps": {"type": "array", "items": {"type": "integer"}, "description": "The steps that do not."},
+        "why": {
+            "type": "string",
+            "description": "Where the round is like that, and where it asks for more or for something else.",
+        },
+        "instead": {
+            "type": "string",
+            "description": "When it does not fit: the round that would test the same skill at that year.",
+        },
+        "smallest_start": {
+            "type": "string",
+            "description": "The smallest, easiest possible way to introduce this topic to a child: one thing to look at, one tap.",
+        },
+        "starts_there": {"type": "boolean", "description": "Whether step 0 is that, or as small."},
+    },
+    "required": ["in_class", "fits", "why", "smallest_start", "starts_there"],
+}
+
+
+def parse_year(raw: object) -> tuple[YearCheck | None, list[str]]:
+    if not isinstance(raw, dict):
+        return None, ["`year_check` is required: whether the round suits a learner of the school year it is for."]
+    try:
+        return YearCheck.model_validate(raw), []
+    except ValidationError as e:
+        return None, [f"year_check: {w}" for w in wrongs(e)]
+
+
+def year_gate(args: dict[str, Any], *, starts: bool = True, counted: list[Finding] | None = None) -> list[str]:
+    """What stops a review that says a round does not suit its school year, or does not start small enough, and reports
+    nothing that would hold it back. `starts`: step 0 is where a learner meets the skill."""
+    said, problems = parse_year(args.get("year_check"))
+    if said is None:
+        return problems
+    reported = [*parse(args.get("findings"))[0], *(counted or [])]
+    held = {f.category for f in reported if f.severity in ("blocker", "major")}
+    if not said.fits or said.unfit_steps:
+        if not said.instead.strip():
+            problems.append(
+                "`year_check` says the round does not fit: say in `instead` what would test the skill at that year."
+            )
+        if not held & {"level", "skill", "aids"}:
+            problems.append(
+                "You say the round does not suit the school year it is for: report it as a major finding in `level` (too much "
+                "for that year) or `skill` (not a way to test the skill)."
+            )
+    if starts:
+        if not said.smallest_start.strip() or said.starts_there is None:
+            problems.append(
+                "`year_check` needs `smallest_start`, the smallest and easiest possible way to introduce this topic to a child, "
+                "and `starts_there`, whether step 0 is that."
+            )
+        elif not said.starts_there and not held & {"level", "aids"}:
+            problems.append(
+                "You say step 0 is not the smallest way to introduce the topic: report it as a major finding in `level`."
+            )
+    return problems
 
 
 NEGATIVE_TILES = 3  # an odd-one-out of two things has two right answers
@@ -202,6 +286,11 @@ def negative_gate(args: dict[str, Any], *, tiles: Mapping[int, int], held_out: b
     return problems
 
 
+def wrongs(e: ValidationError) -> list[str]:
+    """Every field an entry has wrong: told one at a time, a reviewer was refused nine times before it ended."""
+    return [f"{'.'.join(str(p) for p in x['loc'])}: {x['msg']}" for x in e.errors()]
+
+
 def parse_level(raw: object) -> tuple[list[StepLevel], list[str]]:
     """What a review says of each step, and what is wrong with how it says it."""
     if not isinstance(raw, list):
@@ -214,8 +303,7 @@ def parse_level(raw: object) -> tuple[list[StepLevel], list[str]]:
         try:
             out.append(StepLevel.model_validate(item))
         except ValidationError as e:
-            first = e.errors()[0]
-            problems.append(f"level_check {n}: {'.'.join(str(p) for p in first['loc'])}: {first['msg']}")
+            problems += [f"level_check {n}: {w}" for w in wrongs(e)]
     return out, problems
 
 

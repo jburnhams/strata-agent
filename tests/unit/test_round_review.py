@@ -972,3 +972,31 @@ def test_what_code_counted_is_in_a_review_that_found_nothing(
     assert sess.done is not None
     assert [f.title for f in sess.done.findings] == ["Only printed names tell the things apart"]
     assert sess.done.level_check[0].manages
+
+
+def test_the_first_refusal_lays_out_everything_a_review_must_send(
+    kit_dir: Path, db_session: Session, tmp_path: Path
+) -> None:
+    sess = _session(kit_dir, audio=False)
+    first = _run(sess, "Complete", db_session, tmp_path, status="done", summary="Fine.").text
+    want = json.loads(first.split("(add your findings): ", 1)[1])
+    assert [c["criterion"] for c in want["criteria"]] == list(harness.CRITERIA)
+    assert [x["step"] for x in want["level_check"]] == [0, 1]
+    assert "picture_check" not in want  # its tiles are numbers
+    again = _run(sess, "Complete", db_session, tmp_path, status="done", summary="Fine.").text
+    assert "add your findings" not in again
+
+
+def test_the_board_after_a_browser_played_it_can_be_seen_and_does_not_stand_for_the_first_look(
+    kit_dir: Path, db_session: Session, tmp_path: Path
+) -> None:
+    rid = "counting-L0-s11"
+    sess = _session(kit_dir, audio=False)
+    assert "Played in a browser" not in _run(sess, "ShowRound", db_session, tmp_path, round=rid).text
+    assert "no picture" in _run(sess, "Screenshot", db_session, tmp_path, round=rid, played=True).text
+    (kit_dir / "shots" / "after.png").write_bytes(PNG)
+    report = {"rounds": [{"id": rid, "played": {"pressed": ["A", "B", "Check"], "shot": "shots/after.png"}}]}
+    (kit_dir / "render-report.json").write_text(json.dumps(report), encoding="utf-8")
+    assert "Pressed: A | B | Check." in _run(sess, "ShowRound", db_session, tmp_path, round=rid).text
+    assert "after it was played" in _run(sess, "Screenshot", db_session, tmp_path, round=rid, played=True).text
+    assert rid not in sess.seen

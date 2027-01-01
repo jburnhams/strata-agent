@@ -78,7 +78,7 @@ strata-agent round-review --made [--flashtap-url URL] [--limit N] [--budget 5.0]
 
 ## Not built
 
-- No calibration: how many of a person's own findings it finds, and its false alarms, are unmeasured (a set of kinds with known faults would do, as ReviewBench does for code).
+- Calibration on more than one day of play: the case set ("Cases" below) is small, and its good rounds are ones nobody complained of.
 - Posting findings into Flashtap's kinds review screen: findings are files and `round_triage_verdicts` rows for now.
 
 ## Audio is opt-in, and notes at every level
@@ -97,11 +97,21 @@ A fault in a round is often a fault in the word list (a picture that is not the 
 
 **Level.** A reviewer that reads and counts without effort does not notice that a learner cannot, and rounds far too hard for a first meeting passed (2027-01-01). Two things answer that:
 
-- `roundreview/demand.py` counts from the kit, with no model, and adds a major `level` finding for what is plainly too much: a first step that wants more than 4 answers in a round, or numbers past its band (10 up to L0.4, 20 up to L1.1); a step that wants more than 3 answers more than the one before, or 2 more with numbers more than doubled; and things drawn the same that only a printed name tells apart (below L1.3, unless the skill is reading). The limit of 4 is what Flashtap's built-in kinds keep at their first steps. The reviewer is told what was counted, and cannot argue it away.
+- `roundreview/demand.py` counts from the kit, with no model, and adds a major `level` finding for what is plainly too much: a first step that wants more than 4 answers in a round (a second step sampled alone, more than 6), or numbers past its band (10 up to L0.4, 20 up to L1.1); a step that wants more than 3 answers more than the one before, or 2 more with numbers more than doubled; and things drawn the same that only a printed name tells apart (below L1.3, unless the skill is reading). The limit of 4 is what Flashtap's built-in kinds keep at their first steps. The reviewer is told what was counted, and cannot argue it away.
 - `level_check`: the reviewer answers for every step what a learner does in one round, which printed words must be read that nobody says, and whether a learner who can only do the step before would manage. A "no", or words to read, without a major finding in `level` or `aids` is refused. Too hard is never minor.
+
+The reviewer is told the school year a kind is for, from its band (`school_years.py`: `L0.3` is Reception, `L1.1` Year 1), and `year_check` asks whether the round is an age-appropriate way to test that skill (the owner, 2027-01-01): first how a teacher of that year would check it, then whether the round is like that, then what to ask instead. "No" must come with a major finding in `level`, `skill` or `aids`. For the first step it also says the smallest, easiest possible way to introduce the topic to a child, and whether step 0 is that. The curriculum is taken as right and the round as what to change. The years say who a round is written for; what a learner gets next still comes only from what they have shown.
+
+A picture is judged by what it shows, not by the word it is for (the owner, 2027-01-01: asked for "dog", the picture for "dig" was a dog digging). `picture_check` lists every word a learner might say on seeing each picture, and `roundreview/pictures.py` compares them with the word asked for: a wrong tile that also shows it is a major `ambiguous` finding. It is only as good as what the reviewer says it sees.
 
 How a learner answers climbs with the steps (the owner, 2027-01-01): multiple choice first, then a single entry, several entries only on later steps, and everything with a mouse alone. `level_check` names it for each step, and the same rules are counted from the boxes and on-screen keys the browser saw (`board` in the kit's `render-report.json`; a kit without it is judged by the reviewer alone). A kind whose dossier says it `follows` a multiple-choice kind of the same skill may start with an entry.
 
 It does not know the learner: a round that is right for its skill and given too early (bridge or bride, for a learner on first letters) is Flashtap's choosing rule to stop.
 
 **What is not a fault.** The prompt also names what reviews of the early English drafts reported wrongly (2026-12-24 to 31): the notation for recorded sounds (`/m.ʌ.d@60/`), a held-out form taken for a level fault, and a lean read from a few seeds.
+
+## Cases: rounds known to be broken
+
+`strata-agent round-review cases FOLDER` scores the reviewer on rounds a learner found broken after a review had passed them, and on good rounds as controls. `FOLDER/cases.json` is `{"cases": [{"id", "kit": "<folder>", "must_find": [{"fault", "categories", "words", "seen_in"}]}]}`; a case with an empty `must_find` is a control, where any major finding is a false alarm. The first set (2027-01-01: nine broken rounds, seven nobody complained of) is in the private learning-research, `evals/round-review/`: keep sets there, not in a public repository. A fault is found when a major or blocker finding is in one of its `categories` and says one of its `words` (if it has any). `--counted-only` scores what code finds alone, with no model and no cost; names after the folder run only those cases.
+
+When a round is reported, freeze it before it is fixed: `flashtap kinds kit --template ID@VERSION --rounds step:seed`, then `web/scripts/review-shots.mjs`, from the Flashtap it was played on, because the board changes as well as the template. Keep the voice clips out, and check that the kit names no learner. Run the cases after any change to the prompt or the rules, and compare with the last run: it is a small set, and a case's wording can be met by chance, so read the findings of a case that changed.

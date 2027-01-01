@@ -3,6 +3,8 @@
 Flashtap states the same rule in its AGENTS.md and refuses the known breaks itself (`NOT_TAP_ONLY`).
 """
 
+from strataagent import school_years
+
 TAP_ONLY = """Flashtap is tap only. A round asks a learner to show or learn knowledge and intelligence by tapping, picking and simple
 placing. It never needs exact timing (tapping to a beat), drawing, tracing or colouring by hand, a ruler or cutting tool, precise
 dragging or other dexterity, or speaking. Typing is fine while nothing times it, as long as the board
@@ -18,7 +20,8 @@ NEGATIVE = (
 
 # How a kind grows (the owner, 2027-01-01, after rounds that opened with eight numbers to sort or empty boxes to type in).
 LADDER = (
-    "How a learner answers climbs too. The first step is multiple choice: one tap on one of a few things. A single entry (one number "
+    "The first step is the smallest, easiest possible way to introduce the topic to a child: write that one first, and the harder "
+    "steps from it. How a learner answers climbs too. The first step is multiple choice: one tap on one of a few things. A single entry (one number "
     "or word put in) comes after it, and several entries in one round only on later steps. Each step makes one thing harder: more "
     "things, larger numbers, or an aid taken away, never two at once. A first step asks for one decision, or very few, with single "
     "digits and things a learner tells apart without reading. Whatever must be read and is not the skill is said aloud or shown by a "
@@ -28,5 +31,5 @@ LADDER = (
 
 WRITER = (
     f"{TAP_ONLY} Never write a round that needs one of the ruled-out things (untimed typing is not one): if the brief asks for it, call `Complete` with status "
-    f"'blocked' and say so.\n\n{NEGATIVE}\n\n{LADDER}"
+    f"'blocked' and say so.\n\n{NEGATIVE}\n\n{LADDER}\n\n{school_years.WRITERS}"
 )

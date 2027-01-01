@@ -7,7 +7,6 @@ its own and a model that reads everything does not notice that a learner cannot,
 reviewer, and reported as major findings whether or not the reviewer agrees. The rules are deliberately few and only for
 what is plainly too much: the rest is the reviewer's, who must answer for each step (`findings.level_gate`)."""
 
-import json
 import re
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
@@ -15,9 +14,12 @@ from statistics import median
 from typing import Any, cast
 
 from strataagent.roundreview import findings as fnd
-from strataagent.roundreview.kit import Json, Kit
+from strataagent.roundreview.kit import Json, Kit, seen_by_browser
 
 FIRST_ANSWERS = 4  # the most answers one round of a first step may want: an order of four, a match of four
+SECOND_ANSWERS = (
+    6  # the same for the step after it. A made round's kit may hold that step alone, with no first to compare
+)
 JUMP_ANSWERS = 3  # the most more answers one step may want than the step before it
 READS_FROM = 1.3  # the band from which a learner is taken to read a short name unaided (`L1.3`)
 # The largest number a first step of a maths kind may use, up to and including each band.
@@ -147,17 +149,11 @@ def starts(kind: Mapping[str, Any]) -> bool:
 def boards(kit: Kit) -> dict[str, tuple[int, bool]]:
     """What the browser saw of each round (`render-report.json`): how many boxes to type in, and whether there are keys on
     the screen for them. Empty for a kit whose screenshots did not say."""
-    path = kit.file("render-report.json")
-    try:
-        doc: Any = json.loads(path.read_text(encoding="utf-8")) if path else {}
-    except ValueError:  # the render check itself is reported as broken where its issues are read
-        return {}
     out: dict[str, tuple[int, bool]] = {}
-    for r in cast("list[Any]", cast(Json, doc).get("rounds") or []) if isinstance(doc, dict) else []:
-        board = cast(Json, r).get("board") if isinstance(r, dict) else None
-        if isinstance(board, dict):
-            b = cast(Json, board)
-            out[str(cast(Json, r).get("id"))] = (int(b.get("boxes") or 0), bool(b.get("keys")))
+    for rid, r in seen_by_browser(kit).items():
+        if isinstance(r.get("board"), dict):
+            b = cast(Json, r["board"])
+            out[rid] = (int(b.get("boxes") or 0), bool(b.get("keys")))
     return out
 
 
@@ -248,6 +244,16 @@ def findings(kit: Kit) -> list[fnd.Finding]:
                     f"Keep the first step to numbers up to {most}, and single digits before that.",
                 )
             )  # fmt: skip
+    second = steps.get(1)
+    if second and not first and starts(kit.kind) and second[0] > SECOND_ANSWERS:
+        out.append(
+            _finding(
+                fnd.KIND, "Step 1 asks for too many answers",
+                f"One step after meeting this, a learner must get {second[0]} things right in one round.",
+                f"step 1 wants {second[0]} answers; a second step has at most {SECOND_ANSWERS}.",
+                "Make one thing harder at a time, with a step between.",
+            )
+        )  # fmt: skip
     for n in sorted(steps):
         if n - 1 not in steps:
             continue
