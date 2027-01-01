@@ -2,6 +2,15 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2027-01-01: a sub-agent on a spent plan goes back to the queue, and its parent waits
+
+Asked: the next part of the gap left by item 1.1 (agent-design `spec/keel/run-spec.md` §3f).
+
+- `engine.py`, `tools.py`: a tool can return `pending_child`; the engine parks the run as `waiting_tool` and makes the same call again once the child is due. Ending the parent ends the child.
+- `builtins.py`: `SpawnSubagent` passes `may_defer` to the child's drive and picks the same child up when called again.
+- Still waiting in place: runs a harness or a person drives inline (with their sub-agents), and model calls made inside a tool handler.
+- **New** `tests/unit/test_subagent_parked.py`; `docs/acp.md`, `docs/implementation-plan.md`.
+
 ## 2027-01-01: review stage runs go back to the queue on a spent plan too
 
 Asked: the gap left by item 1.1 (agent-design `spec/keel/run-spec.md` §3f): a run waiting for plan allowance returns to `queued`.

@@ -66,7 +66,7 @@ Work sent to an agent never moves to strata-models. The plan's used-up message (
 (OpenCode, agy, Claude Code or Codex) as spent, and the call waits. While it is marked, one call every 10 minutes tries it, across
 every process on the machine (`~/.strata-agent/acp-spent/`); the first that succeeds clears the mark.
 A run the worker picked from its queue goes back to `queued` while it waits, as does a review's stage run taken from the review
-queue (`docs/review.md`); a sub-agent, or a run a harness or a person drives inline, waits in place and renews its lease. After `stranded_after_s` (an hour) it is listed on the System page (`GET /api/runs/stranded`).
+queue (`docs/review.md`). A sub-agent goes back to `queued` too, with its parent `waiting_tool` on the `SpawnSubagent` call until it is due. A run a harness or a person drives inline, and its sub-agents, wait in place and renew their lease. After `stranded_after_s` (an hour) it is listed on the System page (`GET /api/runs/stranded`).
 
 A run waiting in place keeps its process (a review run by hand, for one); a slot stopped by its time limit is taken again later.
 
