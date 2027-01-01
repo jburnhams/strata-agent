@@ -15,6 +15,7 @@
   review_model        model for the real review harness (the poller, `review run`, @mentions, follow-ups): default the `small` group, so it follows whichever small
                       model strata-models puts first. Ids separated by `|` (`small|glm-5.3-opencode-go-api`) split the pull requests between models with equal chance, drawn once per PR (review/modelshare.py, review/choice.py). `review bench` (evals) does not use it: it runs on the `free` group only (docs/review.md).
   review_llm_timeout  seconds one model call may take in a review (default 1800).
+  stranded_after_s    seconds a run may wait on a spent plan, or stay queued unstarted, before it is listed as stranded (default 3600).
   review_settle       seconds a pull request must stay unchanged before its head is reviewed (default 120).
   review_workers      how many heads `review poll` reviews at once (default 12, the 12 calls Ember allows at once; a review mostly waits for the model).
   review_passes       independent review passes pooled into one review: 1 (default), 2 or 3. Two raised recall about six points on ReviewBench
@@ -399,6 +400,7 @@ SETTINGS = Settings(
         Setting("review_details_url", default="", normalise=_base_url),
         Setting("review_model", default="small", normalise=_review_model),
         Setting("review_llm_timeout", default="1800", normalise=_timeout_seconds),
+        Setting("stranded_after_s", default="3600", normalise=_timeout_seconds),
         Setting("review_settle", default="120", normalise=_settle_seconds),
         Setting("review_workers", default="12", normalise=_workers),
         Setting("review_profile", default="normal", normalise=policy.canonical),
@@ -558,6 +560,11 @@ def review_llm_timeout() -> float:
     """Seconds one model call may take during a review. A slow hosted model with a long diff in context took over the 300 s default
     (the strata-models endpoint answered 504), which failed a whole review after 38 good tool calls."""
     return float(SETTINGS.get("review_llm_timeout"))
+
+
+def stranded_after_s() -> float:
+    """How long a run may wait for a plan, or queued and never started, before it is reported stranded."""
+    return float(SETTINGS.get("stranded_after_s"))
 
 
 def review_settle() -> float:

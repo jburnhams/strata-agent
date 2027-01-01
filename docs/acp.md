@@ -65,8 +65,10 @@ Not available: money cost or list price (a plan bills none, so `max_cost_usd` ne
 Work sent to an agent never moves to strata-models. The plan's used-up message (not a passing rate limit) marks the whole harness
 (OpenCode, agy, Claude Code or Codex) as spent, and the call waits. While it is marked, one call every 10 minutes tries it, across
 every process on the machine (`~/.strata-agent/acp-spent/`); the first that succeeds clears the mark.
+A run the worker picked from its queue goes back to `queued` while it waits; a pipeline stage or sub-agent waits in place
+and renews its lease. After `stranded_after_s` (an hour) it is listed on the System page (`GET /api/runs/stranded`).
 
-A waiting run keeps its process: a review holds its slot, and a slot stopped by its time limit is taken again later.
+A run waiting in place keeps its process: a review holds its slot, and a slot stopped by its time limit is taken again later.
 
 ## Turns at once
 

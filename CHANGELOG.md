@@ -2,6 +2,18 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2027-01-01: no run stays `running` past its lease, and stranded runs are listed
+
+Asked: item 1.1 of the implementation plan (agent-design `spec/keel/run-spec.md` §3f).
+
+- `llm.py`, `acp.py`: a client tells the caller (`LlmRequest.on_wait`) before it sleeps for want of a place or of plan allowance.
+- `engine.py`: the lease is renewed at each such wait; with `may_defer` a run with no allowance goes back to `queued` until `not_before` (event `allowance_wait`). A `running` run with no lease is now claimed like a queued one.
+- `worker.py`: defers runs that are neither a pipeline stage nor a sub-agent, skips ones not yet due, and takes over a `running` run with no lease that nothing has touched for a lease's length.
+- `models.py`, **new** migration `20270101_4a7d2e91c5b8`: `runs.waiting_since` and `runs.not_before`.
+- `store.py`, `server/app.py`, `settings.py`: **new** `GET /api/runs/stranded` and the `stranded_after_s` setting (default 3600).
+- `web/`: a "Stranded runs" table on the System screen, with its mocks, tests, OpenAPI types and 14 visual baselines.
+- **New** `tests/unit/test_stranded.py`; `docs/acp.md`, `docs/implementation-plan.md`.
+
 ## 2027-01-01: the round review reads the rounds Flashtap made overnight
 
 Asked (the owner, 2026-12-31, of Flashtap's review of made rounds: "why wouldnt we use the existing strata-agent judge? they can see the board and other supporting stuff. don't duplicate it with a worse version"). Flashtap's side is flashtap #420.

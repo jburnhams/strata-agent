@@ -14,6 +14,7 @@ import type {
   RunSummary,
   Settings,
   SpinoffRecord,
+  StrandedRun,
   TemplateRecord,
   VectorCandidateRecord,
   VectorItemSummary,
@@ -269,11 +270,16 @@ export function approvalFixture(
 
 const at = (path: string) => `*${path}`
 
+export const strandedRuns: StrandedRun[] = [
+  { id: 2, template_name: 'round_template', status: 'queued', priority: 'low', reason: 'waiting_allowance', since: '2026-12-31T06:00:00Z' },
+]
+
 export const paths = {
   health: '/api/health',
   system: '/api/system',
   settings: '/api/settings',
   runs: '/api/runs',
+  strandedRuns: '/api/runs/stranded',
   run: '/api/runs/:id',
   runEvents: '/api/runs/:id/events',
   runChildren: '/api/runs/:id/children',
@@ -465,6 +471,7 @@ export const handlers = [
     ]
     return HttpResponse.json(entry)
   }),
+  http.get(at(paths.strandedRuns), () => HttpResponse.json(strandedRuns)),
   http.get(at(paths.run), ({ params }) => {
     const found = mock.runs.find(r => r.id === Number(params.id))
     return found ? HttpResponse.json(found) : refused(`There is no run ${String(params.id)}.`, 404)
@@ -931,6 +938,8 @@ export const systemUnread = http.get(at(paths.system), () =>
     folders: [],
   }),
 )
+export const noStrandedRuns = http.get(at(paths.strandedRuns), () => HttpResponse.json([]))
+export const strandedError = http.get(at(paths.strandedRuns), () => refused('The server is restarting.', 503))
 export const systemError = http.get(at(paths.system), () => refused('The server is restarting.', 503))
 export const systemLoading = http.get(at(paths.system), async () => {
   await delay('infinite')

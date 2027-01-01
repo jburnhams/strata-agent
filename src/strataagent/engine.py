@@ -1560,6 +1560,14 @@ def _handle_overflow(
     return False
 
 
+class _Deferred(Exception):
+    """The model call gave up its wait for allowance so the run can go back to the queue."""
+
+    def __init__(self, seconds: float) -> None:
+        super().__init__(seconds)
+        self.seconds = seconds
+
+
 class RunClaimLost(Exception):
     """Another driver owns this run's next step. The losing driver must not submit, run tools or drive it further."""
 
@@ -1595,6 +1603,25 @@ def _begin_lease(s: Session, run: AgentRun, state: dict[str, Any]) -> str:
     run.updated = now
     s.commit()
     return token
+
+
+def _renew_lease(s: Session, run_id: int, token: str, *, allowance: bool) -> None:
+    """Keep the claim alive while the client waits inside one call, which can outlast the lease (a spent plan is tried every
+    ten minutes until it turns). `allowance` also stamps when the run began waiting for a plan, for the stranded report."""
+    now = datetime.datetime.now(datetime.UTC)
+    values: dict[str, Any] = {"lease_until": now + datetime.timedelta(seconds=LEASE_SECONDS), "updated": now}
+    if allowance:
+        values["waiting_since"] = func.coalesce(AgentRun.waiting_since, now)
+    held = s.scalars(
+        update(AgentRun)
+        .where(AgentRun.id == run_id, AgentRun.lease_token == token)
+        .values(**values)
+        .returning(AgentRun.id)
+    ).first()
+    if held is None:
+        s.rollback()
+        raise RunClaimLost(run_id)
+    s.commit()
 
 
 def _end_lease(s: Session, run_id: int, token: str) -> None:
@@ -1655,8 +1682,10 @@ def step_run(
     llm_client: llm.LlmClient,
     tools: ToolGroup,
     artifact_root: Path | None = None,
+    may_defer: bool = False,
 ) -> AgentRun:
-    """Advance a run or poll its parked model job or MCP task."""
+    """Advance a run or poll its parked model job or MCP task. With `may_defer` (the worker, for a run nothing is waiting
+    on inline) a model call with no plan allowance puts the run back to `queued` until `not_before` instead of waiting."""
     run = s.get(AgentRun, run_id)
     if run is None:
         raise KeyError(f"There is no run {run_id}.")
@@ -1670,10 +1699,10 @@ def step_run(
     # Claim the step before any model call or tool runs. The UPDATE holds the row lock until this step commits, and it
     # matches the checkpoint it read, so a racing driver either waits and then finds the row changed, or finds it
     # already claimed. A crash rolls the lock back, so a claim cannot strand the run.
-    if run.status == "queued":
+    if run.status == "queued" or (run.status == "running" and run.lease_token is None):
         claimed = s.scalars(
             update(AgentRun)
-            .where(AgentRun.id == run.id, AgentRun.status == "queued", AgentRun.state_json == run.state_json)
+            .where(AgentRun.id == run.id, AgentRun.status == run.status, AgentRun.state_json == run.state_json)
             .values(updated=AgentRun.updated)
             .returning(AgentRun.id)
         ).first()
@@ -1754,6 +1783,7 @@ def step_run(
         return run
 
     run.status = "running"
+    run.not_before = None
     _patch_dangling_tool_calls(state["messages"])
     full = None if endings_only or "summarising" in state else fit_context(s, run, state, spec, tools, llm_client)
     _note_repeats(s, run, state)
@@ -1856,8 +1886,27 @@ def step_run(
     for _attempt in range(2):
         request = build_request()
         token = _begin_lease(s, run, state)
+
+        def on_wait(reason: str, seconds: float, token: str = token) -> None:
+            if reason == "allowance" and may_defer:
+                raise _Deferred(seconds)
+            _renew_lease(s, run_id, token, allowance=reason == "allowance")
+
+        request.on_wait = on_wait
         try:
             resp = llm_client.complete(request)
+        except _Deferred as e:
+            _end_lease(s, run.id, token)
+            now = datetime.datetime.now(datetime.UTC)
+            if run.waiting_since is None:
+                _emit(s, run, state, "allowance_wait", {"retry_in_s": int(e.seconds)})
+                run.waiting_since = now
+            run.status = "queued"
+            run.not_before = now + datetime.timedelta(seconds=e.seconds)
+            run.state_json = json.dumps(state)
+            run.updated = now
+            s.commit()
+            return run
         except llm.ContextOverflowError:
             _end_lease(s, run.id, token)
             if _handle_overflow(s, run, spec, state, artifact_root=artifact_root):
@@ -1876,6 +1925,7 @@ def step_run(
             s.commit()
             return run
         _end_lease(s, run.id, token)
+        run.waiting_since = None
         break
     else:
         # Both attempts overflowed (first stubbed trailing tool results, second armed the final-turn steer);
@@ -1901,12 +1951,17 @@ def drive_run(
     tools: ToolGroup,
     artifact_root: Path | None = None,
     max_steps: int = 100,
+    may_defer: bool = False,
 ) -> AgentRun:
     """Drive `run_id` until it reaches a terminal status or parks for a model, tool, or human."""
-    run = step_run(s, run_id, llm_client=llm_client, tools=tools, artifact_root=artifact_root)
+
+    def step() -> AgentRun:
+        return step_run(s, run_id, llm_client=llm_client, tools=tools, artifact_root=artifact_root, may_defer=may_defer)
+
+    run = step()
     steps = 1
-    while run.status in ("queued", "running") and steps < max_steps:
-        run = step_run(s, run_id, llm_client=llm_client, tools=tools, artifact_root=artifact_root)
+    while run.status in ("queued", "running") and run.not_before is None and steps < max_steps:
+        run = step()
         steps += 1
     return run
 
@@ -1918,10 +1973,13 @@ def drive_or_yield(
     llm_client: llm.LlmClient,
     tools: ToolGroup,
     artifact_root: Path | None = None,
+    may_defer: bool = False,
 ) -> AgentRun | None:
     """Drive a run, or return None when another driver holds it, so the caller leaves the run to that driver."""
     try:
-        return drive_run(s, run_id, llm_client=llm_client, tools=tools, artifact_root=artifact_root)
+        return drive_run(
+            s, run_id, llm_client=llm_client, tools=tools, artifact_root=artifact_root, may_defer=may_defer
+        )
     except RunClaimLost:
         return None
 

@@ -192,6 +192,12 @@ def _resolve_tools_for_run(
     return _default
 
 
+def _may_defer(run: AgentRun) -> bool:
+    """Only a run that nothing is waiting on inline can go back to the queue on a spent plan: a pipeline stage or a sub-agent is
+    driven by whatever made it, with its own tools, so it waits in place and keeps its lease instead."""
+    return run.pipeline_run_id is None and run.parent_run_id is None
+
+
 def step_one(
     s: Session,
     run_id: int,
@@ -224,7 +230,9 @@ def step_one(
             return _finish(s, engine.hold_refused_run(s, run_id, message), artifact_root)
         cause: Literal["lease_lost"] | None = "lease_lost" if outcome == "lease_lost" else None
         return _finish(s, engine.fail_run(s, run_id, message, failure_kind=cause), artifact_root, client)
-    updated = engine.drive_or_yield(s, run_id, llm_client=client, tools=tools, artifact_root=artifact_root)
+    updated = engine.drive_or_yield(
+        s, run_id, llm_client=client, tools=tools, artifact_root=artifact_root, may_defer=_may_defer(row)
+    )
     if updated is None:
         # Another worker holds this run's step; report it as it stands rather than driving it here.
         return engine.summarize_run(s.get_one(AgentRun, run_id))
@@ -300,15 +308,21 @@ def tick(
     resumed = engine.resume_waiting_runs(s, llm_client=client, tools_for_run=resolver, artifact_root=artifact_root)
     touched.extend(_finish(s, r, artifact_root, client) for r in resumed)
 
-    # A run whose model call lost its driver (the process was killed) stays `running` with a lapsed lease: take it over from its checkpoint.
+    # A run whose driver was killed stays `running`: in a model call with a lapsed lease, or between calls with none and
+    # untouched for longer than a lease lasts. Take both over from the checkpoint.
     now = datetime.datetime.now(datetime.UTC)
     queued = list(
         s.scalars(
             select(AgentRun)
             .where(
                 or_(
-                    AgentRun.status == "queued",
+                    and_(AgentRun.status == "queued", or_(AgentRun.not_before.is_(None), AgentRun.not_before <= now)),
                     and_(AgentRun.status == "running", AgentRun.lease_token.is_not(None), AgentRun.lease_until < now),
+                    and_(
+                        AgentRun.status == "running",
+                        AgentRun.lease_token.is_(None),
+                        AgentRun.updated < now - datetime.timedelta(seconds=engine.LEASE_SECONDS),
+                    ),
                 )
             )
             .order_by(
@@ -332,7 +346,9 @@ def tick(
         except mcp_client.McpError as e:
             touched.append(_finish(s, engine.fail_run(s, row.id, _mcp_failure(e)), artifact_root))
             continue
-        updated = engine.drive_or_yield(s, row.id, llm_client=client, tools=tools, artifact_root=artifact_root)
+        updated = engine.drive_or_yield(
+            s, row.id, llm_client=client, tools=tools, artifact_root=artifact_root, may_defer=_may_defer(row)
+        )
         if updated is not None:
             touched.append(_finish(s, updated, artifact_root, client))
     # Last, so a run that ended in this pass has its proposals filed now; its parent resumes on a later pass.

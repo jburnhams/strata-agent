@@ -149,6 +149,10 @@ def create_app() -> FastAPI:
     ) -> Page[engine.RunSummary]:
         return store.page_runs(s, after, limit)
 
+    @app.get("/api/runs/stranded")
+    def get_stranded_runs(s: DbSession) -> list[store.StrandedRun]:
+        return store.stranded_runs(s, settings.stranded_after_s())
+
     @app.post("/api/runs")
     def post_run(b: store.RunCreateIn, s: DbSession) -> engine.RunSummary:
         return store.create_run_from_input(s, b)
