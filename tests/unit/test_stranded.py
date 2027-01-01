@@ -246,7 +246,7 @@ def test_a_sub_agent_that_died_in_a_model_call_is_not_taken_either(db_session: S
 def test_only_the_engine_steps_a_run_by_hand() -> None:
     # A loop of its own over `step_run` carries no claim from step to step, so it could resume a run taken from it.
     root = Path(engine.__file__).parent
-    assert [p.name for p in root.rglob("*.py") if p.name != "engine.py" and "step_run(" in p.read_text()] == []
+    assert [p.name for p in root.rglob("*.py") if p.name != "engine.py" and "step_run(" in p.read_text(encoding="utf-8")] == []
 
 
 def test_a_driver_is_fenced_from_its_first_step_even_one_that_claims_nothing(db_session: Session) -> None:
