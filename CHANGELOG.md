@@ -2,6 +2,14 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2027-01-01: made rounds that could not be reviewed are handed back as a major finding
+
+Asked (the owner, 2027-01-01): "failure to review a round should be treated same as major finding not fail process". The first nightly run exited as failed and left four templates' rounds unreviewed and in play.
+
+- `roundreview/made.py`: no spec, no kit or an unfinished review posts one major finding on the kind (`unreviewed`), so Flashtap withdraws the rounds; `MadeReviewOut.unreviewed` says why. A kit command that runs out of time counts too; before, it ended the whole run. Still errors of the run, with the rounds left due: an entry that names no rounds, a spent budget, a Flashtap that does not take the findings, and a run where several templates were tried and none could be reviewed (the reviewer is down, and withdrawing every new round would empty the sets).
+- `cli.py`: `round-review --made` exits 0 for them and counts them apart.
+- `docs/round-review.md`; `tests/unit/test_round_made.py`; `web/openapi.json`, `web/src/api.generated.ts`.
+
 ## 2027-01-01: the round review marks negative questions and holds them to two rules
 
 Asked (the owner's plan for Flashtap, phase 4): a first step never asks a "not" or "different" question, and an odd one out needs at least three things. The tap-only rule was already told to writers and reviewer.

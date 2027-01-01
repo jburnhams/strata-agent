@@ -643,10 +643,13 @@ def cmd_round_review(a: argparse.Namespace) -> int:
                 print(
                     f"  {r.template_id}@{r.version}: {r.rounds} rounds, {r.findings} findings, ${r.cost_usd:.4f}"
                     + (f" ({kept})" if kept else "")
+                    + (f" NOT REVIEWED, handed back as major: {r.unreviewed}" if r.unreviewed and r.posted else "")
                     + (f" ERROR {r.error}" if r.error else "")
                 )
+            withdrawn = sum(bool(r.unreviewed) and r.posted for r in done.reviews)
             print(
-                f"  templates waiting={done.waiting} reviewed={sum(r.posted for r in done.reviews)} "
+                f"  templates waiting={done.waiting} reviewed={sum(r.posted for r in done.reviews) - withdrawn} "
+                f"could not be reviewed={withdrawn} "
                 f"spent=${done.spent_usd:.4f}" + (f" stopped={done.stopped_reason}" if done.stopped_reason else "")
             )
         return 1 if any(r.error for r in done.reviews) else 0
