@@ -8,7 +8,7 @@ A review of a story or lesson template ended with no screenshots: "Pinned overla
 The throwaway Flashtap was filled by an export and an import, which number the overlays again from 1, so a round pinned to
 version 2 found none. Found by the deployed reviewer.
 
-- `authoring/kinds/round_template.py` `_copy_overlays`: uses Flashtap's `templates copy-overlays` (its 0.156.0), which keeps
+- `authoring/kinds/round_template.py` `_copy_overlays`: uses Flashtap's `templates copy-overlays`, which keeps
   the numbers. Deploy Flashtap first: an older one does not know the command.
 - `tests/unit/test_authoring_round_template.py`.
 
