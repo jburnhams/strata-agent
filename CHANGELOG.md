@@ -2,6 +2,14 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2027-01-01: a counted drawing is held to its own number
+
+Found by the review of #360: the count rule of #355 had a drawing reported when it differed from the number in the question, but a
+wrong tile rightly shows another.
+
+- `roundreview/harness.py`: the count is compared with the number that drawing is meant to show.
+- `tests/unit/test_round_review.py`: the rule's wording, which had no test.
+
 ## 2027-01-01: a story round is reviewed with the story it was made from
 
 A review of a story or lesson template ended with no screenshots: "Pinned overlay ... missing from template_overlay_versions".

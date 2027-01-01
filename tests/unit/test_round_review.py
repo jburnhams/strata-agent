@@ -1042,3 +1042,13 @@ def test_the_reviewer_is_told_that_a_picture_saying_its_name_is_no_give_away() -
         " is right: read a printed word that is never said, or work a new word out from its sounds. It does when the"
         " question or a cue says the answer's name aloud in a round that credits reading"
     ) in told
+
+
+def test_a_count_is_held_to_the_number_its_own_drawing_is_meant_to_show() -> None:
+    """Asked which group has seven, the wrong tiles rightly show other numbers: the first wording had them reported."""
+    said = " ".join(harness.system_prompt(False, words=False).split())
+    rule = said[said.index("A count read off a picture") : said.index("A handful of seeds")]
+    assert "if your own two counts differ, you cannot tell, and it is no finding" in rule
+    assert "compare them with the number that this drawing is meant to show" in rule
+    assert "a wrong tile of six is right to show six" in rule
+    assert "the number the round says" not in rule
