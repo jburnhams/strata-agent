@@ -11,6 +11,12 @@ printed and never said, so it still has to be read.
   by the question or a cue in a round that credits reading.
 - `docs/round-review.md`; `tests/unit/test_round_review.py`.
 
+## 2027-01-01: gpt-6.1-terra takes gpt-6-luna's place in `acp-small`
+
+The owner asked to retire luna, which over 28 to 31 December found the fewest acted-on findings per token of the four review models.
+
+- `acp_groups.py`: the default `acp-small` names `codex/gpt-6.1-terra` instead of `codex/gpt-6-luna`. The live setting was changed the same way.
+
 ## 2027-01-01: a model over its limit is no fault of the round
 
 From the first real use of the stricter round reviewer, on number drafts: a free model over its limit was written down as a
