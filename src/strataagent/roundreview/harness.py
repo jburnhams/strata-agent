@@ -100,6 +100,9 @@ How to work:
    Earlier reviews also reported things that are not faults:
    - `/m/`, `/m.ʌ.d@60/` and the like in a said line name recorded sounds to play, alone or run together. They are never read out
      and never shown, so their spelling is no finding; what you hear or see is.
+   - A picture that says its own name gives nothing away when the learner must still do the skill to know which name is right: read
+     a printed word that is never said, or work a new word out from its sounds. It does when the question or a cue says the
+     answer's name aloud in a round that credits reading: then matching two sounds is enough.
    - A `held_out` kind asks the skill in another form, such as the written word for a picture beside words spelt like it, or a yes or
      no about what a robot says. That form, or its two tiles, is no fault in the category `level`.
    - A handful of seeds is a small sample: an answer that is in one place in 5 of 6 rounds is no pattern until the sampled rounds

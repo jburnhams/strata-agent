@@ -2,6 +2,15 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2027-01-01: a picture that says its own name is not the answer given away
+
+Asked: the owner passed two Flashtap reading drafts whose only major finding was that the pictures say their names. The word is
+printed and never said, so it still has to be read.
+
+- `roundreview/harness.py`: the reviewer's list of things that are not faults says so, and says when it is one: the answer's name said
+  by the question or a cue in a round that credits reading.
+- `docs/round-review.md`; `tests/unit/test_round_review.py`.
+
 ## 2027-01-01: gpt-6.1-terra takes gpt-6-luna's place in `acp-small`
 
 The owner asked to retire luna, which over 28 to 31 December found the fewest acted-on findings per token of the four review models.
