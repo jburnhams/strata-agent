@@ -6,8 +6,9 @@ judged untrue; the tokens are everything the review's runs used, in and out. A r
 merged, and the review data store (`reviewdata/`) has collected, judged and read the fate of its findings. A higher effort needs no charge of
 its own, as its tokens are in the measure. An arm's weight is drawn towards the average of the arms with data while it has few reviews
 (`PRIOR_RUNS`), an arm with none has exactly the average, and with no data at all every arm is equal. No arm falls below `FLOOR` of the
-average, so each keeps being tried and can recover. Follow-up reviews and the other stages of a pipeline are not counted: they are asked a
-narrower question."""
+average, so each keeps being tried and can recover. A review is all its reviewer runs (its passes and groups), and counts for an arm only
+when one arm answered them all. Follow-up reviews are not counted: they are asked a narrower question. Neither is a review that was never
+to be posted (a dry run)."""
 
 import datetime
 import json
@@ -33,6 +34,12 @@ ACTED = (
     "symbol",
 )  # `rd_items.acted` of a finding whose code changed; "none" did not; "" and "unknown" are not known
 REVIEWER = "strata-agent"  # the login our reviews are posted under
+UNJUDGED = ("", "error")  # `rd_items.cls` before the judge has answered, or when it could not
+PUBLISHED = (
+    "posted",
+    "clean",
+    "all_held",
+)  # `pr_reviews.detail` of a review that was for the pull request, not a dry run
 PRIOR_RUNS = 20
 FLOOR = 0.1
 WINDOW_DAYS = 14
@@ -82,18 +89,26 @@ def history(s: Session, *, days: int = WINDOW_DAYS) -> dict[Arm, Seen]:
     since = datetime.datetime.now(datetime.UTC) - datetime.timedelta(days=days)
     rows = s.execute(
         select(
-            AgentRun.id, AgentRun.pipeline_run_id, AgentRun.spec_json, AgentRun.tokens_in, AgentRun.tokens_out
-        ).where(AgentRun.template_name == TEMPLATE_NAME, AgentRun.status == "done", AgentRun.created >= since)
+            AgentRun.id,
+            AgentRun.pipeline_run_id,
+            AgentRun.status,
+            AgentRun.spec_json,
+            AgentRun.tokens_in,
+            AgentRun.tokens_out,
+        ).where(AgentRun.template_name == TEMPLATE_NAME, AgentRun.created >= since)
     ).all()
     runs: dict[int, list[int]] = {}  # a review (its pipeline run) to its reviewer runs
     tokens: dict[int, int] = {}
-    for run_id, review, spec, tokens_in, tokens_out in rows:
+    done: set[int] = set()  # reviews with a reviewer run that finished
+    for run_id, review, status, spec, tokens_in, tokens_out in rows:
         context = cast(dict[str, Any], json.loads(spec).get("context") or {})
-        if review is None or context.get("stage") != "review" or context.get("followup"):
+        if review is None or context.get("followup"):
             continue
         runs.setdefault(review, []).append(run_id)
-        tokens[review] = tokens.get(review, 0) + tokens_in + tokens_out
-    scores = _scores(s, list(runs))
+        tokens[review] = tokens.get(review, 0) + tokens_in + tokens_out  # a pass that failed used them too
+        if status == "done":
+            done.add(review)
+    scores = _scores(s, [review for review in runs if review in done])
     arms: dict[int, set[Arm]] = {}
     of_run = {run_id: review for review in scores for run_id in runs[review]}
     for arm, run_id in _answered(s, list(of_run)):
@@ -117,6 +132,8 @@ def _scores(s: Session, reviews: list[int]) -> dict[int, float]:
             .where(
                 PrReview.pipeline_run_id.in_(reviews[start : start + CHUNK]),
                 PrReview.status == "done",
+                PrReview.detail.in_(PUBLISHED),
+                RdPr.truncated.is_(False),
                 RdPr.state == "MERGED",
                 RdPr.collected >= PrReview.updated,  # collected since the review was posted
             )
@@ -131,9 +148,11 @@ def _scores(s: Session, reviews: list[int]) -> dict[int, float]:
             items.setdefault(cast(int, review_id), []).append((cls, severity, valid, acted))
         for review, review_id, findings_posted in known:
             left = items.get(review_id, []) if review_id is not None else []
-            if findings_posted and not left:
+            if len(left) < findings_posted:
                 continue  # it posted findings the store does not hold as inline comments
-            if any(not cls or (cls == "finding" and acted not in (*ACTED, "none")) for cls, _, _, acted in left):
+            if any(
+                cls in UNJUDGED or (cls == "finding" and acted not in (*ACTED, "none")) for cls, _, _, acted in left
+            ):
                 continue  # not judged, or its fate not read yet
             out[cast(int, review)] = sum(
                 SEVERITY.get(severity, 1.0)

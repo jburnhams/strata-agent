@@ -53,7 +53,8 @@ def _review(  # type: ignore[no-untyped-def]
     state: str = "MERGED",
     posted: int | None = None,
     followup: bool = False,
-    stage: str = "review",
+    detail: str = "posted",
+    truncated: bool = False,
     stale: bool = False,
 ) -> None:
     """A review of its own pull request: one run per model of `arms`, and `items` (cls, severity, valid, acted) in the store."""
@@ -80,6 +81,7 @@ def _review(  # type: ignore[no-untyped-def]
             created=now,
             updated=now,
             pipeline_run_id=n,
+            detail=detail,
             findings_posted=len(items) if posted is None else posted,
             github_review_id=1000 + n,
         )
@@ -102,6 +104,7 @@ def _review(  # type: ignore[no-untyped-def]
         body_chars=0,
         labels_json="[]",
         features_json="{}",
+        truncated=truncated,
         features_version="1",
         github_updated=now,
         collected=now - datetime.timedelta(days=1) if stale else now + datetime.timedelta(minutes=1),
@@ -129,14 +132,14 @@ def _review(  # type: ignore[no-untyped-def]
                 acted=acted,
             )
         )
-    for model in arms or [A]:
+    for k, model in enumerate(arms or [A]):
         run = AgentRun(
             template_name=armodds.TEMPLATE_NAME,
             template_version=1,
             status="done",
             priority="high",
             model="acp-small",
-            spec_json=json.dumps({"context": {"stage": stage, "followup": followup}}),
+            spec_json=json.dumps({"context": {"stage": "review" if k == 0 else f"pass{k + 1}", "followup": followup}}),
             state_json="{}",
             resolved_model=model,
             pending_llm_job_id=None,
@@ -166,7 +169,10 @@ def test_history_scores_acted_findings_of_merged_first_reviews_per_token(db_sess
     _review(session, items=[], posted=2)  # findings the store does not hold
     _review(session, items=[acted], stale=True)  # not collected since the review
     _review(session, items=[acted], followup=True)
-    _review(session, items=[acted], stage="verify")
+    _review(session, items=[acted], detail="dry_run")
+    _review(session, items=[acted], posted=2)  # only one of its two findings was collected
+    _review(session, items=[acted], truncated=True)
+    _review(session, items=[("error", "", "", "")])  # the judge could not answer
     _review(session, items=[acted], arms=[A, B])  # two arms
     session.commit()
     assert armodds.history(session) == {(A, "low"): Seen(3, 4.25, 4000)}
