@@ -631,6 +631,33 @@
       "title": "Created",
       "type": "string"
      },
+     "ending_reason": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Ending Reason"
+     },
+     "ending_reason_by": {
+      "anyOf": [
+       {
+        "enum": [
+         "harness",
+         "author",
+         "backfill"
+        ],
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Ending Reason By"
+     },
      "id": {
       "title": "Id",
       "type": "integer"
@@ -746,6 +773,8 @@
      "created",
      "verdict",
      "verdict_reason",
+     "ending_reason",
+     "ending_reason_by",
      "brief",
      "source_names",
      "candidate_list",
@@ -766,6 +795,33 @@
      "created": {
       "title": "Created",
       "type": "string"
+     },
+     "ending_reason": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Ending Reason"
+     },
+     "ending_reason_by": {
+      "anyOf": [
+       {
+        "enum": [
+         "harness",
+         "author",
+         "backfill"
+        ],
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Ending Reason By"
      },
      "id": {
       "title": "Id",
@@ -856,7 +912,9 @@
      "models",
      "created",
      "verdict",
-     "verdict_reason"
+     "verdict_reason",
+     "ending_reason",
+     "ending_reason_by"
     ],
     "title": "AuthoringRunRow",
     "type": "object"

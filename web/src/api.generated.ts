@@ -1234,6 +1234,10 @@ export interface components {
             chosen_version: number | null;
             /** Created */
             created: string;
+            /** Ending Reason */
+            ending_reason: string | null;
+            /** Ending Reason By */
+            ending_reason_by: ("harness" | "author" | "backfill") | null;
             /** Id */
             id: number;
             /** Judgement Mode */
@@ -1271,6 +1275,10 @@ export interface components {
             candidates: number;
             /** Created */
             created: string;
+            /** Ending Reason */
+            ending_reason: string | null;
+            /** Ending Reason By */
+            ending_reason_by: ("harness" | "author" | "backfill") | null;
             /** Id */
             id: number;
             /** Judgement Mode */

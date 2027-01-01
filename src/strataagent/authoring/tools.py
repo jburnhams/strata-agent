@@ -6,13 +6,13 @@ from typing import Any, cast
 
 from strataagent import artifacts, clients, llm, sandbox, settings
 from strataagent.authoring.diagnostics import REPEATS_RECONSIDER, REPEATS_STALL, same_complaint, shown
+from strataagent.authoring.endings import BROKEN_AFTER, REASONS
 from strataagent.authoring.kind import Reader, ReaderContext, ToolBinding, Verdict
 from strataagent.authoring.session import Session
 from strataagent.builtins import keel_builtin_tools
 from strataagent.tools import ToolContext, ToolGroup, ToolResult, ToolSpec, make_complete_tool
 
 REPLAYED_TOOLS = ("write", "edit", "run_python")
-BROKEN_AFTER = 2  # failures in a row of one reader before a run may end blocked on it
 
 
 def _err(text: str) -> ToolResult:
@@ -264,6 +264,19 @@ def build_tool_group(sess: Session, ctx: ToolContext | None = None) -> ToolGroup
             ]
         return []
 
+    def check_reason(args: dict[str, Any]) -> list[str]:
+        status, reason = str(args.get("status")), args.get("reason")
+        if status == "done":
+            return []
+        if reason is not None and reason not in REASONS:
+            return [f"`reason` must be one of {', '.join(REASONS)}."]
+        known = sess.state.get("give_up_early") or any(n >= BROKEN_AFTER for n in sess.broken.values())
+        if reason is None and status != "budget_exhausted" and not known:
+            return [
+                f"Say why in `reason`, one of {', '.join(REASONS)}. It is recorded as your word, to show what to fix."
+            ]
+        return []
+
     # Replay walks tools in advertised order: the artifact must precede its historical reading.
     specs: list[ToolSpec] = []
     if kind.write_tool:
@@ -326,7 +339,12 @@ def build_tool_group(sess: Session, ctx: ToolContext | None = None) -> ToolGroup
         if binding.replay_recorded is not None:
             sess.recorded_tools[binding.spec.name] = binding.replay_recorded
     sess.selected_groups = list(dict.fromkeys(selected))
-    complete = make_complete_tool(criteria=kind.criteria_of(sess.brief), check=check_complete, check_every_status=True)
+    complete = make_complete_tool(
+        criteria=kind.criteria_of(sess.brief),
+        check=lambda args: check_complete(args) + check_reason(args),
+        check_every_status=True,
+        reasons=list(REASONS),
+    )
     builtins = [t for t in keel_builtin_tools() if sess.report_problem or t.name != "ReportProblem"]
     all_specs = [*specs, *builtins, complete]
     names = [t.name for t in all_specs]

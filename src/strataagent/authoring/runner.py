@@ -19,7 +19,7 @@ from sqlalchemy.orm import object_session
 from strata_python.contracts import ApiModel
 
 from strataagent import artifacts, clients, engine, llm, settings, store
-from strataagent.authoring import candidates
+from strataagent.authoring import candidates, endings
 from strataagent.authoring.diagnostics import listed_complaints
 from strataagent.authoring.kind import KINDS, Kind, ReaderFn
 from strataagent.authoring.session import Reading, Session
@@ -186,6 +186,10 @@ def _complete_saved(
     nonterminal marker first means every crash in a kind's finalizer can still be resumed. Domain callbacks must be
     idempotent against their originating run.
     """
+    ended = endings.classify(s, run, sess.broken) if run.status in engine.TERMINAL_STATUSES else None
+    if ended and saved.ending_reason is None:
+        saved.ending_reason, saved.ending_reason_by = ended
+        s.commit()
     if saved.status != run.status:
         if sess.kind.record_result is not None and run.status in engine.TERMINAL_STATUSES:
             if saved.status != FINALIZING_STATUS:

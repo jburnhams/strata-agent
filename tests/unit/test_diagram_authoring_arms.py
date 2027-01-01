@@ -202,7 +202,15 @@ def test_shared_arm_reports_stalled_and_unapproved_on_readback(db_session: Sessi
             [call(2, "judge")],
             [call(3, "judge")],
             [call(4, "judge")],
-            [call(5, "Complete", status="blocked", summary="the same complaint kept recurring")],
+            [
+                call(
+                    5,
+                    "Complete",
+                    status="blocked",
+                    summary="the same complaint kept recurring",
+                    reason="readers_disagree",
+                )
+            ],
         ],
     )
     rows = arms.compare(
@@ -295,7 +303,7 @@ def test_a_kept_drawing_is_approved_even_when_it_is_not_ready_to_finish(db_sessi
         [
             [call(1, "write", artifact={"svg": GOOD})],
             [call(2, "judge")],
-            [call(3, "Complete", status="failed", summary="more work remains")],
+            [call(3, "Complete", status="failed", summary="more work remains", reason="readers_disagree")],
         ],
     )
     row = arms.compare(
