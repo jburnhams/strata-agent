@@ -230,6 +230,8 @@ def stranded_runs(s: Session, after_s: float) -> list[StrandedRun]:
         reason: Literal["waiting_allowance", "lapsed_lease", "not_started"] = "not_started"
         since = run.created
         dropped = run.lease_token is None and engine.aware(run.updated) < idle
+        if dropped and run.status == "running" and engine.waiting_on_a_child(s, run, idle):
+            continue
         if run.status == "running" and (engine.lease_expired(run) or dropped):
             reason, since = "lapsed_lease", run.lease_until or run.updated
         elif run.waiting_since is not None:

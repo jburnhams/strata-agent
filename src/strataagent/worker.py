@@ -353,8 +353,10 @@ def tick(
     for row in queued:
         if _is_stage_handover(s, row):
             continue
-        if row.status == "running" and row.lease_token is None and not _generic_tools_fit(s, row):
-            continue
+        if row.status == "running" and row.lease_token is None:
+            cutoff = now - datetime.timedelta(seconds=engine.LEASE_SECONDS)
+            if not _generic_tools_fit(s, row) or engine.waiting_on_a_child(s, row, cutoff):
+                continue
         if slots is not None:
             slots.offer(row.id)
             continue

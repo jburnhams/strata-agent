@@ -160,3 +160,14 @@ def test_a_deferred_final_turn_is_still_to_be_taken(db_session: Session) -> None
 def test_a_threshold_too_large_to_subtract_is_refused(client: TestClient) -> None:
     assert client.put("/api/settings", json={"stranded_after_s": "1e14"}).status_code >= 400
     assert client.get("/api/runs/stranded").status_code == 200
+
+
+def test_a_parent_whose_sub_agent_is_moving_is_not_abandoned(db_session: Session) -> None:
+    parent, child = _run(db_session), _run(db_session)
+    child.parent_run_id, child.status = parent.id, "running"
+    _spent(parent)
+    db_session.commit()
+    worker.tick(db_session, llm_client=Waiting(0), tools_for_run=lambda _: ToolGroup([]))
+    db_session.refresh(parent)
+    assert (parent.status, parent.turns) == ("running", 0)
+    assert store.stranded_runs(db_session, 3600) == []

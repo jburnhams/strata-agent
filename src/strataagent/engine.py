@@ -1592,6 +1592,16 @@ def lease_expired(run: AgentRun) -> bool:
     )
 
 
+def waiting_on_a_child(s: Session, run: AgentRun, since: datetime.datetime) -> bool:
+    """A run driving a sub-agent holds no lease once the spawn has committed, and its own row stops changing. It is not
+    abandoned while any run below it has moved since `since`."""
+    children = s.scalars(select(AgentRun).where(AgentRun.parent_run_id == run.id)).all()
+    return any(
+        child.status == "running" and (aware(child.updated) >= since or waiting_on_a_child(s, child, since))
+        for child in children
+    )
+
+
 def _begin_lease(s: Session, run: AgentRun, state: dict[str, Any]) -> str:
     """Save the step so far, take the lease and end the transaction, so nothing is held open across the model call. The state is saved
     with it: a driver that takes over a lapsed lease resumes from exactly this checkpoint (event sequence numbers included)."""
