@@ -7,7 +7,15 @@ TAP_ONLY = """Flashtap is tap only. A round asks a learner to show or learn know
 placing. It never needs exact timing (tapping to a beat), drawing, tracing or colouring by hand, a ruler or cutting tool, precise
 dragging or other dexterity, or speaking. Typing is fine while nothing times it. A countdown to remember or count is fine."""
 
+# What a writer does about a question that asks for the one that is not (the reviewer's two rules, `roundreview/harness.py`).
+NEGATIVE = (
+    "A negative question asks for the one that is NOT something, is different or is wrong (an odd one out, spot the mistake). It is "
+    "welcome under two rules: a first step never asks one, so the learner meets 'which one is' first, and an odd one out has at least "
+    "three things to choose from, since with two either is the odd one. Put the steps that ask one in the template's "
+    "`extensions.negative`: `true` for every step, or their numbers counted from 0, such as [2, 3]."
+)
+
 WRITER = (
     f"{TAP_ONLY} Never write a round that needs one of the ruled-out things (untimed typing is not one): if the brief asks for it, call `Complete` with status "
-    "'blocked' and say so."
+    f"'blocked' and say so.\n\n{NEGATIVE}"
 )

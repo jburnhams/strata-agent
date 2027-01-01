@@ -14,6 +14,16 @@ Asked: item 1.1 of the implementation plan (agent-design `spec/keel/run-spec.md`
 - `web/`: a "Stranded runs" table on the System screen, with its mocks, tests, OpenAPI types and 14 visual baselines; review fixes: only a run left between turns (it carries a `lease_until` with no token) is taken over, and the worker rechecks that deadline in the claim itself, so a late slot leaves a run whose driver came back, and a claim count (`runs.claims`) stops a driver that comes back after a takeover (the authoring and stage harnesses now drive through `engine.drive_run` for it); a sub-agent or stage run that died in a model call is no longer taken over with generic tools; one left mid-turn, and stalled sub-agent and stage runs, are listed.
 - **New** `tests/unit/test_stranded.py`; `docs/acp.md`, `docs/implementation-plan.md`.
 
+## 2027-01-01: the round review marks negative questions and holds them to two rules
+
+Asked (the owner's plan for Flashtap, phase 4): a first step never asks a "not" or "different" question, and an odd one out needs at least three things. The tap-only rule was already told to writers and reviewer.
+
+- `roundreview/findings.py`: `negative_steps` on a report, `negative_gate` (a marked first step needs a major in `level`, a marked step with fewer than three tiles a major in `ambiguous`).
+- `roundreview/harness.py`: the rules in the prompt, `negative_steps` required when a review completes and returned in the result; three things earlier reviews of early English drafts reported wrongly are named as no fault (recorded-sound notation, a held-out form's own shape, a lean in a few seeds).
+- `roundreview/saved.py`: the saved review keeps `negative_steps`.
+- `tap_only.py`: **new** `NEGATIVE`, part of `WRITER`: the rules, and the `extensions.negative` mark to set.
+- `docs/round-review.md`; `tests/unit/test_round_review.py`, `test_tap_only.py`.
+
 ## 2027-01-01: the round review reads the rounds Flashtap made overnight
 
 Asked (the owner, 2026-12-31, of Flashtap's review of made rounds: "why wouldnt we use the existing strata-agent judge? they can see the board and other supporting stuff. don't duplicate it with a worse version"). Flashtap's side is flashtap #420.

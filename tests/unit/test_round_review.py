@@ -263,7 +263,7 @@ def test_a_review_is_refused_until_the_gate_passes_then_ends_with_its_findings(
     answers = {"counting-L0-s11": "n3", "counting-L1-s11": "n4", "order-x-s1": {"a": ["p1"], "b": ["p2"]}}
     finding = {"round": "counting-L1-s11", "severity": "minor", "category": "level", "title": "Step 1 barely harder",
                "body": "Step 1 adds one number and a tile, so it asks little more than step 0.", "evidence": "L0 to 5, L1 to 10"}  # fmt: skip
-    done = _c(9, "Complete", status="done", summary="Sound, one small level point.", findings=[finding],
+    done = _c(9, "Complete", status="done", summary="Sound, one small level point.", findings=[finding], negative_steps=[1],
               criteria=[{"criterion": c, "status": "met", "evidence": "tools"} for c in harness.CRITERIA])  # fmt: skip
     steps = [
         [_c(1, "Complete", status="done", summary="Fine.", findings=[], criteria=done.arguments["criteria"])],  # too early
@@ -284,6 +284,8 @@ def test_a_review_is_refused_until_the_gate_passes_then_ends_with_its_findings(
     assert res.solver_disagreed == []
     assert "Step 1 barely harder" in harness.to_markdown(res)
     assert "[minor]" in harness.to_markdown(res)
+    assert res.negative_steps == [1]
+    assert "Steps that ask a negative question: 1." in harness.to_markdown(res)
 
     # what the reviewer heard is in the ledger to play, as what it saw is
     from strataagent import engine
@@ -437,7 +439,7 @@ def test_the_cli_reviews_a_kit_and_writes_json_and_markdown(
     real = harness.run_round_review
     ids = ["counting-L0-s11", "counting-L1-s11", "order-x-s1"]
     answers = {"counting-L0-s11": "n3", "counting-L1-s11": "n4", "order-x-s1": {"a": ["p1"], "b": ["p2"]}}
-    done = _c(9, "Complete", status="done", summary="Fine.", findings=[],
+    done = _c(9, "Complete", status="done", summary="Fine.", findings=[], negative_steps=[],
               criteria=[{"criterion": c, "status": "met", "evidence": "tools"} for c in harness.CRITERIA])  # fmt: skip
     steps = [
         [c for i, r in enumerate(ids) for c in (_c(10 + i, "Attempt", round=r, answer=answers[r]), _c(20 + i, "Screenshot", round=r))],
@@ -898,3 +900,40 @@ def test_the_markers_code_is_kept_apart_from_what_a_learner_hears(
     got = json.loads(_run(sess, "Attempt", db_session, tmp_path, round="counting-L0-s11", answer="n3").text)
     assert got["said"] == "Not yet."
     assert got["marker_code_not_shown_to_learners"] == "extra"
+
+
+def test_a_review_names_its_negative_steps_and_reports_one_that_breaks_a_rule() -> None:
+    tiles = {0: 4, 1: 2, 2: 3, 3: 0}
+
+    def finding(category: str, severity: str = "major") -> dict[str, Any]:
+        return {"round": "kind", "severity": severity, "category": category, "title": "Asked too early",
+                "body": "The step asks for the odd one out.", "evidence": "every round of it"}  # fmt: skip
+
+    def why(steps: Any, *found: dict[str, Any], held_out: bool = False) -> str:
+        args = {"findings": list(found), "negative_steps": steps}
+        return " ".join(findings.negative_gate(args, tiles=tiles, held_out=held_out))
+
+    assert "required" in " ".join(findings.negative_gate({"findings": []}, tiles=tiles))
+    assert "list of step numbers" in why("2")
+    assert "list of step numbers" in why([True])
+    assert not why([])
+    assert not why([2, 3])  # three things, and a board with no tiles to count
+    assert "no sampled round" in why([7])
+    assert "first step never" in why([0])
+    assert "first step never" in why([0], finding("level", "minor"))  # a minor does not hold the kind back
+    assert not why([0], finding("level"))
+    assert not why([0], held_out=True)  # a second form has no first step
+    assert "fewer than 3" in why([1])
+    assert not why([1], finding("ambiguous"))
+
+
+def test_the_reviewer_is_told_the_two_rules_for_a_negative_question() -> None:
+    told = harness.system_prompt(False, words=False)
+    assert "A first step never asks a negative question" in told
+    assert "at least three things in view" in told
+
+
+def test_the_reviewer_is_told_what_earlier_reviews_took_for_faults() -> None:
+    told = harness.system_prompt(False, words=False)
+    assert "`/m.ʌ.d@60/`" in told
+    assert "is no fault in the category `level`" in told

@@ -103,6 +103,7 @@ def save(
     body = {
         "summary": report.summary,
         "findings": [f.model_dump(mode="json") for f in report.findings],
+        "negative_steps": report.negative_steps,
         "kit": kit_ref.sha256,
         "files": files,
         "tried": tried,
