@@ -1155,3 +1155,37 @@ def test_a_job_lost_to_a_restart_is_submitted_again_a_few_times(
             run = engine.drive_run(db_session, run.id, llm_client=client, tools=tools, artifact_root=tmp_path)
     assert run.status == "failed"
     assert len(fake_models.jobs) == engine.MAX_LOST_JOBS + 1
+
+
+def test_a_parked_run_waits_out_a_strata_models_that_cannot_be_asked(
+    db_session: Session, tmp_path: Path, fake_models: testing.FakeModels
+):
+    tools = ToolGroup([make_complete_tool()])
+    spec = engine.RunSpec(model="claude-haiku-5-5-api", priority="low", initial_user_message="go")
+    run = engine.create_run(db_session, spec)
+    client = llm.StrataModelsClient(os.environ["STRATA_MODELS_URL"])
+    run = engine.drive_run(db_session, run.id, llm_client=client, tools=tools, artifact_root=tmp_path)
+    job = run.pending_llm_job_id
+    down = llm.StrataModelsClient("http://127.0.0.1:1")  # nothing listens there
+
+    run = engine.drive_run(db_session, run.id, llm_client=down, tools=tools, artifact_root=tmp_path)
+
+    assert (run.status, run.pending_llm_job_id) == ("waiting_llm", job)
+
+
+def test_only_restarts_in_a_row_count_against_a_parked_run(db_session: Session, tmp_path: Path):
+    tools = ToolGroup([make_complete_tool()])
+    fake = FakeLlm()
+    run = engine.create_run(db_session, engine.RunSpec(model="claude-haiku", priority="low", initial_user_message="go"))
+    lost = llm.LlmJobLost("the service restarted while this ran")
+    empty = llm.LlmError("empty response (finish stop)")
+    outcomes = [lost] * (engine.MAX_LOST_JOBS - 1) + [empty] + [lost] * engine.MAX_LOST_JOBS
+    for outcome in outcomes:
+        run = engine.drive_run(db_session, run.id, llm_client=fake, tools=tools, artifact_root=tmp_path)
+        assert run.status == "waiting_llm"
+        assert run.pending_llm_job_id is not None
+        fake.finish_job(run.pending_llm_job_id, outcome)
+        run = engine.resume_waiting_runs(
+            db_session, llm_client=fake, tools_for_run=lambda _r: tools, artifact_root=tmp_path
+        )[0]
+    assert run.status == "waiting_llm"

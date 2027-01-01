@@ -1715,6 +1715,17 @@ def _submit_key(run: AgentRun, state: dict[str, Any]) -> str:
     return f"run {run.id} of {created.replace(tzinfo=None).isoformat()} turn {run.turns} job {state.get('llm_jobs', 0)}"
 
 
+def _job_ended(run: AgentRun, state: dict[str, Any], *, lost: bool = False) -> None:
+    """A submitted turn's job has ended, however it ended: drop the handle, count it (`_submit_key` then names the next one
+    anew) and keep `lost_jobs` to restarts in a row."""
+    run.pending_llm_job_id = None
+    state["llm_jobs"] = int(state.get("llm_jobs", 0)) + 1
+    if lost:
+        state["lost_jobs"] = int(state.get("lost_jobs", 0)) + 1
+    else:
+        state.pop("lost_jobs", None)
+
+
 def _turn_max_tokens(spec: RunSpec, state: dict[str, Any]) -> int | None:
     """The output cap of this turn: the spec's, doubled for each time this turn has come back empty (up to `MAX_TURN_TOKENS`; one above that is kept)."""
     retries = int(state.get("empty_retries", 0))
@@ -1872,14 +1883,9 @@ def step_run(
             raise RuntimeError(f"Run {run.id} is waiting_llm with no pending_llm_job_id.")
         try:
             polled = llm_client.poll_async(run.pending_llm_job_id)
-            if polled is not None:
-                state["llm_jobs"] = int(state.get("llm_jobs", 0)) + 1
-                state.pop("lost_jobs", None)
         except llm.LlmJobLost as e:
             # Nothing was billed (§10b): the turn goes again, unless jobs keep dying with the service.
-            run.pending_llm_job_id = None
-            state["llm_jobs"] = int(state.get("llm_jobs", 0)) + 1
-            state["lost_jobs"] = int(state.get("lost_jobs", 0)) + 1
+            _job_ended(run, state, lost=True)
             _emit(s, run, state, "llm_error", {"error": str(e)[:500], "kind": type(e).__name__, "retries": e.retries})
             if state["lost_jobs"] <= MAX_LOST_JOBS:
                 run.status = "running"
@@ -1890,15 +1896,13 @@ def step_run(
             _end_step(s, run, state)
             return run
         except llm.ContextOverflowError:
-            state["llm_jobs"] = int(state.get("llm_jobs", 0)) + 1
-            run.pending_llm_job_id = None
+            _job_ended(run, state)
             run.status = "running"
             _handle_overflow(s, run, spec, state, artifact_root=artifact_root)
             _end_step(s, run, state)
             return run
         except llm.LlmError as e:
-            state["llm_jobs"] = int(state.get("llm_jobs", 0)) + 1
-            run.pending_llm_job_id = None
+            _job_ended(run, state)
             if _retry_empty_turn(s, run, state, e):
                 run.status = "running"
             else:
@@ -1908,7 +1912,7 @@ def step_run(
 
         if polled is None:
             return run  # still queued or running in strata-models' Batcher
-        run.pending_llm_job_id = None
+        _job_ended(run, state)
         run.status = "running"
         _apply_response(
             s,

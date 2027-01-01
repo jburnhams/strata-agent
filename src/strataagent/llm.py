@@ -582,7 +582,10 @@ class StrataModelsClient:
                 raise LlmJobLost(str(e)) from e
             raise _failure(e) from e
         except sm.Unavailable as e:
-            raise LlmInfrastructureError(str(e)) from e
+            # The job is not lost because strata-models cannot be asked (it may be restarting): the run stays parked on it,
+            # and the next look says whether it finished or went with the restart (§10b).
+            logger.warning("strata-models job %d could not be asked about: %s", job_id, e)
+            return None
         if raw is None:
             return None
         return _from_chat_answer(sm.ChatAnswer.from_json(raw), raw)
