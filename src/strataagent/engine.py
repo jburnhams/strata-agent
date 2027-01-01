@@ -1737,21 +1737,24 @@ def _wait_out(s: Session, run: AgentRun, spec: RunSpec, state: dict[str, Any], e
     and by `MAX_UNREACHABLE_S`, since a run need not have a wall-time budget."""
     now = datetime.datetime.now(datetime.UTC)
     since = state.get("unreachable_since")
-    if since is None:
-        state["unreachable_since"] = since = now.isoformat()
+    late = _time_reason(run, spec.budgets)
+    gone = since is not None and (now - datetime.datetime.fromisoformat(since)).total_seconds() >= MAX_UNREACHABLE_S
+    if late is None and not gone:
+        if since is not None:
+            return  # nothing new to write down
+        state["unreachable_since"] = now.isoformat()
         logger.warning(
             "run %s stays parked: strata-models could not be asked about job %s: %s", run.id, run.pending_llm_job_id, e
         )
-    elif (late := _time_reason(run, spec.budgets)) is not None:
-        _job_ended(run, state)
-        _finish_run(
-            s, run, state, status="budget_exhausted", outcome={"error": f"budget_exhausted: {late}"}, reason=late
-        )
-    elif (now - datetime.datetime.fromisoformat(since)).total_seconds() >= MAX_UNREACHABLE_S:
-        _job_ended(run, state)
-        _finish_run(s, run, state, status="failed", outcome=_llm_failure_outcome(e), reason=str(e))
     else:
-        return  # nothing new to write down
+        _emit(s, run, state, "llm_error", {"error": str(e)[:500], "kind": type(e).__name__, "retries": e.retries})
+        _job_ended(run, state)
+        if late is not None:
+            _finish_run(
+                s, run, state, status="budget_exhausted", outcome={"error": f"budget_exhausted: {late}"}, reason=late
+            )
+        else:
+            _finish_run(s, run, state, status="failed", outcome=_llm_failure_outcome(e), reason=str(e))
     _end_step(s, run, state)
 
 

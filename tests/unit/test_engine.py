@@ -1202,7 +1202,9 @@ def test_a_parked_run_does_not_wait_for_ever_on_an_unreachable_strata_models(
     run = engine.drive_run(db_session, run.id, llm_client=client, tools=tools, artifact_root=tmp_path)
     then = datetime.datetime.now(datetime.UTC) - datetime.timedelta(seconds=gone_for)
     state = json.loads(run.state_json)
-    state["unreachable_since"] = state[engine.DRIVEN_AT] = then.isoformat()
+    state[engine.DRIVEN_AT] = then.isoformat()
+    if max_seconds is None:
+        state["unreachable_since"] = then.isoformat()  # a run out of time stops at the first failed look
     run.state_json = json.dumps(state)
     db_session.commit()
 
@@ -1210,6 +1212,7 @@ def test_a_parked_run_does_not_wait_for_ever_on_an_unreachable_strata_models(
     run = engine.drive_run(db_session, run.id, llm_client=down, tools=tools, artifact_root=tmp_path)
 
     assert (run.status, run.pending_llm_job_id) == (status, None)
+    assert [e.kind for e in engine.list_events(db_session, run.id)].count("llm_error") == 1
 
 
 def test_only_restarts_in_a_row_count_against_a_parked_run(db_session: Session, tmp_path: Path):
