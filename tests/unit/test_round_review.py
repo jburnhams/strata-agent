@@ -121,7 +121,7 @@ def _session(kit_dir: Path, **kw: Any) -> harness.ReviewSession:
         audio=kw.get("audio", True),
         listen_fn=kw.get("listen", lambda p: "how many foxes are there"),
         solve_fn=kw.get(
-            "solve", lambda prompt, model: {"answer": "n3", "sure": True, "also_possible": [], "reason": "3"}
+            "solve", lambda prompt, model, shot: {"answer": "n3", "sure": True, "also_possible": [], "reason": "3"}
         ),
     )
 
@@ -202,7 +202,7 @@ def test_screenshot_listen_and_solve_record_what_the_gate_reads(
     solved = json.loads(_run(sess, "Solve", db_session, tmp_path, round="counting-L0-s11").text)
     assert solved["agrees_with_key"] is True
     disagree = _session(
-        kit_dir, solve=lambda p, m: {"answer": "n1", "sure": False, "also_possible": ["n3"], "reason": "?"}
+        kit_dir, solve=lambda p, m, shot: {"answer": "n1", "sure": False, "also_possible": ["n3"], "reason": "?"}
     )
     assert (
         json.loads(_run(disagree, "Solve", db_session, tmp_path, round="counting-L1-s11").text)["agrees_with_key"]
@@ -287,7 +287,7 @@ def test_a_review_is_refused_until_the_gate_passes_then_ends_with_its_findings(
     res = harness.run_round_review(
         db_session, kit_dir, model="reviewer", solver_model="solver", llm_client=Reviewer(steps), root=tmp_path,
         listen_fn=lambda p: "how many foxes are there", audio=True,
-        solve_fn=lambda prompt, model: {"answer": "n3", "sure": True, "also_possible": [], "reason": "3"},
+        solve_fn=lambda prompt, model, shot: {"answer": "n3", "sure": True, "also_possible": [], "reason": "3"},
         max_turns=8,
     )  # fmt: skip
     assert res.run.status == "done", res
@@ -391,7 +391,7 @@ def test_tool_errors_say_what_to_do(kit_dir: Path, db_session: Session, tmp_path
     assert "[file missing]" in _run(sess, "Listen", db_session, tmp_path, round="counting-L1-s11").text
     rows = json.loads(_run(sess, "ListRounds", db_session, tmp_path).text)
     assert [r["round"] for r in rows] == ["counting-L0-s11", "counting-L1-s11", "order-x-s1"]
-    failing = _session(kit_dir, solve=lambda p, m: (_ for _ in ()).throw(ValueError("rate limit")))
+    failing = _session(kit_dir, solve=lambda p, m, shot: (_ for _ in ()).throw(ValueError("rate limit")))
     assert "solver could not run" in _run(failing, "Solve", db_session, tmp_path, round="counting-L0-s11").text
     assert failing.solve_failed
     sess.listens = harness.MAX_LISTENS
@@ -401,7 +401,9 @@ def test_tool_errors_say_what_to_do(kit_dir: Path, db_session: Session, tmp_path
     full.solves = {f"r{i}": {} for i in range(harness.MAX_SOLVES)}
     assert "most solves" in _run(full, "Solve", db_session, tmp_path, round="counting-L0-s11").text
     # a solver that names a tile the round does not have disagrees with the key rather than breaking the review
-    odd = _session(kit_dir, solve=lambda p, m: {"answer": "zz", "sure": False, "also_possible": [], "reason": "?"})
+    odd = _session(
+        kit_dir, solve=lambda p, m, shot: {"answer": "zz", "sure": False, "also_possible": [], "reason": "?"}
+    )
     assert (
         json.loads(_run(odd, "Solve", db_session, tmp_path, round="counting-L0-s11").text)["agrees_with_key"] is False
     )
@@ -468,7 +470,7 @@ def test_the_cli_reviews_a_kit_and_writes_json_and_markdown(
         given.append(kw["extra_notes"])
         kw.update(
             llm_client=Reviewer(steps), root=tmp_path, listen_fn=lambda p: "x",
-            solve_fn=lambda prompt, model: {"answer": "n3", "sure": True, "also_possible": [], "reason": "3"},
+            solve_fn=lambda prompt, model, shot: {"answer": "n3", "sure": True, "also_possible": [], "reason": "3"},
         )  # fmt: skip
         return real(s, kit, **kw)
 
@@ -526,7 +528,7 @@ def test_listening_is_credited_only_for_a_question_line_that_was_really_heard(
 def test_a_solver_that_is_rate_limited_waives_the_second_opinion(
     kit_dir: Path, db_session: Session, tmp_path: Path
 ) -> None:
-    sess = _session(kit_dir, solve=lambda p, m: (_ for _ in ()).throw(sm.JobFailed("503")))
+    sess = _session(kit_dir, solve=lambda p, m, shot: (_ for _ in ()).throw(sm.JobFailed("503")))
     assert "solver could not run" in _run(sess, "Solve", db_session, tmp_path, round="counting-L0-s11").text
     assert sess.solve_failed
     assert not any("Solve" in w for w in sess.more())
@@ -629,7 +631,7 @@ def test_a_solve_is_asked_once_per_round_and_only_a_done_complete_is_gated(
 ) -> None:
     calls: list[str] = []
 
-    def solver(prompt: str, model: str) -> dict[str, Any]:
+    def solver(prompt: str, model: str, shot: Path | None) -> dict[str, Any]:
         calls.append(model)
         return {"answer": "n3", "sure": True, "also_possible": [], "reason": "3"}
 
@@ -645,7 +647,10 @@ def test_a_clip_with_no_recorded_duration_is_still_listened_to_and_the_solver_ne
 ) -> None:
     seen: list[str] = []
 
-    def solver(prompt: str, model: str) -> dict[str, Any]:
+    def solver(prompt: str, model: str, shot: Path | None) -> dict[str, Any]:
+        assert shot is not None  # a picture's id alone says nothing of what it shows
+        assert shot.suffix == ".png"
+        assert "The board is attached" in prompt
         seen.append(prompt)
         return {"answer": "n3", "sure": True, "also_possible": [], "reason": "3"}
 
@@ -670,7 +675,7 @@ def test_no_transaction_is_held_open_while_the_solver_or_the_speech_model_runs(
     """A slow model call inside an open transaction is ended by the server's idle-in-transaction timeout."""
     open_during: list[str] = []
 
-    def solve(prompt: str, model: str) -> dict[str, Any]:
+    def solve(prompt: str, model: str, shot: Path | None) -> dict[str, Any]:
         open_during.append(f"solve:{db_session.in_transaction()}")
         return {"answer": "n3", "sure": True, "also_possible": [], "reason": "3"}
 
@@ -872,7 +877,7 @@ def test_two_refused_shapes_unlock_the_key_and_say_nothing_of_it(
     kit_dir: Path, db_session: Session, tmp_path: Path
 ) -> None:
     answer = {"answer": "p1", "sure": True, "also_possible": [], "reason": "?"}
-    sess = _session(kit_dir, solve=lambda p, m: dict(answer))
+    sess = _session(kit_dir, solve=lambda p, m, shot: dict(answer))
     said = _run(sess, "Solve", db_session, tmp_path, round="order-x-s1").text
     assert json.loads(said)["agrees_with_key"] is None  # not an arrangement, so no disagreement
     for _ in range(2):
@@ -894,7 +899,7 @@ def test_a_marker_that_fails_unlocks_nothing_and_disagrees_with_nothing(
 
     monkeypatch.setattr("strataagent.authoring.kinds.round_template.flashtap_cli", missing)
     solved = {"answer": {"count": 1}, "sure": True, "also_possible": [], "reason": "?"}
-    sess = _session(kit_dir, solve=lambda p, m: dict(solved))
+    sess = _session(kit_dir, solve=lambda p, m, shot: dict(solved))
     r = sess.kit.rounds[0]
     r["key"] = {"kind": "verifier_check", "answer": None, "key": {}, "generator": {"ref": "g", "version": 1}}
     r["blind"]["response_shape"] = {"count": "<number>"}

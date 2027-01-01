@@ -207,9 +207,14 @@ def system_prompt(audio: bool, words: bool) -> str:
 SOLVER_PROMPT = """You are a learner meeting this round of a learning game. You have the skill the round is about only as far as a
 learner at the step would. Answer the round from what is shown and said. Reply with JSON: {{"answer": "<a tile id, or for a place
 round an object of place id to piece ids; for a round that gives an answer shape, a JSON object of that shape>", "sure": true|false, "also_possible": ["<other tile ids that seem right too>"],
-"reason": "<one sentence>"}}. `sure` is false when more than one answer seems right, the question is unclear or you had to guess.
+"reason": "<one sentence>"}}. `sure` is false when more than one answer seems right, the question is unclear or you had to guess.{picture}
 
 {round}"""
+
+# A tile's picture is an id in the text ("concept-1382"), which nobody can see a thing in: judged on that, the solver failed
+# good rounds, and the template with them. It is shown the board, as a learner is.
+SOLVER_SEES = """ The board is attached as you would see it: go by what it shows. In the text below a `picture` may be only an id,
+and the tiles are in the same order as on the board."""
 
 SOLVER_SCHEMA: dict[str, Any] = {
     "type": "object",
@@ -230,7 +235,7 @@ def _release(ctx: ToolContext) -> None:
 
 
 ListenFn = Callable[[Path], str]
-SolveFn = Callable[[str, str], dict[str, Any]]
+SolveFn = Callable[[str, str, Path | None], dict[str, Any]]  # the prompt, the model, the board's picture
 MODEL_TROUBLE = (ValueError, RuntimeError, OSError, llm.LlmError, sm.Unavailable, sm.JobFailed)
 
 
@@ -245,7 +250,9 @@ def models_listen(path: Path) -> str:
     return "".join(str(s.get("text", "")) for s in segs).strip()
 
 
-def models_solve(prompt: str, model: str) -> dict[str, Any]:
+def models_solve(prompt: str, model: str, shot: Path | None) -> dict[str, Any]:
+    if shot:
+        return looking.models_look(prompt, [shot], model)
     from strataagent.lessons import readers
 
     raw = readers._ask(prompt, SOLVER_SCHEMA, model=model, app="strata-agent", max_tokens=400)  # pyright: ignore[reportPrivateUsage]
@@ -519,9 +526,11 @@ def build_tool_group(sess: ReviewSession) -> ToolGroup:
         if rid not in sess.solves:
             _release(_c)
             try:
-                got = sess.solve_fn(
-                    SOLVER_PROMPT.format(round=kitlib.render_blind(kit, r, notes=False)), sess.solver_model
+                shot = kit.file(str(r["shot"])) if r.get("shot") else None
+                asked = SOLVER_PROMPT.format(
+                    round=kitlib.render_blind(kit, r, notes=False), picture=SOLVER_SEES if shot else ""
                 )
+                got = sess.solve_fn(asked, sess.solver_model, shot)
             except MODEL_TROUBLE as e:
                 sess.solve_failed = True
                 return _err(f"the solver could not run: {e}")
@@ -645,7 +654,7 @@ def build_tool_group(sess: ReviewSession) -> ToolGroup:
                  {"type": "object", "properties": {**rid_param, "answer": {}}, "required": ["round", "answer"]}, attempt, read_only=False),
         ToolSpec("ShowKey", "After your Attempt: the keyed answer, each tile's feedback and how each wrong tile was made.",
                  {"type": "object", "properties": rid_param, "required": ["round"]}, show_key, read_only=True),
-        ToolSpec("Solve", "A different model solves the round blind from the text as a learner at the step might: its answer, whether it was sure, what else seemed right, and whether it agrees with the key.",
+        ToolSpec("Solve", "A different model solves the round blind from the board and the text as a learner at the step might: its answer, whether it was sure, what else seemed right, and whether it agrees with the key.",
                  {"type": "object", "properties": rid_param, "required": ["round"]}, solve, read_only=False),
     ]  # fmt: skip
     # A review asks each of these once per sampled round, so each takes several rounds in one call.

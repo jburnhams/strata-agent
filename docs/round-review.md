@@ -23,7 +23,7 @@ Output: `<kind>.json` (summary and findings) and `<kind>.md` per kind, and the f
 | `Listen` (only with `--audio`) | what a speech model (strata-models `transcribe`) hears in the clip of each line said before any answer, or one line; a clip that does not say its line shows |
 | `Attempt` | answer a round (a tile id, or place id to piece ids) and be told right or wrong and what that tap says. The first attempt is kept as evidence |
 | `ShowKey` | only after an attempt: the keyed answer, every tile's feedback and the generator that made each wrong tile |
-| `Solve` | a **different** model solves the round blind from the text as a learner at the step might (strata-models `text` role with a schema): its answer, whether it was sure, what else seemed right, whether it agrees with the key. A disagreement or an unsure solver marks an ambiguous round |
+| `Solve` | a **different** model solves the round blind from the screenshot and the text as a learner at the step might (strata-models `text` role with a schema): its answer, whether it was sure, what else seemed right, whether it agrees with the key. A disagreement or an unsure solver marks an ambiguous round |
 | `Complete` | ends with the summary and findings |
 
 ## The gate

@@ -81,7 +81,8 @@ SCHEMA: dict[str, Any] = {
 }
 
 
-def models_look(prompt: str, shots: Sequence[Path], model: str) -> Mapping[str, Any]:
+def models_look(prompt: str, shots: Sequence[Path], model: str) -> dict[str, Any]:
+    """A model shown pictures and asked for one JSON object."""
     from strata_python.clients import models
 
     from strataagent import settings
@@ -98,7 +99,7 @@ def models_look(prompt: str, shots: Sequence[Path], model: str) -> Mapping[str, 
     start, end = text.find("{"), text.rfind("}")
     raw: Any = json.loads(text[start : end + 1]) if start >= 0 else None
     if not isinstance(raw, dict):
-        raise ValueError("the looker answered with no JSON object")
+        raise ValueError("the model shown the board answered with no JSON object")
     return cast(dict[str, Any], raw)
 
 
