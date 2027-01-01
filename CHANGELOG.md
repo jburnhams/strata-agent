@@ -12,6 +12,14 @@ Asked (the owner, 2026-12-31, of Flashtap's review of made rounds: "why wouldnt 
 - **New** `tests/unit/test_round_made.py`: against a real local server standing in for Flashtap.
 - Answering the review of #341: an entry Flashtap sends with no template, version or rounds is that entry's error and the rest are still reviewed; an empty rounds argument no longer builds a sample kit.
 - `docs/round-review.md`: "The rounds Flashtap made overnight". Not built: the nightly run itself, which is a deployment's timer.
+## 2026-12-31: `RunCode` only where all its limits can be applied
+
+Asked (the owner, 2026-12-31): plan item 1.8, also raised by the review of #337.
+
+- `review/runbox.py`: `available()` now needs a systemd scope whose memory, process and CPU limits are read back from inside it; `unavailable()` says why not. A host that only had the namespaces used to run pull request code with no such caps.
+- `cli.py`: `doctor` has a "RunCode box" row.
+- `tests/unit/test_review_runbox.py`, `.github/workflows/ci.yml`: a host without the scope gets no tool; CI enables a user manager so the box's limits are tested there.
+- `docs/review.md`, `docs/implementation-plan.md`: say so; 1.8 done.
 
 ## 2026-12-31: a run at the top of its ladder restarts from a summary
 

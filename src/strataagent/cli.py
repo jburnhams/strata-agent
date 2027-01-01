@@ -10,7 +10,7 @@ import threading
 import time
 from collections.abc import Sequence
 from pathlib import Path
-from typing import TYPE_CHECKING, cast, get_args
+from typing import TYPE_CHECKING, Literal, cast, get_args
 
 from sqlalchemy import select
 from strata_python import cli as shared
@@ -24,7 +24,7 @@ from strataagent.models import ProblemReport, ReportCluster
 from strataagent.principals import Named, NamedRule, PrincipalRule, RuleName, TeamRule
 from strataagent.review import dispatcher as review_dispatcher
 from strataagent.review import queue as review_queue
-from strataagent.review import reveal, shares
+from strataagent.review import reveal, runbox, shares
 from strataagent.review import runtime as review_runtime
 from strataagent.reviewdata import cli as review_data_cli
 from strataagent.vectorise import agent_harness as vec_agent
@@ -1417,11 +1417,20 @@ def cmd_learnings(a: argparse.Namespace) -> int:
     return 0
 
 
+def _run_code_check() -> tuple[Literal["ok", "missing"], str]:
+    why = runbox.unavailable()
+    return ("missing", f"reviews get no RunCode: {why}") if why else ("ok", "namespaces and limits")
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="strata-agent")
     sub = p.add_subparsers(dest="cmd", required=True)
     shared.add_doctor(
-        sub, "strata-agent", __version__, ("fastapi", "uvicorn", "pydantic", "sqlalchemy", "strata_python")
+        sub,
+        "strata-agent",
+        __version__,
+        ("fastapi", "uvicorn", "pydantic", "sqlalchemy", "strata_python"),
+        checks=(shared.Check("RunCode box", _run_code_check, optional=True),),
     )
     r = sub.add_parser("run", help="queue (and optionally execute) a new agent run")
     r.add_argument("prompt", help="starting task instruction")
