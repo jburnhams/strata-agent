@@ -176,3 +176,20 @@ def test_a_run_between_turns_carries_a_deadline(db_session: Session) -> None:
     assert stepped.status == "running"
     assert stepped.lease_token is None
     assert stepped.lease_until is not None
+
+
+def test_the_deadline_is_written_by_the_commit_that_ends_the_step(
+    db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Written afterwards, another driver could start a turn in the gap and have the deadline put on it.
+    run = _run(db_session)
+    seen: list[tuple[str, bool]] = []
+    real = db_session.commit
+
+    def commit() -> None:
+        seen.append((run.status, run.lease_token is None and run.lease_until is None))
+        real()
+
+    monkeypatch.setattr(db_session, "commit", commit)
+    engine.step_run(db_session, run.id, llm_client=Waiting(0), tools=ToolGroup([make_complete_tool()]))
+    assert ("running", True) not in seen

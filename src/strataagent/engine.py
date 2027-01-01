@@ -1683,6 +1683,18 @@ def _llm_failure_outcome(e: llm.LlmError) -> dict[str, Any]:
     return outcome
 
 
+def _end_step(s: Session, run: AgentRun, state: dict[str, Any]) -> None:
+    """Commit a finished step. A run that stays `running` is between turns: nobody is inside it, so this same commit gives
+    it a deadline after which a worker may take it over. A commit made in the middle of a turn (a tool's own) carries none,
+    because the claim cleared it, and such a run is never taken over."""
+    now = datetime.datetime.now(datetime.UTC)
+    run.state_json = json.dumps(state)
+    run.updated = now
+    if run.status == "running" and run.lease_token is None:
+        run.lease_until = now + datetime.timedelta(seconds=LEASE_SECONDS)
+    s.commit()
+
+
 def step_run(
     s: Session,
     run_id: int,
@@ -1694,28 +1706,6 @@ def step_run(
 ) -> AgentRun:
     """Advance a run or poll its parked model job or MCP task. With `may_defer` (the worker, for a run nothing is waiting
     on inline) a model call with no plan allowance puts the run back to `queued` until `not_before` instead of waiting."""
-    run = _step(s, run_id, llm_client=llm_client, tools=tools, artifact_root=artifact_root, may_defer=may_defer)
-    if run.status == "running" and run.lease_token is None:
-        # Between turns: nobody is inside the run, so a worker may take it over once this lapses. A commit made in the
-        # middle of a turn (a tool's own) carries no deadline, and such a run is never taken over.
-        s.execute(
-            update(AgentRun)
-            .where(AgentRun.id == run.id, AgentRun.status == "running", AgentRun.lease_token.is_(None))
-            .values(lease_until=datetime.datetime.now(datetime.UTC) + datetime.timedelta(seconds=LEASE_SECONDS))
-        )
-        s.commit()
-    return run
-
-
-def _step(
-    s: Session,
-    run_id: int,
-    *,
-    llm_client: llm.LlmClient,
-    tools: ToolGroup,
-    artifact_root: Path | None = None,
-    may_defer: bool,
-) -> AgentRun:
     run = s.get(AgentRun, run_id)
     if run is None:
         raise KeyError(f"There is no run {run_id}.")
@@ -1780,9 +1770,7 @@ def _step(
         run.status = "running"
         calls = [llm.LlmToolCall.model_validate(call) for call in continuation["calls"]]
         _apply_tool_calls(s, run, spec, state, calls, tools, endings_only=endings_only, artifact_root=artifact_root)
-        run.state_json = json.dumps(state)
-        run.updated = datetime.datetime.now(datetime.UTC)
-        s.commit()
+        _end_step(s, run, state)
         return run
 
     if run.status == "waiting_llm":
@@ -1794,9 +1782,7 @@ def _step(
             run.pending_llm_job_id = None
             run.status = "running"
             _handle_overflow(s, run, spec, state, artifact_root=artifact_root)
-            run.state_json = json.dumps(state)
-            run.updated = datetime.datetime.now(datetime.UTC)
-            s.commit()
+            _end_step(s, run, state)
             return run
         except llm.LlmError as e:
             run.pending_llm_job_id = None
@@ -1804,9 +1790,7 @@ def _step(
                 run.status = "running"
             else:
                 _finish_run(s, run, state, status="failed", outcome=_llm_failure_outcome(e), reason=str(e))
-            run.state_json = json.dumps(state)
-            run.updated = datetime.datetime.now(datetime.UTC)
-            s.commit()
+            _end_step(s, run, state)
             return run
 
         if polled is None:
@@ -1814,9 +1798,7 @@ def _step(
         run.pending_llm_job_id = None
         run.status = "running"
         _apply_response(s, run, spec, state, polled, tools, endings_only=endings_only, artifact_root=artifact_root)
-        run.state_json = json.dumps(state)
-        run.updated = datetime.datetime.now(datetime.UTC)
-        s.commit()
+        _end_step(s, run, state)
         return run
 
     run.status = "running"
@@ -1864,9 +1846,7 @@ def _step(
                 outcome={"error": f"budget_exhausted: {exhausted}"},
                 reason=exhausted,
             )
-            run.state_json = json.dumps(state)
-            run.updated = datetime.datetime.now(datetime.UTC)
-            s.commit()
+            _end_step(s, run, state)
             return run
 
     def build_request() -> llm.LlmRequest:
@@ -1916,9 +1896,7 @@ def _step(
             run.pending_llm_job_id = job_id
             run.status = "waiting_llm"
             _emit(s, run, state, "llm_submitted", {"job_id": job_id, "priority": spec.priority})
-        run.state_json = json.dumps(state)
-        run.updated = datetime.datetime.now(datetime.UTC)
-        s.commit()
+        _end_step(s, run, state)
         return run
 
     # High-priority synchronous turn with one automatic overflow-stub retry. No transaction is open while the model answers: the
@@ -1948,26 +1926,20 @@ def _step(
                 state["messages"].pop()  # the notice is appended again when the turn is taken
             run.status = "queued"
             run.not_before = now + datetime.timedelta(seconds=e.seconds)
-            run.state_json = json.dumps(state)
-            run.updated = now
-            s.commit()
+            _end_step(s, run, state)
             return run
         except llm.ContextOverflowError:
             _end_lease(s, run.id, token)
             if _handle_overflow(s, run, spec, state, artifact_root=artifact_root):
                 endings_only = bool(state.get("final_turn_steered"))
                 continue
-            run.state_json = json.dumps(state)
-            run.updated = datetime.datetime.now(datetime.UTC)
-            s.commit()
+            _end_step(s, run, state)
             return run
         except llm.LlmError as e:
             _end_lease(s, run.id, token)
             if not _retry_empty_turn(s, run, state, e):
                 _finish_run(s, run, state, status="failed", outcome=_llm_failure_outcome(e), reason=str(e))
-            run.state_json = json.dumps(state)
-            run.updated = datetime.datetime.now(datetime.UTC)
-            s.commit()
+            _end_step(s, run, state)
             return run
         _end_lease(s, run.id, token)
         run.waiting_since = None
@@ -1975,16 +1947,12 @@ def _step(
     else:
         # Both attempts overflowed (first stubbed trailing tool results, second armed the final-turn steer);
         # persist the updated state so the next step runs the final-turn steer rather than replaying unstubbed history.
-        run.state_json = json.dumps(state)
-        run.updated = datetime.datetime.now(datetime.UTC)
-        s.commit()
+        _end_step(s, run, state)
         return run
 
     _apply_response(s, run, spec, state, resp, tools, endings_only=endings_only, artifact_root=artifact_root)
     _settle(s, run, state, llm_client, artifact_root=artifact_root)
-    run.state_json = json.dumps(state)
-    run.updated = datetime.datetime.now(datetime.UTC)
-    s.commit()
+    _end_step(s, run, state)
     return run
 
 
