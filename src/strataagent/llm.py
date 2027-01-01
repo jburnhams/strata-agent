@@ -5,6 +5,7 @@ Delegates HTTP transport, OpenAI chat payloads, and batch job submission/polling
 - `priority="normal" | "low"`: asynchronous `POST /api/jobs/bulk` on role `chat` (`clients.models.chat_submit`) +
   non-blocking `GET /api/jobs/{id}?wait=0` (`clients.models.poll`)."""
 
+import http.client
 import json
 import logging
 import re
@@ -434,7 +435,7 @@ class StrataModelsClient:
             with urllib.request.urlopen(post, timeout=10) as response:  # noqa: S310
                 cost = json.load(response)["list_cost_usd"]
             return None if cost is None else float(cost)
-        except (OSError, ValueError, KeyError, TypeError) as e:
+        except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError) as e:
             logger.warning("no list cost for %s: %s", model, e)
             return None
 

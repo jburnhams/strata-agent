@@ -84,6 +84,29 @@ def load(folder: str | Path) -> Kit:
     return Kit(root=root, doc=doc)
 
 
+def seen_by_browser(kit: Kit) -> dict[str, Json]:
+    """What the browser wrote of each round when its picture was taken (`render-report.json`), by round id: `board`, the
+    boxes to type in and whether there are keys for them, and `played`, what was pressed and the picture after it."""
+    path = kit.file("render-report.json")
+    try:
+        doc: Any = json.loads(path.read_text(encoding="utf-8")) if path else {}
+    except ValueError:  # the render check itself is reported as broken where its issues are read
+        return {}
+    rounds = cast(Json, doc).get("rounds") if isinstance(doc, dict) else None
+    if not isinstance(rounds, list):
+        return {}
+    return {str(cast(Json, r).get("id")): cast(Json, r) for r in cast("list[Any]", rounds) if isinstance(r, dict)}
+
+
+def played(kit: Kit, round_id: str) -> tuple[list[str], str | None]:
+    """What a browser pressed on a round, answering anyhow, and the picture of the board then (None: not played)."""
+    got = seen_by_browser(kit).get(round_id, {}).get("played")
+    if not isinstance(got, dict):
+        return [], None
+    shot = cast(Json, got).get("shot")
+    return [str(x) for x in cast("list[Any]", cast(Json, got).get("pressed") or [])], str(shot) if shot else None
+
+
 def dossier(kit: Kit) -> str:
     """The kind as the first message gives it: what it is, its skills with what the programmes say, its steps and aids."""
     return json.dumps(kit.kind, ensure_ascii=False, indent=1)

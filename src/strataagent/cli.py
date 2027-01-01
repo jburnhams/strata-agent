@@ -581,6 +581,43 @@ def cmd_lesson_specs(a: argparse.Namespace) -> int:
     return 0
 
 
+def _note_files(paths: Sequence[str]) -> list[str]:
+    try:  # read once, before any run: a typo is an error, not a traceback halfway through the kits
+        return [Path(f).read_text(encoding="utf-8").strip() for f in paths]
+    except OSError as e:
+        sys.exit(f"--note-file: {e}")
+
+
+def _round_cases(a: argparse.Namespace) -> int:
+    """Score the reviewer on the rounds of a folder's `cases.json` (docs/round-review.md, "Cases")."""
+    from strataagent.roundreview import cases
+    from strataagent.roundreview import harness as rr
+    from strataagent.roundreview.findings import Finding
+
+    if len(a.kits) < 2:
+        sys.exit("usage: strata-agent round-review cases FOLDER [CASE ...] [--counted-only]")
+    notes = [*a.note, *_note_files(a.note_file)]
+
+    def review(kit: Path) -> tuple[list[Finding], float]:
+        with db.session() as s:
+            res = rr.run_round_review(
+                s, kit, model=a.model, solver_model=a.solver_model, max_turns=a.max_turns, max_cost_usd=a.max_cost,
+                audio=a.audio, extra_notes=notes,
+            )  # fmt: skip
+            if not res.summary:
+                raise cases.Unfinished(
+                    f"the review did not finish (run #{res.run.id}, {res.run.status})", float(res.run.cost_usd)
+                )
+            return [Finding.model_validate(f.model_dump()) for f in res.findings], res.run.cost_usd
+
+    try:
+        done = cases.run(Path(a.kits[1]), None if a.counted_only else review, a.kits[2:])
+    except ValueError as e:
+        sys.exit(str(e))
+    print(json.dumps([r.model_dump() for r in done], indent=1) if a.json else cases.told(done))
+    return 0 if all(r.passed for r in done) else 1
+
+
 def cmd_round_review(a: argparse.Namespace) -> int:
     """Review kits of Flashtap rounds, run batch `--templates` triage, or trigger `refine` handoff."""
     from strataagent.roundreview import harness as rr
@@ -617,6 +654,9 @@ def cmd_round_review(a: argparse.Namespace) -> int:
                 + (f"@{queued.starting_version}" if queued.starting_version is not None else "")
             )
         return 0
+
+    if a.kits and a.kits[0] == "cases":
+        return _round_cases(a)
 
     if a.made:
         from strataagent.roundreview import made
@@ -704,10 +744,7 @@ def cmd_round_review(a: argparse.Namespace) -> int:
     out = Path(a.out) if a.out else None
     if out:
         out.mkdir(parents=True, exist_ok=True)
-    try:  # read once, before any run: a typo is an error, not a traceback halfway through the kits
-        note_files = [Path(f).read_text(encoding="utf-8").strip() for f in a.note_file]
-    except OSError as e:
-        sys.exit(f"--note-file: {e}")
+    note_files = _note_files(a.note_file)
     bad = 0
     for kit in map(Path, a.kits):
         with db.session() as s:
@@ -1911,7 +1948,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     sp.add_argument(
         "kits",
         nargs="*",
-        help="kit folders holding kit.json, or `refine <verdict_id_or_template_id>` to queue a refinement run",
+        help="kit folders holding kit.json, `refine <verdict_id_or_template_id>` to queue a refinement run, or "
+        "`cases FOLDER [CASE ...]` to score the reviewer on kept rounds whose faults are known",
+    )
+    sp.add_argument(
+        "--counted-only", action="store_true", help="with `cases`: only what code finds, with no model and no cost"
     )
     sp.add_argument(
         "--templates", action="store_true", help="batch-triage templates fetched from GET /api/v1/templates"

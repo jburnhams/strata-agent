@@ -3,9 +3,11 @@
 import json
 import subprocess
 import sys
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from typing import Any
 
@@ -487,11 +489,30 @@ def test_list_cost_is_asked_of_strata_models(http_server: Any, monkeypatch: pyte
     assert llm.StrataModelsClient("http://127.0.0.1:1").list_cost("sonnet", [step]) is None
 
 
+def test_a_cut_off_price_answer_is_no_price() -> None:
+    class Cut(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            self.rfile.read(int(self.headers["Content-Length"]))
+            self.send_response(200)
+            self.send_header("Content-Length", "100")
+            self.end_headers()
+            self.wfile.write(b'{"list_cost_usd": 0.5}')  # then the connection closes
+
+        def log_message(self, format: str, *args: Any) -> None:
+            pass
+
+    with HTTPServer(("127.0.0.1", 0), Cut) as server:
+        threading.Thread(target=server.handle_request, daemon=True).start()
+        direct = llm.StrataModelsClient(f"http://127.0.0.1:{server.server_port}")
+        assert direct.list_cost("sonnet", [llm.LlmUsage(tokens_in=1)]) is None
+
+
+@pytest.mark.parametrize("priced", [True, False])
 def test_a_run_over_acp_stops_at_its_token_limit_and_shows_a_list_cost(
-    db_session: Session, fake: Fake, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    db_session: Session, fake: Fake, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, priced: bool
 ) -> None:
     monkeypatch.setenv("FAKE_ACP_STEPS", json.dumps([[["lookup", {}]]] * 5))
-    client = fake(pricer=lambda _model, steps: 0.01 * len(steps))
+    client = fake(pricer=lambda _model, steps: 0.01 * len(steps) if priced else None)
     spec = engine.RunSpec(
         system_prompt="be brief",
         initial_user_message="go",
@@ -505,6 +526,6 @@ def test_a_run_over_acp_stops_at_its_token_limit_and_shows_a_list_cost(
     view = engine.summarize_run(final)
     assert view.status == "budget_exhausted"
     assert view.tokens_in >= 150
-    assert view.list_cost_usd > 0
     assert view.cost_usd == 0
-    assert view.unpriced_requests == 0
+    assert (view.list_cost_usd > 0) is priced
+    assert (view.unpriced_requests > 0) is not priced
