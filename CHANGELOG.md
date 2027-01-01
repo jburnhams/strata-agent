@@ -12,7 +12,7 @@ version 2 found none. Found by the deployed reviewer.
   the numbers. Deploy Flashtap first: an older one does not know the command.
 - `tests/unit/test_authoring_round_template.py`.
 
-Also, three false alarms in the first night's review of made rounds, each withdrawing a sound round: the number of a quick
+Also, three false alarms in the first night's review of made rounds: the number of a quick
 look's 3, 2, 1 read as the answer given away, the Wait and Go lamp read as a button, and seven drawn seeds counted as ten.
 
 - `roundreview/harness.py` `SYSTEM_PROMPT`: says what the count and the lamp are, and that a wrong number of drawn things is
@@ -20,6 +20,30 @@ look's 3, 2, 1 read as the answer given away, the Wait and Go lamp read as a but
   lamp and of counts. Not scored again on the test set. Flashtap's side (the picture waits for the count) is in its #447.
 - The same prompt: a short printed tile that is said aloud is no fault (the owner, 2027-01-01: "Short tiles with voice over
   are ok"). About 30 of the 131 findings on the story drafts were that. Six words as the length of "short" is ours.
+
+## 2027-01-01: review models and efforts are drawn by score per million tokens
+
+The owner asked for the draw to follow acted-on, severity-weighted findings per million tokens instead of findings for a review.
+
+- `armodds.py`: an arm's worth is that measure over the first reviews of merged pull requests in the last 14 days, read from the review
+  data store. The cap of 3 findings and the charge for effort are gone.
+- `cli.py`: `review odds` shows the score for a review and per million tokens.
+- `tests/unit/test_armodds.py`, `docs/review.md`: to match.
+
+## 2027-01-01: a picture that says its own name is not the answer given away
+
+Asked: the owner passed two Flashtap reading drafts whose only major finding was that the pictures say their names. The word is
+printed and never said, so it still has to be read.
+
+- `roundreview/harness.py`: the reviewer's list of things that are not faults says so, and says when it is one: the answer's name said
+  by the question or a cue in a round that credits reading.
+- `docs/round-review.md`; `tests/unit/test_round_review.py`.
+
+## 2027-01-01: gpt-6.1-terra takes gpt-6-luna's place in `acp-small`
+
+The owner asked to retire luna, which over 28 to 31 December found the fewest acted-on findings per token of the four review models.
+
+- `acp_groups.py`: the default `acp-small` names `codex/gpt-6.1-terra` instead of `codex/gpt-6-luna`. The live setting was changed the same way.
 
 ## 2027-01-01: a model over its limit is no fault of the round
 

@@ -1,3 +1,4 @@
+import datetime
 import json
 from collections import Counter
 from contextlib import nullcontext
@@ -8,26 +9,29 @@ from strataagent import armodds, cli, llm
 from strataagent.acp import AcpClient
 from strataagent.acp_groups import Member
 from strataagent.armodds import Arm, Seen
-from strataagent.models import AgentRun, RunEvent
+from strataagent.models import AgentRun, PipelineRun, PrReview, RdItem, RdPr, RunEvent
 
 A, B = "codex/a", "claude-code/b"
+
+
+def seen_(runs: int, per_mtok: float) -> Seen:
+    return Seen(runs, per_mtok * runs, runs * 1_000_000)
 
 
 def test_no_findings_data_is_an_even_draw() -> None:
     arms = [(A, "low"), (A, "high"), (B, "low")]
     assert armodds.weights(arms, {}) == [1.0, 1.0, 1.0]
-    assert armodds.weights(arms, {(A, "low"): Seen(50, 0)}) == [1.0, 1.0, 1.0]  # nothing was found by anyone
+    assert armodds.weights(arms, {(A, "low"): seen_(50, 0)}) == [1.0, 1.0, 1.0]  # nothing was found by anyone
 
 
-def test_weights_follow_findings_with_a_charge_for_effort() -> None:
-    seen = {(A, "low"): Seen(100, 100), (A, "high"): Seen(100, 100), (B, "low"): Seen(100, 200)}
-    low, high, better, unknown = armodds.weights([(A, "low"), (A, "high"), (B, "low"), (B, "high")], seen)
-    assert better > low > high  # as many findings for more effort is worth less
-    assert better > unknown > high  # an arm with no reviews takes the average
+def test_weights_follow_score_per_token() -> None:
+    seen = {(A, "low"): Seen(100, 100, 50_000_000), (A, "high"): Seen(100, 100, 100_000_000)}
+    low, high, unknown = armodds.weights([(A, "low"), (A, "high"), (B, "low")], seen)
+    assert low > unknown > high  # the same findings for twice the tokens is worth half; no reviews takes the average
 
 
 def test_a_few_reviews_move_an_arm_little_and_none_is_dropped() -> None:
-    seen = {(A, "low"): Seen(1000, 1000), (B, "low"): Seen(1, 0), (B, "medium"): Seen(100000, 0)}
+    seen = {(A, "low"): seen_(1000, 1), (B, "low"): seen_(1, 0), (B, "medium"): seen_(100000, 0)}
     good, few, none = armodds.weights([(A, "low"), (B, "low"), (B, "medium")], seen)
     average = 1 / 3
     assert few == pytest.approx(average * 20 / 21)
@@ -36,44 +40,144 @@ def test_a_few_reviews_move_an_arm_little_and_none_is_dropped() -> None:
 
 
 def test_table_chances_sum_to_one_and_a_fixed_effort_is_one_arm() -> None:
-    rows = armodds.table([(A, None), (B, "medium")], ["low", "high"], {(A, "low"): Seen(10, 10)})
+    rows = armodds.table([(A, None), (B, "medium")], ["low", "high"], {(A, "low"): seen_(10, 1)})
     assert [(m, e) for m, e, *_ in rows] == [(A, "low"), (A, "high"), (B, "medium")]
     assert sum(r[-1] for r in rows) == pytest.approx(1.0)
 
 
-def _run(s, *, findings: int, model: str, effort: str, followup: bool = False, stage: str = "review") -> None:  # type: ignore[no-untyped-def]
-    run = AgentRun(
-        template_name=armodds.TEMPLATE_NAME,
-        template_version=1,
+def _review(  # type: ignore[no-untyped-def]
+    s,
+    *,
+    items: list[tuple[str, str, str, str]],
+    arms: list[str] | None = None,
+    state: str = "MERGED",
+    posted: int | None = None,
+    followup: bool = False,
+    detail: str = "posted",
+    truncated: bool = False,
+    stale: bool = False,
+) -> None:
+    """A review of its own pull request: one run per model of `arms`, and `items` (cls, severity, valid, acted) in the store."""
+    now = datetime.datetime.now(datetime.UTC)
+    pipeline = PipelineRun(
+        pipeline_name="github.pr-review",
         status="done",
-        priority="high",
-        model="acp-small",
-        spec_json=json.dumps({"context": {"stage": stage, "followup": followup}}),
+        current_stage=0,
+        input_json="{}",
         state_json="{}",
-        resolved_model=model,
-        pending_llm_job_id=None,
-        parent_run_id=None,
-        pipeline_run_id=None,
-        stage_name=None,
-        outcome_json=json.dumps({"status": "done", "findings": [{}] * findings}),
+        output_json=None,
+        created=now,
+        updated=now,
     )
-    s.add(run)
+    s.add(pipeline)
     s.flush()
-    for seq, (m, e) in enumerate([("codex/earlier", "low"), (model, effort)]):
-        payload = json.dumps({"resolved_model": m, "reasoning_effort": e})
-        s.add(RunEvent(run_id=run.id, seq=seq, kind="llm_response", payload_json=payload, created=run.created))
+    n = pipeline.id
+    s.add(
+        PrReview(
+            repo="o/r",
+            number=n,
+            head_sha=f"{n:040d}",
+            status="done",
+            created=now,
+            updated=now,
+            pipeline_run_id=n,
+            detail=detail,
+            findings_posted=len(items) if posted is None else posted,
+            github_review_id=1000 + n,
+        )
+    )
+    pr = RdPr(
+        repo="o/r",
+        number=n,
+        title="t",
+        author="a",
+        author_is_bot=False,
+        state=state,
+        draft=False,
+        created=now,
+        head_sha=f"{n:040d}",
+        base_ref="main",
+        additions=1,
+        deletions=0,
+        changed_files=1,
+        commits=1,
+        body_chars=0,
+        labels_json="[]",
+        features_json="{}",
+        truncated=truncated,
+        features_version="1",
+        github_updated=now,
+        collected=now - datetime.timedelta(days=1) if stale else now + datetime.timedelta(minutes=1),
+    )
+    s.add(pr)
+    s.flush()
+    for i, (cls, severity, valid, acted) in enumerate(items):
+        s.add(
+            RdItem(
+                pr_id=pr.id,
+                kind="inline",
+                github_id=i,
+                reviewer="strata-agent",
+                reviewer_is_bot=True,
+                created=now,
+                body="b",
+                cls=cls,
+                cls_by="x",
+                severity=severity,
+                category="c",
+                valid=valid,
+                judge_json="{}",
+                judged_by="x",
+                github_review_id=1000 + n,
+                acted=acted,
+            )
+        )
+    for k, model in enumerate(arms or [A]):
+        run = AgentRun(
+            template_name=armodds.TEMPLATE_NAME,
+            template_version=1,
+            status="done",
+            priority="high",
+            model="acp-small",
+            spec_json=json.dumps({"context": {"stage": "review" if k == 0 else f"pass{k + 1}", "followup": followup}}),
+            state_json="{}",
+            resolved_model=model,
+            pending_llm_job_id=None,
+            parent_run_id=None,
+            pipeline_run_id=n,
+            stage_name=None,
+            outcome_json="{}",
+            tokens_in=900,
+            tokens_out=100,
+        )
+        s.add(run)
+        s.flush()
+        for seq, m in enumerate(["codex/earlier", model]):
+            payload = json.dumps({"resolved_model": m, "reasoning_effort": "low"})
+            s.add(RunEvent(run_id=run.id, seq=seq, kind="llm_response", payload_json=payload, created=run.created))
 
 
-def test_history_counts_first_reviews_under_the_arm_that_answered_last(db_session) -> None:  # type: ignore[no-untyped-def]
+def test_history_scores_acted_findings_of_merged_first_reviews_per_token(db_session) -> None:  # type: ignore[no-untyped-def]
     session = db_session
-    _run(session, findings=2, model=A, effort="low")
-    _run(session, findings=9, model=A, effort="low")  # capped
-    _run(session, findings=1, model=A, effort="low", followup=True)
-    _run(session, findings=1, model=A, effort="low", stage="verify")
+    acted = ("finding", "high", "yes", "lines")
+    _review(session, items=[acted, ("finding", "nit", "unclear", "symbol")])  # 4.25
+    _review(session, items=[("finding", "low", "no", "lines"), ("finding", "medium", "yes", "none")])  # 0
+    _review(session, items=[], arms=[A, A])  # found nothing: counts, with both runs' tokens
+    _review(session, items=[acted], state="OPEN")
+    _review(session, items=[("finding", "low", "yes", "")])  # fate not read yet
+    _review(session, items=[("", "", "", "")])  # not judged yet
+    _review(session, items=[], posted=2)  # findings the store does not hold
+    _review(session, items=[acted], stale=True)  # not collected since the review
+    _review(session, items=[acted], followup=True)
+    _review(session, items=[acted], detail="dry_run")
+    _review(session, items=[acted], posted=2)  # only one of its two findings was collected
+    _review(session, items=[acted], truncated=True)
+    _review(session, items=[("error", "", "", "")])  # the judge could not answer
+    _review(session, items=[acted], arms=[A, B])  # two arms
     session.commit()
-    assert armodds.history(session) == {(A, "low"): Seen(2, 5)}
+    assert armodds.history(session) == {(A, "low"): Seen(3, 4.25, 4000)}
     odds = armodds.Odds(lambda: nullcontext(session))
-    assert odds([(A, "low"), (B, "low")]) == [pytest.approx(2.5), pytest.approx(2.5)]
+    assert odds([(A, "low"), (B, "low")]) == [pytest.approx(1062.5), pytest.approx(1062.5)]
 
 
 def test_an_unreadable_history_is_an_even_draw() -> None:
