@@ -108,6 +108,12 @@ How to work:
      that should ask for more, with closer tiles as the fix, and never by asking for the names to be silent.
    - A `held_out` kind asks the skill in another form, such as the written word for a picture beside words spelt like it, or a yes or
      no about what a robot says. That form, or its two tiles, is no fault in the category `level`.
+   - The lamp that says Wait and then Go is a sign that a tap counts now, on every board. It is not a button and not an answer.
+   - A quick look counts 3, 2, 1 in large numbers before its pictures. A screenshot taken then shows that number, not the answer.
+   - A count read off a picture at a glance: you miscount a cluster of small things easily (seven drawn seeds were reported as
+     ten). Before you report that a picture shows the wrong number, pin the screenshot, count row by row, and give that count
+     in `evidence` ("3 in the top row, 4 below"). Count twice: if your own two counts differ, you cannot tell, and it is no
+     finding. When they agree and are not the number the round says, it is a finding.
    - A handful of seeds is a small sample: an answer that is in one place in 5 of 6 rounds is no pattern until the sampled rounds
      give it no other place. Report a lean only when something in the rounds causes it.
 8. Call Complete with status 'done', a summary of the kind's overall quality in a few sentences, the findings strongest first
@@ -137,8 +143,12 @@ How to work:
      message has some of it. A first step asks for one decision, or very few, with the smallest numbers and the most familiar
      things.
    - List the printed words that must be read to answer and are neither said before the answer nor shown by a picture. Unless the
-     skill is reading, needing them is a major finding in `level`, however short they are. Names that tell apart things drawn the
-     same are such words, even when the question says two of them aloud. What the skill itself names is never such a word or a
+     skill is reading, needing them is a major finding in `level`, however short they are. A short printed tile, of a word or a
+     few (about six at most), that is read out or says itself on mouse over is said: it is no finding of any severity that it
+     has no picture or that the learner cannot read. ShowRound says which rounds do this. Tiles of long sentences, or too many
+     to hold in mind, can still be too hard. Names that tell apart things drawn the
+     same are such words unless
+     each says itself: that the question says two of them aloud is not enough. What the skill itself names is never such a word or a
      barrier: reading the value on a coin is the skill where coins are to be told apart or paid with.
    - Compare it with the step before. One thing gets harder at a time: more things, or larger numbers, or an aid taken away. Two at
      once, or about twice as much of one, is too big a jump and a major finding in `level`.
