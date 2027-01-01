@@ -3,6 +3,7 @@ those rounds, and the findings handed back. Flashtap is a real local server; the
 Flashtap checkout and a model, are passed in (tests/unit/test_round_review.py runs the review itself)."""
 
 import json
+import subprocess
 import threading
 from collections.abc import Generator
 from contextlib import contextmanager
@@ -120,10 +121,16 @@ def test_each_template_is_reviewed_on_a_kit_of_its_made_rounds_and_the_findings_
     assert (many.posted, many.rounds, many.findings, many.run_id) == (True, 2, 2, 1)
     assert many.flashtap["major"] == 1
     assert (few.posted, few.findings) == (True, 1)  # the render check is a finding too
-    assert (gone.posted, gone.error) == (False, "RuntimeError: Flashtap has no spec for gone@9.")
+    # Nobody could read its rounds: handed back as a major finding, so Flashtap withdraws them.
+    assert (gone.posted, gone.error, gone.findings) == (True, "", 1)
+    assert gone.unreviewed == "RuntimeError: Flashtap has no spec for gone@9."
     assert out.spent_usd == pytest.approx(0.4)
     posts = [x["body"] for x in seen if x["method"] == "POST"]
-    assert [p[0]["template_id"] for p in posts] == ["many", "few"]
+    assert [p[0]["template_id"] for p in posts] == ["many", "few", "gone"]
+    (finding,) = posts[2][0]["findings"]
+    assert (finding["round"], finding["severity"], finding["category"]) == ("kind", "major", "unreviewed")
+    assert "no spec for gone@9" in finding["body"]
+    assert posts[2][0]["rounds"] == [{"level": 0, "seed": 1}]
     sent = posts[0][0]
     assert sent["rounds"] == [{"level": 0, "seed": 11}, {"level": 1, "seed": 12}]
     assert (sent["version"], sent["run_id"], sent["solver_disagreed"]) == (1, 1, ["many-L1-s12"])
@@ -141,7 +148,7 @@ def test_each_template_is_reviewed_on_a_kit_of_its_made_rounds_and_the_findings_
     }
 
 
-def test_an_unfinished_review_posts_nothing_and_a_spent_budget_stops_the_run(db_session: Session) -> None:
+def test_an_unfinished_review_is_a_major_finding_and_a_spent_budget_stops_the_run(db_session: Session) -> None:
     kits: list[tuple[str, int, str]] = []
     with _flashtap() as (base, seen):
         out = made.review_made(
@@ -149,13 +156,41 @@ def test_an_unfinished_review_posts_nothing_and_a_spent_budget_stops_the_run(db_
             made.MadeBatchIn(flashtap_url=base, max_cost_usd=0.2, limit=2),
             **_fakes(kits, unfinished="many"),
         )
-        assert [x for x in seen if x["method"] == "POST"] == []
+        (post,) = [x["body"][0] for x in seen if x["method"] == "POST"]
+    assert (post["template_id"], post["run_id"]) == ("many", 1)
+    assert [(f["severity"], f["body"]) for f in post["findings"]] == [("major", "the review did not finish")]
     many, few = out.reviews
-    assert many.error == "the review did not finish; its rounds stay due"
+    assert (many.unreviewed, many.error) == ("the review did not finish", "")
     assert few.error == "not reviewed: the run's budget was spent"
     assert (out.stopped_reason, kits) == ("budget_cap", [("many", 1, "0:11,1:12")])
     with _flashtap(due={"detail": "no"}) as (base, _), pytest.raises(RuntimeError, match="did not answer"):
         made.review_made(db_session, made.MadeBatchIn(flashtap_url=base))
+
+
+def test_when_no_template_can_be_reviewed_the_run_has_failed_and_the_rounds_stay_due(db_session: Session) -> None:
+    def kit(*_a: Any) -> tuple[Path, list[dict[str, Any]]]:
+        raise subprocess.TimeoutExpired("flashtap", 600)
+
+    with _flashtap() as (base, seen):
+        out = made.review_made(db_session, made.MadeBatchIn(flashtap_url=base), kit_fn=kit)
+        assert not [x for x in seen if x["method"] == "POST"]
+        assert all("its rounds stay due" in r.error and not r.unreviewed and not r.posted for r in out.reviews)
+        alone = made.review_made(db_session, made.MadeBatchIn(flashtap_url=base, limit=1), kit_fn=kit)
+    assert [(r.posted, r.error) for r in alone.reviews] == [(True, "")]  # one failure may be the rounds' own
+
+
+def test_findings_flashtap_does_not_take_are_an_error_of_the_run(
+    db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = rt._http_json  # pyright: ignore[reportPrivateUsage]
+
+    def http(method: str, url: str, *a: Any) -> Any:
+        return real(method, url.replace("made/reviews", "nowhere") if method == "POST" else url, *a)
+
+    monkeypatch.setattr(rt, "_http_json", http)
+    with _flashtap() as (base, _):
+        out = made.review_made(db_session, made.MadeBatchIn(flashtap_url=base), **_fakes([]))
+    assert all(r.error and not r.posted for r in out.reviews)
 
 
 def test_a_bad_entry_is_its_own_error_and_the_others_are_still_reviewed(db_session: Session) -> None:
@@ -206,8 +241,13 @@ def test_the_command_and_the_route(
         assert cli.main(["round-review", "--made", "--flashtap-url", base, "--limit", "2"]) == 0
         shown = capsys.readouterr().out
         assert "many@1: 2 rounds, 1 findings, $0.2000 (clean 1, minor 0, major 1, unknown 0)" in shown
-        assert "templates waiting=3 reviewed=2" in shown
-        assert cli.main(["round-review", "--made", "--flashtap-url", base, "--json"]) == 1  # `gone` could not be read
+        assert "templates waiting=3 reviewed=2 could not be reviewed=0" in shown
+        assert cli.main(["round-review", "--made", "--flashtap-url", base]) == 0  # `gone` could not be read
+        shown = capsys.readouterr().out
+        assert "gone@9: 1 rounds, 1 findings" in shown
+        assert "NOT REVIEWED, handed back as major" in shown
+        assert "reviewed=2 could not be reviewed=1" in shown
+        assert cli.main(["round-review", "--made", "--flashtap-url", base, "--json"]) == 0
         assert json.loads(capsys.readouterr().out)["waiting"] == 3
         monkeypatch.setenv("FLASHTAP_URL", base)
         got = client.post("/api/round-review/made", json={"limit": 1})

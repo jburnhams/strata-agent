@@ -3450,6 +3450,11 @@
       "title": "Template Id",
       "type": "string"
      },
+     "unreviewed": {
+      "default": "",
+      "title": "Unreviewed",
+      "type": "string"
+     },
      "version": {
       "title": "Version",
       "type": "integer"
@@ -3464,6 +3469,7 @@
      "cost_usd",
      "posted",
      "flashtap",
+     "unreviewed",
      "error"
     ],
     "title": "MadeReviewOut",

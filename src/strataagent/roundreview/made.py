@@ -15,12 +15,16 @@ findings the other:
    night; that rule is Flashtap's, not ours. A screenshot check that failed goes as a finding too, since a board that
    draws wrongly is what a learner would meet.
 
-A review that did not finish posts nothing, so its rounds stay due and in play and the next run asks again. One
-template's failure does not stop the others.
+Rounds that could not be reviewed (no spec, a kit that could not be made, a review that did not finish) are handed back
+with a major finding that says why, so Flashtap withdraws them: no learner meets a round nobody could read, and the run
+itself has not failed (the owner, 2027-01-01). Two cases stay due for the next run instead, as errors of the run: rounds
+never tried (the budget was spent, or the entry names none), and a run in which several templates were tried and not one
+could be reviewed, which says the reviewer is down and nothing about the rounds.
 """
 
 from __future__ import annotations
 
+import subprocess
 import tempfile
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
@@ -60,7 +64,8 @@ class MadeReviewOut(ApiModel):
     posted: bool = False
     # What Flashtap did with it (its counts: clean, minor, major, unknown), when it was posted.
     flashtap: dict[str, Any] = Field(default_factory=lambda: cast(dict[str, Any], {}))
-    error: str = ""
+    unreviewed: str = ""  # why its rounds could not be reviewed; they were handed back as a major finding
+    error: str = ""  # a fault of the run: its rounds stay due
 
 
 class MadeBatchOut(ApiModel):
@@ -120,6 +125,18 @@ def render_findings(issues: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]
     return out
 
 
+def _could_not_review(why: str) -> dict[str, Any]:
+    """The finding for rounds nobody could read: on the kind, so that every round asked for is withdrawn."""
+    return {
+        "round": "kind",
+        "severity": "major",
+        "category": "unreviewed",
+        "title": "Could not be reviewed",
+        "body": why,
+        "evidence": "strata-agent round-review --made",
+    }
+
+
 def review_made(
     s: Session,
     req: MadeBatchIn,
@@ -139,6 +156,19 @@ def review_made(
     # Most rounds first: under a limit or a budget, the review that clears the most rounds goes first.
     wanted.sort(key=lambda w: (-len(cast(list[Any], w.get("rounds") or [])), str(w.get("template_id"))))
     out = MadeBatchOut(waiting=len(wanted))
+    reviewed = 0
+    failed: list[tuple[MadeReviewOut, list[dict[str, Any]]]] = []  # tried and not reviewed, with their rounds
+
+    def hand_back(one: MadeReviewOut, rounds: list[dict[str, Any]], findings: list[dict[str, Any]], **run: Any) -> None:
+        body = {"template_id": one.template_id, "version": one.version, "rounds": rounds, "findings": findings, **run}
+        try:
+            _, kept = rt._http_json("POST", f"{base_url}/api/v1/made/reviews", cast(Any, [body]))  # pyright: ignore[reportPrivateUsage]
+        except (ValueError, RuntimeError, OSError) as e:
+            one.error = f"{type(e).__name__}: {e}"
+            return
+        one.findings, one.posted = len(findings), True
+        one.flashtap = dict(cast(Mapping[str, Any], kept)) if isinstance(kept, Mapping) else {}
+
     for w in wanted[: req.limit] if req.limit is not None else wanted:
         # Read leniently: an entry Flashtap sent badly is that template's error, never the end of the run.
         tid, raw_version = str(w.get("template_id") or ""), w.get("version")
@@ -175,32 +205,28 @@ def review_made(
                 )
             one.run_id, one.cost_usd = res.run.id, float(res.run.cost_usd)
             out.spent_usd += one.cost_usd
-            if not res.summary:
-                one.error = "the review did not finish; its rounds stay due"
-                continue
-            findings = [*(f.model_dump(mode="json") for f in res.findings), *render_findings(render_issues)]
-            one.findings = len(findings)
-            _, kept = rt._http_json(  # pyright: ignore[reportPrivateUsage]
-                "POST",
-                f"{base_url}/api/v1/made/reviews",
-                cast(
-                    Any,
-                    [
-                        {
-                            "template_id": tid,
-                            "version": version,
-                            "rounds": rounds,
-                            "findings": findings,
-                            "run_id": res.run.id,
-                            "model": str(res.run.resolved_model or reviewer),
-                            "solver_disagreed": list(res.solver_disagreed),
-                        }
-                    ],
-                ),
-            )
-            one.posted = True
-            one.flashtap = dict(cast(Mapping[str, Any], kept)) if isinstance(kept, Mapping) else {}
-        except (KeyError, ValueError, RuntimeError, OSError) as e:
+        except (KeyError, ValueError, RuntimeError, OSError, subprocess.SubprocessError) as e:
             s.rollback()
-            one.error = f"{type(e).__name__}: {e}"
+            one.unreviewed = f"{type(e).__name__}: {e}"
+            failed.append((one, rounds))
+            continue
+        if not res.summary:
+            one.unreviewed = "the review did not finish"
+            failed.append((one, rounds))
+            continue
+        reviewed += 1
+        hand_back(
+            one,
+            rounds,
+            [*(f.model_dump(mode="json") for f in res.findings), *render_findings(render_issues)],
+            run_id=res.run.id,
+            model=str(res.run.resolved_model or reviewer),
+            solver_disagreed=list(res.solver_disagreed),
+        )
+    for one, rounds in failed:  # last, when it is known whether the reviewer worked at all
+        if not reviewed and len(failed) > 1:
+            one.error = f"{one.unreviewed}; no template could be reviewed, so its rounds stay due"
+            one.unreviewed = ""
+        else:
+            hand_back(one, rounds, [_could_not_review(one.unreviewed)], run_id=one.run_id, model=reviewer)
     return out

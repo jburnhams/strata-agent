@@ -2276,6 +2276,11 @@ export interface components {
             run_id: number | null;
             /** Template Id */
             template_id: string;
+            /**
+             * Unreviewed
+             * @default
+             */
+            unreviewed: string;
             /** Version */
             version: number;
         };
