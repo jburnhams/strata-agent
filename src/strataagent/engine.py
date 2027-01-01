@@ -1586,6 +1586,15 @@ def aware(when: datetime.datetime) -> datetime.datetime:
     return when if when.tzinfo else when.replace(tzinfo=datetime.UTC)
 
 
+def parked(run: AgentRun) -> bool:
+    """A run put back in the queue for want of plan allowance whose retry time has not come: nobody drives it yet."""
+    return (
+        run.status == "queued"
+        and run.not_before is not None
+        and aware(run.not_before) > datetime.datetime.now(datetime.UTC)
+    )
+
+
 def lease_expired(run: AgentRun) -> bool:
     """True for a run that was waiting on a model call whose driver has gone: the lease has lapsed."""
     return run.lease_token is not None and (

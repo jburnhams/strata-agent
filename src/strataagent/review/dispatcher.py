@@ -25,7 +25,7 @@ from sqlalchemy.orm import Session
 from strata_python.contracts import ApiModel
 from strata_python.github import PullRequest
 
-from strataagent import llm, pipelines
+from strataagent import engine, llm, pipelines
 from strataagent.models import AgentRun, PipelineRun, PrReview
 from strataagent.review import followup, modelshare, policy, queue
 from strataagent.review.diff import counted_size
@@ -213,6 +213,7 @@ def review_pr(
     since: datetime.datetime | None = None,
     fresh: bool = False,
     auto: bool = False,
+    may_defer: bool = False,
 ) -> PrReview | None:
     """Review the PR's current head once, or the commit `at_sha` names (a head the PR had earlier: the back-test reviews the code
     its reviewers saw, not the fixed code now at the head; the diff is still merge-base..that commit, and nothing is ever posted). Returns its row (new, or the existing one when the head was already taken).
@@ -262,7 +263,14 @@ def review_pr(
             return find(s, repo, number, head)
         s.refresh(existing)
         return _run_review(
-            s, rt, existing, llm_client=llm_client, pinned=pinned, allow_closed=allow_closed, resume=True
+            s,
+            rt,
+            existing,
+            llm_client=llm_client,
+            pinned=pinned,
+            allow_closed=allow_closed,
+            resume=True,
+            may_defer=may_defer,
         )
     if existing is not None and replace_row == existing.id and not force and resumable(s, existing):
         # The attempt was cut off with its pipeline run unfinished (a restart, a crash): the agent run is kept in the ledger, so
@@ -279,7 +287,14 @@ def review_pr(
             return find(s, repo, number, head)
         s.refresh(existing)
         return _run_review(
-            s, rt, existing, llm_client=llm_client, pinned=pinned, allow_closed=allow_closed, resume=True
+            s,
+            rt,
+            existing,
+            llm_client=llm_client,
+            pinned=pinned,
+            allow_closed=allow_closed,
+            resume=True,
+            may_defer=may_defer,
         )
     if existing is not None and replace_row is not None:
         # A poll chose to take over this one attempt (an interrupted pass, or a retry after an infrastructure failure). If another poll got
@@ -307,6 +322,8 @@ def review_pr(
         existing.detail = f"replaced; head {existing.head_sha}"  # the key below is renamed to free the unique slot
         existing.head_sha = f"{existing.head_sha[:30]}~{existing.id:09d}"[:40]
         s.commit()
+        # At once: a GitHub call below may raise, and nothing else would find the replaced row's parked runs until the next review.
+        _drop_superseded_parked(s, rt, repo, number)
 
     # A head taken again (`--force`, `@bot re-review`) was reviewed before: that review is the prior session, and what is asked is a second look.
     retrigger = existing is not None and asked_again
@@ -316,6 +333,7 @@ def review_pr(
     def skip(reason: str) -> PrReview | None:
         """Record the head as skipped and, when reviews are posted, say so on the PR: a PR the poller has seen is never silent."""
         row = _claim(s, pr, "skipped", reason, at_sha)
+        _drop_superseded_parked(s, rt, repo, number)
         said = row is not None and rt.post_reviews and not pinned and not allow_closed
         if (
             row is not None
@@ -371,6 +389,7 @@ def review_pr(
         if why is not None:
             return skip(why)
     row = _claim(s, pr, "running", "", at_sha)
+    _drop_superseded_parked(s, rt, repo, number)
     if row is None:
         return find(s, repo, number, head)
     return _run_review(
@@ -385,6 +404,7 @@ def review_pr(
         requested=requested,
         split_refused=split_refused,
         requested_model=requested_model,
+        may_defer=may_defer,
     )
 
 
@@ -551,6 +571,7 @@ def _run_review(
     requested: bool = False,
     split_refused: str = "",
     requested_model: str = "",
+    may_defer: bool = False,
 ) -> PrReview:
     """Run the review pipeline for the claimed row (or resume its run), with its first cohort frozen for every later attempt."""
     repo, number, head = row.repo, row.number, row.head_sha
@@ -633,17 +654,21 @@ def _run_review(
             # A failure the pipeline carries on from at the stage it failed at.
             prun = s.get(PipelineRun, row.pipeline_run_id)
             if prun is not None and prun.status == "failed":
-                run = pipelines.reopen_failed(s, row.pipeline_run_id, build_pipeline(rt), llm_client=llm_client)
+                run = pipelines.reopen_failed(
+                    s, row.pipeline_run_id, build_pipeline(rt), llm_client=llm_client, may_defer=may_defer
+                )
             else:
                 if prun is None:
                     raise ValueError(f"review {row.id} lost its durable pipeline while resuming")
-                run = pipelines.advance_pipeline(s, prun.id, build_pipeline(rt), llm_client=llm_client)
+                run = pipelines.advance_pipeline(
+                    s, prun.id, build_pipeline(rt), llm_client=llm_client, may_defer=may_defer
+                )
             held = run.status in ("running", "waiting")  # another driver still has its agent run: leave the row to it
         else:
             prun = s.get(PipelineRun, row.pipeline_run_id)
             if prun is None:
                 raise ValueError(f"review {row.id} lost its reserved pipeline before starting")
-            run = pipelines.advance_pipeline(s, prun.id, build_pipeline(rt), llm_client=llm_client)
+            run = pipelines.advance_pipeline(s, prun.id, build_pipeline(rt), llm_client=llm_client, may_defer=may_defer)
             held = run.status in ("running", "waiting")
         if not held:
             _record(s, row, run)
@@ -1184,6 +1209,29 @@ class StillMoving(Exception):
     """The PR was pushed to within the settle window: it goes back to the end of the queue, so a burst of pushes is reviewed once."""
 
 
+def _mention_scan(s: Session, repo: str, number: int, pr: PullRequest) -> bool:
+    from strataagent.review import mentions
+
+    return mentions.pr_needs_mention_scan(s, repo, number, pr.updated_at)
+
+
+def _answer_mentions(
+    s: Session,
+    rt: ReviewRuntime,
+    repo: str,
+    number: int,
+    *,
+    llm_client: llm.LlmClient,
+    review_bots: bool,
+) -> None:
+    from strataagent.review import mentions
+
+    try:
+        mentions.handle_pr_mentions(s, rt, repo, number, llm_client=llm_client, review_bots=review_bots, max_actions=5)
+    except Exception as e:
+        log.warning("mention check failed on %s#%s: %s", repo, number, e)
+
+
 def _work_item(
     s: Session,
     rt: ReviewRuntime,
@@ -1201,6 +1249,18 @@ def _work_item(
     earlier take of this PR did not finish (its slot died: a restart, a kill), so a review of this head still `running` is nobody's, and
     is carried on from where it stopped (review_pr resumes the pipeline run kept in the ledger)."""
     pr = rt.gh.pull(repo, number)
+    waiting = parked_review(s, repo, number)
+    if waiting is not None:
+        row_ = waiting[0]
+        if pr.state == "open" and pr.head_sha == row_.head_sha:
+            # Carried on before anything else, as a review that waited in place would have been.
+            scan = check_mentions and _mention_scan(s, repo, number, pr)  # asked before the resume writes the row
+            resumed = _resume_parked(s, rt, row_, llm_client=llm_client)
+            if scan:
+                _answer_mentions(s, rt, repo, number, llm_client=llm_client, review_bots=review_bots)
+            return resumed
+        # Closed, or pushed to: what it would find could no longer be posted, so no more allowance is spent on it.
+        _abandon_parked(s, rt, row_, "closed" if pr.state != "open" else "pushed to")
     if pr.state != "open":
         return None  # closed or merged while it waited: nothing to review, nothing to say
     if settle and _age(pr.updated_at) < settle:
@@ -1208,11 +1268,7 @@ def _work_item(
     existing = find(s, repo, number, pr.head_sha)
     row: PrReview | None = None  # only a review made now is returned: a head already reviewed is left as it is
     # Asked before the review: the row it writes is newer than the comment that asked, and would hide it.
-    scan = False
-    if check_mentions:
-        from strataagent.review import mentions
-
-        scan = mentions.pr_needs_mention_scan(s, repo, number, pr.updated_at)
+    scan = check_mentions and _mention_scan(s, repo, number, pr)
     retake = existing is not None and (
         _interrupted(existing)
         or (recovered and existing.status == "running")
@@ -1230,18 +1286,111 @@ def _work_item(
             replace_row=existing.id if existing is not None else None,
             since=since,
             auto=True,
+            may_defer=True,
         )
-    if check_mentions:
-        from strataagent.review import mentions
-
-        if scan:
-            try:
-                mentions.handle_pr_mentions(
-                    s, rt, repo, number, llm_client=llm_client, review_bots=review_bots, max_actions=5
-                )
-            except Exception as e:
-                log.warning("mention check failed on %s#%s: %s", repo, number, e)
+    if scan:
+        _answer_mentions(s, rt, repo, number, llm_client=llm_client, review_bots=review_bots)
     return row
+
+
+def parked_review(s: Session, repo: str, number: int) -> tuple[PrReview, datetime.datetime] | None:
+    """The PR's review that is waiting for plan allowance, with when to try it again."""
+    found = s.execute(
+        select(PrReview, AgentRun.not_before)
+        .join(AgentRun, AgentRun.pipeline_run_id == PrReview.pipeline_run_id)
+        .where(
+            PrReview.repo == repo,
+            PrReview.number == number,
+            PrReview.status == "running",
+            AgentRun.status == "queued",
+            AgentRun.not_before.is_not(None),
+        )
+        .order_by(AgentRun.not_before)
+        .limit(1)
+    ).first()
+    if found is None:
+        return None
+    row, until = found
+    return None if until is None else (row, engine.aware(until))
+
+
+def _resume_parked(s: Session, rt: ReviewRuntime, row: PrReview, *, llm_client: llm.LlmClient) -> PrReview | None:
+    taken = s.scalars(
+        update(PrReview)
+        .where(PrReview.id == row.id, PrReview.status == "running", PrReview.updated == row.updated)
+        .values(updated=_now())
+        .returning(PrReview.id)
+    ).first()
+    s.commit()
+    if taken is None:
+        return None
+    s.refresh(row)
+    return _run_review(s, rt, row, llm_client=llm_client, pinned=False, allow_closed=False, resume=True, may_defer=True)
+
+
+def _end_parked_attempt(s: Session, rt: ReviewRuntime, row: PrReview, why: str) -> None:
+    """End a parked review's runs and pipeline, which nobody will drive again, remove its checkout and settle its record."""
+    for run_id in s.scalars(
+        select(AgentRun.id).where(AgentRun.pipeline_run_id == row.pipeline_run_id, AgentRun.status == "queued")
+    ).all():
+        engine.fail_run(s, run_id, why)
+    prun = s.get(PipelineRun, row.pipeline_run_id)
+    if prun is not None:
+        prun.status, prun.updated = "abandoned", _now()
+    s.commit()
+    remove_tree(workdir_for(rt, row.repo, row.number, row.head_sha, row.id))
+    _log_review_data(s, rt, row)
+
+
+def _abandon_parked(s: Session, rt: ReviewRuntime, row: PrReview, what: str) -> None:
+    """The PR was closed or pushed to while its review waited: end the review and its comment."""
+    # The comment's identity as the review started it (a follow-up's is marked with its head), read while the row is still open.
+    prun = s.get(PipelineRun, row.pipeline_run_id)
+    asked = policy.parsed_input(prun.input_json) if prun is not None else {}
+    prior = (
+        None
+        if asked.get("fresh")
+        else followup.find_prior_session(s, row.repo, row.number, row.head_sha, same_head=bool(asked.get("retrigger")))
+    )
+    row.status, row.detail, row.updated = "stale", f"{what} while it waited for plan allowance", _now()
+    s.commit()
+    _end_parked_attempt(s, rt, row, f"The pull request was {what} while its review waited for plan allowance.")
+    if rt.post_reviews:
+        note = ReviewStatus(
+            rt.gh,
+            row.repo,
+            row.number,
+            row.head_sha,
+            str(asked.get("requested_model") or "") or modelshare.label(rt, row.repo, row.number),
+            prior_head_sha=prior.last_head_sha if prior is not None else "",
+            details_base=rt.details_url,
+        )
+        note.start()
+        note.finish(
+            row.status,
+            row.detail,
+            row.findings_total,
+            row.findings_posted,
+            _usage(s, row),
+            details_url=_details_url(s, rt, row),
+        )
+
+
+def _drop_superseded_parked(s: Session, rt: ReviewRuntime, repo: str, number: int) -> None:
+    """A parked review that a newer one has superseded or replaced (a `review run`, a mention) is never carried on."""
+    rows = s.scalars(
+        select(PrReview)
+        .join(AgentRun, AgentRun.pipeline_run_id == PrReview.pipeline_run_id)
+        .where(
+            PrReview.repo == repo,
+            PrReview.number == number,
+            PrReview.status.in_(("superseded", "replaced")),
+            AgentRun.status == "queued",
+            AgentRun.not_before.is_not(None),
+        )
+    ).all()
+    for row in {row.id: row for row in rows}.values():
+        _end_parked_attempt(s, rt, row, "A newer review took this one's place while it waited for plan allowance.")
 
 
 def work(
@@ -1292,7 +1441,11 @@ def work(
             log.warning("review of %s#%s failed outside the review, back in the queue: %s", repo, number, e)
             queue.release(s, item_id)
             continue
-        queue.finish(s, item_id)
+        waiting = parked_review(s, repo, number)
+        if waiting is not None:
+            queue.park(s, item_id, waiting[1])  # the slot is free while the plan is spent
+        else:
+            queue.finish(s, item_id)
         if row is not None:
             done.append(row)
     return done
