@@ -14,7 +14,8 @@ from strataagent.review import dependency, runbox
 from tests.utils.gitfixtures import git
 
 pytestmark = pytest.mark.skipif(sys.platform != "linux", reason="the box is Linux only")
-needs_box = pytest.mark.skipif(not runbox.available(), reason="needs bwrap and user namespaces")
+needs_box = pytest.mark.skipif(bool(runbox.can_box()), reason="needs bwrap and user namespaces")
+needs_scope = pytest.mark.skipif(not runbox.available(), reason="needs a box and a systemd scope that takes limits")
 
 
 @pytest.fixture
@@ -254,3 +255,47 @@ def test_a_pipe_does_not_hide_a_failure(ws: RepoView, tmp_path: Path) -> None:
     cut = box.run("yes | head -1", {}, ".", 60).text
     assert cut.startswith("exit 141 (SIGPIPE: often only")
     assert "can fail this way too" in box.run("sh -c 'exit 141' | cat", {}, ".", 60).text
+
+
+def test_a_limit_a_scope_did_not_take_is_named() -> None:
+    assert runbox.limits_set("memory.max 4294967296\npids.max 512\ncpu.max 400000 100000\n") == []
+    assert runbox.limits_set("memory.max max\npids.max 512\ncpu.max \n") == ["memory", "CPU"]
+    assert runbox.limits_set("") == ["memory", "process", "CPU"]
+
+
+def test_the_tool_is_withdrawn_on_a_host_without_the_resource_scope(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = tmp_path / "bin"  # a host with no systemd-run: only the box's own program is there to be found
+    fake.mkdir()
+    (fake / "bwrap").symlink_to("/bin/true")
+    monkeypatch.setenv("PATH", str(fake))
+    assert runbox.unavailable() == "systemd-run is not installed"
+    assert not runbox.available()
+
+
+@pytest.mark.parametrize(
+    ("script", "why"),
+    [
+        ("echo 'no bus' >&2; exit 1", "systemd-run cannot make a scope: no bus"),
+        ("printf 'memory.max max\\npids.max 512\\ncpu.max max 100000\\n'", "does not get its memory, CPU limit"),
+    ],
+)
+def test_a_scope_that_fails_or_does_not_apply_its_limits_counts_as_none(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, script: str, why: str
+) -> None:
+    fake = tmp_path / "systemd-run"
+    fake.write_text(f"#!/bin/sh\n{script}\n")
+    fake.chmod(0o755)
+    prefix, said = runbox._scope_of(str(fake))
+    assert prefix == ()
+    assert why in said
+
+
+@needs_scope
+def test_a_command_cannot_start_more_processes_than_the_limit(ws: RepoView, tmp_path: Path) -> None:
+    script = (
+        "import threading, time\nfor _ in range(600):\n    threading.Thread(target=time.sleep, args=(5,)).start()\n"
+    )
+    got = box_for(ws, tmp_path).run("python3 many.py", {"many.py": script}, ".", 60).text
+    assert "can't start new thread" in got, got
