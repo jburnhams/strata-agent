@@ -2,6 +2,16 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2027-01-01: review stage runs go back to the queue on a spent plan too
+
+Asked: the gap left by item 1.1 (agent-design `spec/keel/run-spec.md` §3f): a run waiting for plan allowance returns to `queued`.
+
+- `pipelines.py`: `advance_pipeline` and `reopen_failed` take `may_defer`; a parked run is not driven before its retry time, and its pipeline reads `waiting`.
+- `review/dispatcher.py`, `review/queue.py`, `models.py`, **new** migration `20270101_9b3f6c1d2a47`: a queue take whose run is parked gives the slot back and leaves the PR until `pr_review_queue.not_before`; it is then carried on, or ended `stale` if the PR was closed or pushed to.
+- `worker.py`: stage runs the worker drives itself (gate and spin-off pipelines) may be deferred; a parked run whose tools are not the worker's is left to its driver.
+- Still waiting in place: sub-agent runs, runs a harness or a person drives inline, and model calls made inside a tool handler.
+- **New** `tests/unit/test_review_parked.py`; `docs/acp.md`, `docs/review.md`, `docs/implementation-plan.md`.
+
 ## 2027-01-01: no run stays `running` past its lease, and stranded runs are listed
 
 Asked: item 1.1 of the implementation plan (agent-design `spec/keel/run-spec.md` §3f).

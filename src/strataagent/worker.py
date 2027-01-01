@@ -192,12 +192,6 @@ def _resolve_tools_for_run(
     return _default
 
 
-def _may_defer(run: AgentRun) -> bool:
-    """Only a run that nothing is waiting on inline can go back to the queue on a spent plan: a pipeline stage or a sub-agent is
-    driven by whatever made it, with its own tools, so it waits in place and keeps its lease instead."""
-    return run.pipeline_run_id is None and run.parent_run_id is None
-
-
 def _generic_tools_fit(s: Session, run: AgentRun) -> bool:
     """Whether the worker's generic tools are this run's own. A sub-agent's and most pipeline stages' tools exist only in
     whatever drives them, so a stalled one is left for that driver and listed as stranded."""
@@ -226,7 +220,7 @@ def step_one(
     if row.status == "waiting_human":
         # Parked on a question: nothing to drive, and rebuilding its tools (MCP discovery) could fail the run.
         return engine.summarize_run(row)
-    if row.status == "queued" and row.not_before and engine.aware(row.not_before) > datetime.datetime.now(datetime.UTC):
+    if engine.parked(row):
         return engine.summarize_run(row)  # a slot or a step request must not undo the wait the queue scan honours
     pending = engine.pending_mcp_task(row)
     if pending and time.time() < min(pending.poll_at, pending.deadline):
@@ -249,7 +243,7 @@ def step_one(
         llm_client=client,
         tools=tools,
         artifact_root=artifact_root,
-        may_defer=_may_defer(row),
+        may_defer=_generic_tools_fit(s, row),
         takeover=True,
     )
     if updated is None:
@@ -325,7 +319,11 @@ def tick(
             s.rollback()
 
     resumed = engine.resume_waiting_runs(
-        s, llm_client=client, tools_for_run=resolver, artifact_root=artifact_root, may_defer=_may_defer
+        s,
+        llm_client=client,
+        tools_for_run=resolver,
+        artifact_root=artifact_root,
+        may_defer=lambda run: _generic_tools_fit(s, run),
     )
     touched.extend(_finish(s, r, artifact_root, client) for r in resumed)
 
@@ -355,7 +353,8 @@ def tick(
     for row in queued:
         if _is_stage_handover(s, row):
             continue
-        if row.status == "running" and not _generic_tools_fit(s, row):
+        # A run parked for plan allowance, like a stalled one, is its own driver's when the generic tools are not its.
+        if (row.status == "running" or row.not_before is not None) and not _generic_tools_fit(s, row):
             continue
         if slots is not None:
             slots.offer(row.id)
@@ -371,7 +370,7 @@ def tick(
             llm_client=client,
             tools=tools,
             artifact_root=artifact_root,
-            may_defer=_may_defer(row),
+            may_defer=_generic_tools_fit(s, row),
             takeover=True,
         )
         if updated is not None:

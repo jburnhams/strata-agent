@@ -12,7 +12,7 @@ from collections.abc import Callable, Generator
 from contextlib import AbstractContextManager, contextmanager
 from typing import Any
 
-from sqlalchemy import Select, delete, func, select, update
+from sqlalchemy import ColumnElement, Select, delete, func, select, update
 from sqlalchemy.orm import Session
 
 from strataagent.models import PrReviewQueue
@@ -60,14 +60,17 @@ def _lapsed(row: PrReviewQueue) -> bool:
     return _now() - (at if at.tzinfo else at.replace(tzinfo=datetime.UTC)) > LEASE
 
 
+def _free() -> ColumnElement[bool]:
+    """A row a worker may take now: queued and due, or claimed by a slot whose lease lapsed."""
+    return (
+        (PrReviewQueue.status == "queued") & (PrReviewQueue.not_before.is_(None) | (PrReviewQueue.not_before <= _now()))
+    ) | ((PrReviewQueue.status == "claimed") & (PrReviewQueue.claimed_at < _now() - LEASE))
+
+
 def _next() -> Select[Any]:
-    cutoff = _now() - LEASE
     return (
         select(PrReviewQueue.id)
-        .where(
-            (PrReviewQueue.status == "queued")
-            | ((PrReviewQueue.status == "claimed") & (PrReviewQueue.claimed_at < cutoff))
-        )
+        .where(_free())
         .order_by(PrReviewQueue.enqueued, PrReviewQueue.id)
         .limit(1)
         .with_for_update(
@@ -82,7 +85,13 @@ def claim(s: Session, worker: str) -> PrReviewQueue | None:
     taken = s.scalars(
         update(PrReviewQueue)
         .where(PrReviewQueue.id == _next().scalar_subquery())
-        .values(status="claimed", claimed_by=worker, claimed_at=_now(), attempts=PrReviewQueue.attempts + 1)
+        .values(
+            status="claimed",
+            claimed_by=worker,
+            claimed_at=_now(),
+            not_before=None,
+            attempts=PrReviewQueue.attempts + 1,
+        )
         .returning(PrReviewQueue.id)
     ).first()
     s.commit()
@@ -108,6 +117,16 @@ def finish(s: Session, item_id: int) -> bool:
     s.execute(delete(PrReviewQueue).where(PrReviewQueue.id == item_id))
     s.commit()
     return False
+
+
+def park(s: Session, item_id: int, until: datetime.datetime) -> None:
+    """The review is waiting for plan allowance: give the slot back and leave the PR until then. `attempts` stays at one, so the
+    take that follows knows an earlier one did not finish."""
+    row = s.get(PrReviewQueue, item_id)
+    if row is None:
+        return
+    row.status, row.claimed_by, row.claimed_at, row.not_before, row.attempts = "queued", "", None, until, 1
+    s.commit()
 
 
 def release(s: Session, item_id: int) -> None:
@@ -138,18 +157,7 @@ def requeue(s: Session, item_id: int) -> None:
 
 def waiting(s: Session) -> int:
     """How many PRs a worker could take now."""
-    cutoff = _now() - LEASE
-    return int(
-        s.scalar(
-            select(func.count())
-            .select_from(PrReviewQueue)
-            .where(
-                (PrReviewQueue.status == "queued")
-                | ((PrReviewQueue.status == "claimed") & (PrReviewQueue.claimed_at < cutoff))
-            )
-        )
-        or 0
-    )
+    return int(s.scalar(select(func.count()).select_from(PrReviewQueue).where(_free())) or 0)
 
 
 def claimed(s: Session) -> int:

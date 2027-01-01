@@ -25,7 +25,7 @@ from sqlalchemy.orm import Session
 from strata_python.contracts import ApiModel
 from strata_python.github import PullRequest
 
-from strataagent import llm, pipelines
+from strataagent import engine, llm, pipelines
 from strataagent.models import AgentRun, PipelineRun, PrReview
 from strataagent.review import followup, modelshare, policy, queue
 from strataagent.review.diff import counted_size
@@ -213,6 +213,7 @@ def review_pr(
     since: datetime.datetime | None = None,
     fresh: bool = False,
     auto: bool = False,
+    may_defer: bool = False,
 ) -> PrReview | None:
     """Review the PR's current head once, or the commit `at_sha` names (a head the PR had earlier: the back-test reviews the code
     its reviewers saw, not the fixed code now at the head; the diff is still merge-base..that commit, and nothing is ever posted). Returns its row (new, or the existing one when the head was already taken).
@@ -262,7 +263,14 @@ def review_pr(
             return find(s, repo, number, head)
         s.refresh(existing)
         return _run_review(
-            s, rt, existing, llm_client=llm_client, pinned=pinned, allow_closed=allow_closed, resume=True
+            s,
+            rt,
+            existing,
+            llm_client=llm_client,
+            pinned=pinned,
+            allow_closed=allow_closed,
+            resume=True,
+            may_defer=may_defer,
         )
     if existing is not None and replace_row == existing.id and not force and resumable(s, existing):
         # The attempt was cut off with its pipeline run unfinished (a restart, a crash): the agent run is kept in the ledger, so
@@ -279,7 +287,14 @@ def review_pr(
             return find(s, repo, number, head)
         s.refresh(existing)
         return _run_review(
-            s, rt, existing, llm_client=llm_client, pinned=pinned, allow_closed=allow_closed, resume=True
+            s,
+            rt,
+            existing,
+            llm_client=llm_client,
+            pinned=pinned,
+            allow_closed=allow_closed,
+            resume=True,
+            may_defer=may_defer,
         )
     if existing is not None and replace_row is not None:
         # A poll chose to take over this one attempt (an interrupted pass, or a retry after an infrastructure failure). If another poll got
@@ -385,6 +400,7 @@ def review_pr(
         requested=requested,
         split_refused=split_refused,
         requested_model=requested_model,
+        may_defer=may_defer,
     )
 
 
@@ -551,6 +567,7 @@ def _run_review(
     requested: bool = False,
     split_refused: str = "",
     requested_model: str = "",
+    may_defer: bool = False,
 ) -> PrReview:
     """Run the review pipeline for the claimed row (or resume its run), with its first cohort frozen for every later attempt."""
     repo, number, head = row.repo, row.number, row.head_sha
@@ -633,17 +650,21 @@ def _run_review(
             # A failure the pipeline carries on from at the stage it failed at.
             prun = s.get(PipelineRun, row.pipeline_run_id)
             if prun is not None and prun.status == "failed":
-                run = pipelines.reopen_failed(s, row.pipeline_run_id, build_pipeline(rt), llm_client=llm_client)
+                run = pipelines.reopen_failed(
+                    s, row.pipeline_run_id, build_pipeline(rt), llm_client=llm_client, may_defer=may_defer
+                )
             else:
                 if prun is None:
                     raise ValueError(f"review {row.id} lost its durable pipeline while resuming")
-                run = pipelines.advance_pipeline(s, prun.id, build_pipeline(rt), llm_client=llm_client)
+                run = pipelines.advance_pipeline(
+                    s, prun.id, build_pipeline(rt), llm_client=llm_client, may_defer=may_defer
+                )
             held = run.status in ("running", "waiting")  # another driver still has its agent run: leave the row to it
         else:
             prun = s.get(PipelineRun, row.pipeline_run_id)
             if prun is None:
                 raise ValueError(f"review {row.id} lost its reserved pipeline before starting")
-            run = pipelines.advance_pipeline(s, prun.id, build_pipeline(rt), llm_client=llm_client)
+            run = pipelines.advance_pipeline(s, prun.id, build_pipeline(rt), llm_client=llm_client, may_defer=may_defer)
             held = run.status in ("running", "waiting")
         if not held:
             _record(s, row, run)
@@ -1201,6 +1222,14 @@ def _work_item(
     earlier take of this PR did not finish (its slot died: a restart, a kill), so a review of this head still `running` is nobody's, and
     is carried on from where it stopped (review_pr resumes the pipeline run kept in the ledger)."""
     pr = rt.gh.pull(repo, number)
+    waiting = parked_review(s, repo, number)
+    if waiting is not None:
+        row_ = waiting[0]
+        if pr.state == "open" and pr.head_sha == row_.head_sha:
+            # Carried on before anything else, as a review that waited in place would have been.
+            return _resume_parked(s, rt, row_, llm_client=llm_client)
+        # Closed, or pushed to: what it would find could no longer be posted, so no more allowance is spent on it.
+        _abandon_parked(s, rt, row_, "closed" if pr.state != "open" else "pushed to")
     if pr.state != "open":
         return None  # closed or merged while it waited: nothing to review, nothing to say
     if settle and _age(pr.updated_at) < settle:
@@ -1230,6 +1259,7 @@ def _work_item(
             replace_row=existing.id if existing is not None else None,
             since=since,
             auto=True,
+            may_defer=True,
         )
     if check_mentions:
         from strataagent.review import mentions
@@ -1242,6 +1272,59 @@ def _work_item(
             except Exception as e:
                 log.warning("mention check failed on %s#%s: %s", repo, number, e)
     return row
+
+
+def parked_review(s: Session, repo: str, number: int) -> tuple[PrReview, datetime.datetime] | None:
+    """The PR's review that is waiting for plan allowance, with when to try it again."""
+    found = s.execute(
+        select(PrReview, AgentRun.not_before)
+        .join(AgentRun, AgentRun.pipeline_run_id == PrReview.pipeline_run_id)
+        .where(
+            PrReview.repo == repo,
+            PrReview.number == number,
+            PrReview.status == "running",
+            AgentRun.status == "queued",
+            AgentRun.not_before.is_not(None),
+        )
+        .order_by(AgentRun.not_before)
+        .limit(1)
+    ).first()
+    if found is None:
+        return None
+    row, until = found
+    return None if until is None else (row, engine.aware(until))
+
+
+def _resume_parked(s: Session, rt: ReviewRuntime, row: PrReview, *, llm_client: llm.LlmClient) -> PrReview | None:
+    taken = s.scalars(
+        update(PrReview)
+        .where(PrReview.id == row.id, PrReview.status == "running", PrReview.updated == row.updated)
+        .values(updated=_now())
+        .returning(PrReview.id)
+    ).first()
+    s.commit()
+    if taken is None:
+        return None
+    s.refresh(row)
+    return _run_review(s, rt, row, llm_client=llm_client, pinned=False, allow_closed=False, resume=True, may_defer=True)
+
+
+def _abandon_parked(s: Session, rt: ReviewRuntime, row: PrReview, what: str) -> None:
+    """The PR was closed or pushed to while its review waited: end the review and the runs nobody will drive again."""
+    for run_id in s.scalars(
+        select(AgentRun.id).where(AgentRun.pipeline_run_id == row.pipeline_run_id, AgentRun.status == "queued")
+    ).all():
+        engine.fail_run(s, run_id, f"The pull request was {what} while its review waited for plan allowance.")
+    row.status, row.detail, row.updated = "stale", f"{what} while it waited for plan allowance", _now()
+    prun = s.get(PipelineRun, row.pipeline_run_id)
+    if prun is not None:
+        prun.status, prun.updated = "abandoned", _now()
+    s.commit()
+    remove_tree(workdir_for(rt, row.repo, row.number, row.head_sha, row.id))
+    if rt.post_reviews:
+        note = ReviewStatus(rt.gh, row.repo, row.number, row.head_sha, modelshare.label(rt, row.repo, row.number))
+        note.start()
+        note.finish(row.status, row.detail, row.findings_total, row.findings_posted, _usage(s, row))
 
 
 def work(
@@ -1292,7 +1375,11 @@ def work(
             log.warning("review of %s#%s failed outside the review, back in the queue: %s", repo, number, e)
             queue.release(s, item_id)
             continue
-        queue.finish(s, item_id)
+        waiting = parked_review(s, repo, number)
+        if waiting is not None:
+            queue.park(s, item_id, waiting[1])  # the slot is free while the plan is spent
+        else:
+            queue.finish(s, item_id)
         if row is not None:
             done.append(row)
     return done

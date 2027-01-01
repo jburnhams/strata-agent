@@ -447,6 +447,8 @@ class PrReviewQueue(Base):
     claimed_at: Mapped[datetime.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, default=None)
     again: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())  # asked for again while claimed
     attempts: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    # Parked for plan allowance: no worker takes it before this.
+    not_before: Mapped[datetime.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, default=None)
 
 
 class PrReviewThread(Base):
