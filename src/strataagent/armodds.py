@@ -1,10 +1,13 @@
 """How likely a review is to be given each model and thinking effort, from what earlier reviews found with them.
 
-An arm is a model and the effort it was set to. Its worth is the mean number of findings (at most `CAP` a review) of the first reviews it answered in the
-last `WINDOW_DAYS`, divided by what the effort costs (`EFFORT_COST`), so a higher effort has to find enough more to be drawn more often. An arm's weight is
-drawn towards the average of the arms with data while it has few reviews (`PRIOR_RUNS`), an arm with none has exactly the average, and with no data at all
-every arm is equal. No arm falls below `FLOOR` of the average, so each keeps being tried and can recover. Follow-up reviews and the other stages of a
-pipeline are not counted: they are asked a narrower question."""
+An arm is a model and the effort it was set to. Its worth is its score per million tokens over the first reviews it answered in the last
+`WINDOW_DAYS`. The score counts the posted findings whose code changed before the merge, weighted by severity (`SEVERITY`), leaving out any
+judged untrue; the tokens are everything the review's runs used, in and out. A review counts only once that is known: its pull request is
+merged, and the review data store (`reviewdata/`) has collected, judged and read the fate of its findings. A higher effort needs no charge of
+its own, as its tokens are in the measure. An arm's weight is drawn towards the average of the arms with data while it has few reviews
+(`PRIOR_RUNS`), an arm with none has exactly the average, and with no data at all every arm is equal. No arm falls below `FLOOR` of the
+average, so each keeps being tried and can recover. Follow-up reviews and the other stages of a pipeline are not counted: they are asked a
+narrower question."""
 
 import datetime
 import json
@@ -19,13 +22,17 @@ from typing import Any, cast
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from strataagent.models import AgentRun, RunEvent
+from strataagent.models import AgentRun, PrReview, RdItem, RdPr, RunEvent
 
 log = logging.getLogger(__name__)
 
 TEMPLATE_NAME = "github.pr-review"
-EFFORT_COST = {"low": 1.0, "medium": 1.25, "high": 1.6}
-CAP = 3
+SEVERITY = {"nit": 0.25, "low": 1.0, "medium": 2.0, "high": 4.0}  # a finding with none recorded counts as low
+ACTED = (
+    "lines",
+    "symbol",
+)  # `rd_items.acted` of a finding whose code changed; "none" did not; "" and "unknown" are not known
+REVIEWER = "strata-agent"  # the login our reviews are posted under
 PRIOR_RUNS = 20
 FLOOR = 0.1
 WINDOW_DAYS = 14
@@ -37,12 +44,17 @@ Arm = tuple[str, str]  # model, effort
 
 @dataclass(frozen=True)
 class Seen:
-    runs: int = 0
-    findings: int = 0  # capped per review
+    runs: int = 0  # reviews
+    score: float = 0.0  # acted-on findings, weighted by severity
+    tokens: int = 0
 
     @property
-    def mean(self) -> float:
-        return self.findings / self.runs if self.runs else 0.0
+    def per_review(self) -> float:
+        return self.score / self.runs if self.runs else 0.0
+
+    @property
+    def per_mtok(self) -> float:
+        return self.score * 1e6 / self.tokens if self.tokens else 0.0
 
 
 def agent_efforts(choices: Iterable[str]) -> list[str]:
@@ -50,14 +62,10 @@ def agent_efforts(choices: Iterable[str]) -> list[str]:
     return list(dict.fromkeys("low" if c in ("", "none") else c for c in choices))
 
 
-def cost(effort: str) -> float:
-    return EFFORT_COST.get(effort, 1.0)
-
-
 def weights(arms: Sequence[Arm], seen: Mapping[Arm, Seen]) -> list[float]:
     """The weight of each of `arms`. The average they are drawn towards is over every arm seen, not only these, so a choice between one
     known arm and one unknown still compares the known one with the rest."""
-    values = {a: s.mean / cost(a[1]) for a, s in seen.items() if s.runs}
+    values = {a: s.per_mtok for a, s in seen.items() if s.runs}
     average = sum(values.values()) / len(values) if values else 0.0
     if average <= 0:
         return [1.0] * len(arms)
@@ -70,24 +78,69 @@ def weights(arms: Sequence[Arm], seen: Mapping[Arm, Seen]) -> list[float]:
 
 
 def history(s: Session, *, days: int = WINDOW_DAYS) -> dict[Arm, Seen]:
-    """What the first reviews of the last `days` found, by the model and effort that gave each its last answer."""
+    """What the first reviews of the last `days` scored and used, by the model and effort that answered them."""
     since = datetime.datetime.now(datetime.UTC) - datetime.timedelta(days=days)
     rows = s.execute(
-        select(AgentRun.id, AgentRun.spec_json, AgentRun.outcome_json).where(
-            AgentRun.template_name == TEMPLATE_NAME, AgentRun.status == "done", AgentRun.created >= since
-        )
+        select(
+            AgentRun.id, AgentRun.pipeline_run_id, AgentRun.spec_json, AgentRun.tokens_in, AgentRun.tokens_out
+        ).where(AgentRun.template_name == TEMPLATE_NAME, AgentRun.status == "done", AgentRun.created >= since)
     ).all()
-    found: dict[int, int] = {}
-    for run_id, spec, outcome in rows:
+    runs: dict[int, list[int]] = {}  # a review (its pipeline run) to its reviewer runs
+    tokens: dict[int, int] = {}
+    for run_id, review, spec, tokens_in, tokens_out in rows:
         context = cast(dict[str, Any], json.loads(spec).get("context") or {})
-        out = cast(dict[str, Any], json.loads(outcome or "{}"))
-        if context.get("stage") == "review" and not context.get("followup") and out.get("status") == "done":
-            found[run_id] = min(len(cast(list[Any], out.get("findings") or [])), CAP)
-    tally: dict[Arm, tuple[int, int]] = {}
-    for arm, run_id in _answered(s, list(found)):
-        runs, total = tally.get(arm, (0, 0))
-        tally[arm] = (runs + 1, total + found[run_id])
-    return {arm: Seen(runs, total) for arm, (runs, total) in tally.items()}
+        if review is None or context.get("stage") != "review" or context.get("followup"):
+            continue
+        runs.setdefault(review, []).append(run_id)
+        tokens[review] = tokens.get(review, 0) + tokens_in + tokens_out
+    scores = _scores(s, list(runs))
+    arms: dict[int, set[Arm]] = {}
+    of_run = {run_id: review for review in scores for run_id in runs[review]}
+    for arm, run_id in _answered(s, list(of_run)):
+        arms.setdefault(of_run[run_id], set()).add(arm)
+    tally: dict[Arm, Seen] = {}
+    for review, used in arms.items():
+        if len(used) == 1:  # a review split between arms says nothing about either
+            arm = next(iter(used))
+            got = tally.get(arm, Seen())
+            tally[arm] = Seen(got.runs + 1, got.score + scores[review], got.tokens + tokens[review])
+    return tally
+
+
+def _scores(s: Session, reviews: list[int]) -> dict[int, float]:
+    """The score of each of `reviews` (pipeline run ids) whose outcome is known."""
+    out: dict[int, float] = {}
+    for start in range(0, len(reviews), CHUNK):
+        known = s.execute(
+            select(PrReview.pipeline_run_id, PrReview.github_review_id, PrReview.findings_posted)
+            .join(RdPr, (RdPr.repo == PrReview.repo) & (RdPr.number == PrReview.number))
+            .where(
+                PrReview.pipeline_run_id.in_(reviews[start : start + CHUNK]),
+                PrReview.status == "done",
+                RdPr.state == "MERGED",
+                RdPr.collected >= PrReview.updated,  # collected since the review was posted
+            )
+        ).all()
+        posted = [review_id for _, review_id, _ in known if review_id is not None]
+        items: dict[int, list[tuple[str, str, str, str]]] = {}
+        for review_id, cls, severity, valid, acted in s.execute(
+            select(RdItem.github_review_id, RdItem.cls, RdItem.severity, RdItem.valid, RdItem.acted).where(
+                RdItem.github_review_id.in_(posted), RdItem.reviewer == REVIEWER, RdItem.kind == "inline"
+            )
+        ).all():
+            items.setdefault(cast(int, review_id), []).append((cls, severity, valid, acted))
+        for review, review_id, findings_posted in known:
+            left = items.get(review_id, []) if review_id is not None else []
+            if findings_posted and not left:
+                continue  # it posted findings the store does not hold as inline comments
+            if any(not cls or (cls == "finding" and acted not in (*ACTED, "none")) for cls, _, _, acted in left):
+                continue  # not judged, or its fate not read yet
+            out[cast(int, review)] = sum(
+                SEVERITY.get(severity, 1.0)
+                for cls, severity, valid, acted in left
+                if cls == "finding" and acted in ACTED and valid != "no"
+            )
+    return out
 
 
 def _answered(s: Session, run_ids: list[int]) -> Iterable[tuple[Arm, int]]:
@@ -106,14 +159,14 @@ def _answered(s: Session, run_ids: list[int]) -> Iterable[tuple[Arm, int]]:
 
 def table(
     members: Sequence[tuple[str, str | None]], efforts: Sequence[str], seen: Mapping[Arm, Seen]
-) -> list[tuple[str, str, int, float, float]]:
-    """(model, effort, reviews seen, findings a review, chance) of each arm of a group whose plans have as much left as each other: the
+) -> list[tuple[str, str, int, float, float, float]]:
+    """(model, effort, reviews seen, score a review, score per million tokens, chance) of each arm of a group whose plans have as much left as each other: the
     member is drawn by the mean weight of its efforts, then the effort by its weight. `members` are (model, its own effort or None)."""
     by_member = [[(m, e) for e in ([own] if own else list(efforts))] for m, own in members]
     drawn = [weights(arms, seen) for arms in by_member]
     total = sum(sum(w) / len(w) for w in drawn)
     return [
-        (model, effort, got.runs, got.mean, sum(w) / len(w) / total * weight / sum(w))
+        (model, effort, got.runs, got.per_review, got.per_mtok, sum(w) / len(w) / total * weight / sum(w))
         for arms, w in zip(by_member, drawn, strict=True)
         for (model, effort), weight in zip(arms, w, strict=True)
         for got in [seen.get((model, effort), Seen())]

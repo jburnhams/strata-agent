@@ -2,6 +2,15 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2027-01-01: review models and efforts are drawn by score per million tokens
+
+The owner asked for the draw to follow acted-on, severity-weighted findings per million tokens instead of findings for a review.
+
+- `armodds.py`: an arm's worth is that measure over the first reviews of merged pull requests in the last 14 days, read from the review
+  data store. The cap of 3 findings and the charge for effort are gone.
+- `cli.py`: `review odds` shows the score for a review and per million tokens.
+- `tests/unit/test_armodds.py`, `docs/review.md`: to match.
+
 ## 2027-01-01: gpt-6.1-terra takes gpt-6-luna's place in `acp-small`
 
 The owner asked to retire luna, which over 28 to 31 December found the fewest acted-on findings per token of the four review models.
