@@ -10,6 +10,7 @@ Asked (the owner, 2026-12-31, of Flashtap's review of made rounds: "why wouldnt 
 - `authoring/kinds/round_template.py`: `make_kit(rounds=)` passes `--rounds` to `flashtap kinds kit`.
 - `cli.py`: `round-review --made`. `server/app.py`: **new** `POST /api/round-review/made`; `web/openapi.json` and `web/src/api.generated.ts` follow.
 - **New** `tests/unit/test_round_made.py`: against a real local server standing in for Flashtap.
+- Answering the review of #341: an entry Flashtap sends with no template, version or rounds is that entry's error and the rest are still reviewed; an empty rounds argument no longer builds a sample kit.
 - `docs/round-review.md`: "The rounds Flashtap made overnight". Not built: the nightly run itself, which is a deployment's timer.
 
 ## 2026-12-31: a run at the top of its ladder restarts from a summary

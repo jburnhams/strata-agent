@@ -140,10 +140,19 @@ def review_made(
     wanted.sort(key=lambda w: (-len(cast(list[Any], w.get("rounds") or [])), str(w.get("template_id"))))
     out = MadeBatchOut(waiting=len(wanted))
     for w in wanted[: req.limit] if req.limit is not None else wanted:
-        tid, version = str(w["template_id"]), int(w["version"])
-        rounds = [dict(cast(Mapping[str, Any], r)) for r in cast(list[Any], w.get("rounds") or [])]
+        # Read leniently: an entry Flashtap sent badly is that template's error, never the end of the run.
+        tid, raw_version = str(w.get("template_id") or ""), w.get("version")
+        version = int(raw_version) if isinstance(raw_version, int | str) and str(raw_version).isdigit() else -1
+        rounds = [
+            dict(cast(Mapping[str, Any], r)) for r in cast(list[Any], w.get("rounds") or []) if isinstance(r, Mapping)
+        ]
+        rounds_arg = str(w.get("rounds_arg") or "")
         one = MadeReviewOut(template_id=tid, version=version, rounds=len(rounds))
         out.reviews.append(one)
+        if not tid or version < 0 or not rounds or not rounds_arg:
+            # Without its rounds a kit would be a sample, and findings on a sample are not findings on these rounds.
+            one.error = "not reviewed: Flashtap's entry names no template, version or rounds"
+            continue
         left = None if req.max_cost_usd is None else req.max_cost_usd - out.spent_usd
         if left is not None and left <= 0:
             one.error, out.stopped_reason = "not reviewed: the run's budget was spent", "budget_cap"
@@ -151,9 +160,7 @@ def review_made(
         try:
             spec = _spec_of(base_url, tid, version)
             with tempfile.TemporaryDirectory(prefix=f"made-{tid}-") as d:
-                kit_dir, render_issues = (kit_fn or _default_make_kit)(
-                    tid, version, spec, str(w.get("rounds_arg") or ""), Path(d)
-                )
+                kit_dir, render_issues = (kit_fn or _default_make_kit)(tid, version, spec, rounds_arg, Path(d))
                 res = (review_fn or _default_review)(
                     s,
                     kit_dir,

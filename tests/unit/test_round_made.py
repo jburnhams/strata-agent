@@ -158,6 +158,17 @@ def test_an_unfinished_review_posts_nothing_and_a_spent_budget_stops_the_run(db_
         made.review_made(db_session, made.MadeBatchIn(flashtap_url=base))
 
 
+def test_a_bad_entry_is_its_own_error_and_the_others_are_still_reviewed(db_session: Session) -> None:
+    kits: list[tuple[str, int, str]] = []
+    due = [{"version": "x", "rounds": [{"level": 0, "seed": 1}]}, {**DUE[0], "rounds_arg": ""}, DUE[0]]
+    with _flashtap(due=due) as (base, seen):
+        out = made.review_made(db_session, made.MadeBatchIn(flashtap_url=base), **_fakes(kits))
+        assert len([x for x in seen if x["method"] == "POST"]) == 1
+    assert kits == [("few", 2, "0:5")]  # never a sample kit for an entry with no rounds named
+    assert [bool(r.error) for r in out.reviews].count(True) == 2
+    assert [r.posted for r in out.reviews].count(True) == 1
+
+
 def test_the_kit_command_is_given_the_exact_rounds(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     ran: list[tuple[str, ...]] = []
 
