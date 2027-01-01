@@ -15,6 +15,13 @@ a coin's value was called a barrier in a round about paying.
   Two rules in the prompt: what the skill names is no barrier, and a smaller first step means fewer and smaller, not another skill.
 - `docs/round-review.md`; `tests/unit/test_round_looking.py`, `test_round_review.py`, `test_authoring_round_spec.py`, `test_authoring_round_template.py`.
 
+## 2027-01-01: a solver that names a tile by its picture agrees with the key
+
+Asked: found while reviewing Flashtap's English drafts. The blind solver answered "concept-1194", the picture of the tile `frost`, and the review recorded a disagreement with the key on two boards whose keys were right.
+
+- `roundreview/kit.py`: `_tile_named` reads a tile's word first, then its picture's name, each only when one tile has it.
+- `tests/unit/test_round_review.py`: **new** test for both, for a picture two tiles share, and for a word before a picture.
+
 ## 2027-01-01: a run over ACP shows a list cost
 
 Asked: plan item 1.4 (agent-design `spec/keel/run-spec.md` §3f). Needs strata-models with `POST /api/list-cost`

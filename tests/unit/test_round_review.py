@@ -1007,3 +1007,28 @@ def test_the_board_after_a_browser_played_it_can_be_seen_and_does_not_stand_for_
     assert "Pressed: A | B | Check." in _run(sess, "ShowRound", db_session, tmp_path, round=rid).text
     assert "after it was played" in _run(sess, "Screenshot", db_session, tmp_path, round=rid, played=True).text
     assert rid not in sess.seen
+
+
+def test_a_tile_named_by_its_picture_is_that_tile() -> None:
+    """A solver that answered "concept-1194" for the tile `frost` was counted as disagreeing with the key."""
+
+    def tile(oid: str, picture: str, word: str) -> dict[str, Any]:
+        return {"id": oid, "picture": picture, "word": word}
+
+    r: dict[str, Any] = {
+        "blind": {"options": [tile("frost", "concept-1194", "frost"), tile("glass", "glass-of-milk", "glass")]},
+        "key": {
+            "kind": "choose",
+            "options": [
+                {"id": "frost", "correct": True, "feedback": "Yes!"},
+                {"id": "glass", "correct": False, "feedback": "No."},
+            ],
+        },
+    }
+    assert kitlib.judge(r, "Concept-1194") == (True, "Yes!")
+    assert kitlib.judge(r, "glass-of-milk") == (False, "No.")
+    r["blind"]["options"][1]["picture"] = "concept-1194"  # the same picture twice names neither
+    with pytest.raises(ValueError, match="not one of this round's tiles"):
+        kitlib.judge(r, "concept-1194")
+    r["blind"]["options"][1]["picture"] = "frost"  # a word is read before a picture
+    assert kitlib.judge(r, "frost") == (True, "Yes!")

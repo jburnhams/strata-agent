@@ -269,11 +269,17 @@ class WrongShape(ValueError):
 
 
 def _tile_named(r: Mapping[str, Any], k: Mapping[str, Any], name: str) -> Json | None:
-    """The one keyed tile whose word, as ShowRound prints it, is `name` (any case)."""
+    """The one keyed tile whose word is `name` (any case), or else whose picture is: ShowRound prints both, and a solver
+    that answers with the picture's name ("concept-1194") has still said which tile it means."""
     want = name.strip().casefold()
     tiles = cast(list[Json], cast(Json, r.get("blind") or {}).get("options") or [])
-    ids = [str(t["id"]) for t in tiles if str(t.get("word") or "").strip().casefold() == want and want]
-    return next((o for o in cast(list[Json], k["options"]) if len(ids) == 1 and o["id"] == ids[0]), None)
+    for shown in ("word", "picture") if want else ():
+        ids = [str(t["id"]) for t in tiles if str(t.get(shown) or "").strip().casefold() == want]
+        if len(ids) == 1:
+            return next((o for o in cast(list[Json], k["options"]) if o["id"] == ids[0]), None)
+        if ids:  # several tiles answer to it: which one is meant is not said
+            return None
+    return None
 
 
 def _clock_tile(r: Mapping[str, Any], k: Mapping[str, Any], answer: Any) -> Json | None:
@@ -320,7 +326,7 @@ def judge(r: Mapping[str, Any], answer: Any, mark: Marker | None = None) -> tupl
     k = cast(Json, r["key"])
     if k["kind"] == "choose":
         opt = next((o for o in k["options"] if o["id"] == str(answer)), None)
-        if opt is None:  # a tile named by its word is as clear as its id, when only one tile has that word
+        if opt is None:  # a tile named by its word or picture is as clear as its id, when only one has it
             opt = _tile_named(r, k, str(answer)) or _clock_tile(r, k, answer)
         if opt is None:
             ids = ", ".join(o["id"] for o in k["options"])
