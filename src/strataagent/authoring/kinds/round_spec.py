@@ -255,6 +255,7 @@ def review(brief: Mapping[str, Any], artifact: Any, model: str, _approved: Any) 
         "findings": findings,
         "solver_disagreed": res.solver_disagreed,
         "notes": res.notes,
+        "not_looked": res.not_looked,
     }
 
 

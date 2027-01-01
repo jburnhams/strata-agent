@@ -10,10 +10,10 @@ a coin's value was called a barrier in a round about paying.
 
 - `roundreview/looking.py`: **new** `patiently`, which asks a model shown a board up to three times (after 5 and 20 seconds).
 - `roundreview/harness.py`, `cli.py`: **new** `not_looked` on the result, for the boards the second model could not see. They were in
-  `notes`, which Flashtap counts against the round.
+  `notes`, which Flashtap counts against the round. `authoring/kinds/round_spec.py`, `round_template.py` pass it on.
 - `roundreview/harness.py`: a solver that could not run is told to the reviewer as the service's fault, never a finding.
   Two rules in the prompt: what the skill names is no barrier, and a smaller first step means fewer and smaller, not another skill.
-- `docs/round-review.md`; `tests/unit/test_round_looking.py`, `tests/unit/test_round_review.py`.
+- `docs/round-review.md`; `tests/unit/test_round_looking.py`, `test_round_review.py`, `test_authoring_round_spec.py`, `test_authoring_round_template.py`.
 
 ## 2027-01-01: a run over ACP shows a list cost
 
