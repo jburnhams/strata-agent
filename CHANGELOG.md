@@ -11,7 +11,7 @@ Asked: item 1.1 of the implementation plan (agent-design `spec/keel/run-spec.md`
 - `worker.py`: defers runs that are neither a pipeline stage nor a sub-agent, skips ones not yet due, and takes over a `running` run with no lease that nothing has touched for a lease's length.
 - `models.py`, **new** migration `20270101_4a7d2e91c5b8`: `runs.waiting_since` and `runs.not_before`.
 - `store.py`, `server/app.py`, `settings.py`: **new** `GET /api/runs/stranded` and the `stranded_after_s` setting (default 3600).
-- `web/`: a "Stranded runs" table on the System screen, with its mocks, tests, OpenAPI types and 14 visual baselines; review fixes: stalled sub-agent and stage runs are listed, not taken by the generic worker.
+- `web/`: a "Stranded runs" table on the System screen, with its mocks, tests, OpenAPI types and 14 visual baselines; review fixes: only a run left between turns (it carries a `lease_until` with no token) is taken over; one left mid-turn, and stalled sub-agent and stage runs, are listed.
 - **New** `tests/unit/test_stranded.py`; `docs/acp.md`, `docs/implementation-plan.md`.
 
 ## 2027-01-01: the round review reads the rounds Flashtap made overnight

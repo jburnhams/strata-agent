@@ -1694,6 +1694,28 @@ def step_run(
 ) -> AgentRun:
     """Advance a run or poll its parked model job or MCP task. With `may_defer` (the worker, for a run nothing is waiting
     on inline) a model call with no plan allowance puts the run back to `queued` until `not_before` instead of waiting."""
+    run = _step(s, run_id, llm_client=llm_client, tools=tools, artifact_root=artifact_root, may_defer=may_defer)
+    if run.status == "running" and run.lease_token is None:
+        # Between turns: nobody is inside the run, so a worker may take it over once this lapses. A commit made in the
+        # middle of a turn (a tool's own) carries no deadline, and such a run is never taken over.
+        s.execute(
+            update(AgentRun)
+            .where(AgentRun.id == run.id, AgentRun.status == "running", AgentRun.lease_token.is_(None))
+            .values(lease_until=datetime.datetime.now(datetime.UTC) + datetime.timedelta(seconds=LEASE_SECONDS))
+        )
+        s.commit()
+    return run
+
+
+def _step(
+    s: Session,
+    run_id: int,
+    *,
+    llm_client: llm.LlmClient,
+    tools: ToolGroup,
+    artifact_root: Path | None = None,
+    may_defer: bool,
+) -> AgentRun:
     run = s.get(AgentRun, run_id)
     if run is None:
         raise KeyError(f"There is no run {run_id}.")
@@ -1711,8 +1733,9 @@ def step_run(
         claimed = s.scalars(
             update(AgentRun)
             .where(AgentRun.id == run.id, AgentRun.status == run.status, AgentRun.state_json == run.state_json)
-            .values(updated=AgentRun.updated)
+            .values(updated=AgentRun.updated, lease_until=None)
             .returning(AgentRun.id)
+            .execution_options(synchronize_session="fetch")
         ).first()
         if claimed is None:
             s.rollback()

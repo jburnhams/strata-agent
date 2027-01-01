@@ -85,7 +85,7 @@ def test_a_run_waited_on_inline_keeps_its_lease(db_session: Session) -> None:
 
 def test_a_running_run_nobody_holds_is_taken_over(db_session: Session) -> None:
     run = _run(db_session)
-    run.status, run.updated = "running", _old()
+    run.status, run.lease_until = "running", _old()  # its driver died between turns
     db_session.commit()
     worker.tick(db_session, llm_client=Waiting(0), tools_for_run=lambda _: ToolGroup([]))
     db_session.refresh(run)
@@ -107,15 +107,11 @@ def test_the_stranded_list_is_served(client: TestClient) -> None:
     assert client.get("/api/runs/stranded").json() == []
 
 
-def _spent(run: AgentRun) -> None:
-    run.status, run.updated = "running", _old()
-
-
 def test_a_stalled_run_whose_tools_the_worker_lacks_is_listed_not_taken(db_session: Session) -> None:
     parent, child = _run(db_session), _run(db_session)
     parent.status = "done"
     child.parent_run_id = parent.id
-    _spent(child)
+    child.status, child.lease_until = "running", _old()
     db_session.commit()
     worker.tick(db_session, llm_client=Waiting(0), tools_for_run=lambda _: ToolGroup([]))
     db_session.refresh(child)
@@ -162,16 +158,21 @@ def test_a_threshold_too_large_to_subtract_is_refused(client: TestClient) -> Non
     assert client.get("/api/runs/stranded").status_code == 200
 
 
-@pytest.mark.parametrize("child_status", ["running", "done"])  # done: finished, not yet recorded on the parent
-@pytest.mark.parametrize("child_hours", [0, 2])  # however old: the parent's first driver cannot be fenced
-def test_a_run_that_spawned_one_is_never_taken_over_by_age(
-    db_session: Session, child_status: str, child_hours: float
-) -> None:
-    parent, child = _run(db_session), _run(db_session)
-    child.parent_run_id, child.status, child.updated = parent.id, child_status, _old(child_hours)
-    _spent(parent)
+def test_a_run_left_in_the_middle_of_a_turn_is_listed_not_taken(db_session: Session) -> None:
+    run = _run(db_session)
+    run.status, run.updated = "running", _old()  # a tool's own commit: no deadline, its driver may still be in it
     db_session.commit()
     worker.tick(db_session, llm_client=Waiting(0), tools_for_run=lambda _: ToolGroup([]))
-    db_session.refresh(parent)
-    assert (parent.status, parent.turns) == ("running", 0)
-    assert (parent.id in {r.id for r in store.stranded_runs(db_session, 3600)}) == (child_hours > 0)
+    db_session.refresh(run)
+    assert (run.status, run.turns) == ("running", 0)
+    assert [r.id for r in store.stranded_runs(db_session, 3600)] == [run.id]
+
+
+def test_a_run_between_turns_carries_a_deadline(db_session: Session) -> None:
+    run = _run(db_session)
+    tools = ToolGroup([make_complete_tool()])
+    stepped = engine.step_run(db_session, run.id, llm_client=Waiting(0), tools=tools)
+    db_session.refresh(stepped)
+    assert stepped.status == "running"
+    assert stepped.lease_token is None
+    assert stepped.lease_until is not None

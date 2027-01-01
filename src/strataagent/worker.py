@@ -209,13 +209,6 @@ def _generic_tools_fit(s: Session, run: AgentRun) -> bool:
     return pr is None or pr.pipeline_name == gates.PIPELINE or spinoffs.is_template(pr)
 
 
-def _safe_to_take(s: Session, run: AgentRun) -> bool:
-    """Whether a stalled run holding no lease may be driven by the worker. One that has spawned a run may still be inside that
-    tool call however old it looks, and with no lease there is nothing to fence the first driver with: it is only listed."""
-    spawned = s.scalar(select(AgentRun.id).where(AgentRun.parent_run_id == run.id).limit(1))
-    return spawned is None and _generic_tools_fit(s, run)
-
-
 def step_one(
     s: Session,
     run_id: int,
@@ -330,8 +323,8 @@ def tick(
     )
     touched.extend(_finish(s, r, artifact_root, client) for r in resumed)
 
-    # A run whose driver was killed stays `running`: in a model call with a lapsed lease, or between calls with none and
-    # untouched for longer than a lease lasts. Take both over from the checkpoint.
+    # A run whose driver was killed stays `running` with a lapsed lease: held by a token if it died in a model call, none
+    # if it died between turns. Take both over from the checkpoint.
     now = datetime.datetime.now(datetime.UTC)
     queued = list(
         s.scalars(
@@ -340,11 +333,7 @@ def tick(
                 or_(
                     and_(AgentRun.status == "queued", or_(AgentRun.not_before.is_(None), AgentRun.not_before <= now)),
                     and_(AgentRun.status == "running", AgentRun.lease_token.is_not(None), AgentRun.lease_until < now),
-                    and_(
-                        AgentRun.status == "running",
-                        AgentRun.lease_token.is_(None),
-                        AgentRun.updated < now - datetime.timedelta(seconds=engine.LEASE_SECONDS),
-                    ),
+                    and_(AgentRun.status == "running", AgentRun.lease_token.is_(None), AgentRun.lease_until < now),
                 )
             )
             .order_by(
@@ -360,7 +349,7 @@ def tick(
     for row in queued:
         if _is_stage_handover(s, row):
             continue
-        if row.status == "running" and row.lease_token is None and not _safe_to_take(s, row):
+        if row.status == "running" and row.lease_token is None and not _generic_tools_fit(s, row):
             continue
         if slots is not None:
             slots.offer(row.id)
