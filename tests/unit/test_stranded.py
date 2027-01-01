@@ -224,6 +224,7 @@ def test_a_driver_that_comes_back_after_a_takeover_stops(db_session: Session) ->
         taker = other.get_one(AgentRun, run.id)
         taker.lease_until = None  # the taker is now in a turn whose tool has committed
         other.commit()
+    db_session.rollback()  # it reads the run as it now is, so only its claim count can stop it
     client = Waiting(0)
     with pytest.raises(engine.RunClaimLost):
         engine.step_run(db_session, run.id, llm_client=client, tools=tools, claim=claim)
@@ -246,3 +247,12 @@ def test_only_the_engine_steps_a_run_by_hand() -> None:
     # A loop of its own over `step_run` carries no claim from step to step, so it could resume a run taken from it.
     root = Path(engine.__file__).parent
     assert [p.name for p in root.rglob("*.py") if p.name != "engine.py" and "step_run(" in p.read_text()] == []
+
+
+def test_a_driver_is_fenced_from_its_first_step_even_one_that_claims_nothing(db_session: Session) -> None:
+    run = _run(db_session)
+    run.status, run.claims = "waiting_human", 3  # as a parked run: the step that resumes it does not claim
+    db_session.commit()
+    claim = engine.Claim()
+    engine.step_run(db_session, run.id, llm_client=Waiting(0), tools=ToolGroup([]), claim=claim)
+    assert claim.number == 3

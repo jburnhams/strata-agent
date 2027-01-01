@@ -1721,6 +1721,9 @@ def step_run(
     run = s.get(AgentRun, run_id)
     if run is None:
         raise KeyError(f"There is no run {run_id}.")
+    if claim is not None and claim.number is None:
+        # Taken on the way in: resuming a parked run claims nothing here, and the driver's next step must still be fenced.
+        claim.number = run.claims
     if run.status in TERMINAL_STATUSES or run.status == "waiting_human":
         return run
 
