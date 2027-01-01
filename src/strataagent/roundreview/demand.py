@@ -203,6 +203,12 @@ def _finding(
     )  # fmt: skip
 
 
+def _unsaid(kit: Kit, d: Demand) -> bool:
+    """Whether some name that tells the things apart is in no line the round says."""
+    said = " ".join(str(s.get("line")) for s in cast("list[Json]", (kit.round(d.round) or {}).get("said") or []))
+    return not {n.casefold() for n in d.alike} <= set(re.findall(r"[a-z]+", said.casefold()))
+
+
 def findings(kit: Kit) -> list[fnd.Finding]:
     """What is plainly too much, as major findings."""
     demands = [of(r) for r in kit.rounds]
@@ -214,7 +220,7 @@ def findings(kit: Kit) -> list[fnd.Finding]:
                 d.round,
                 "Only printed names tell the things apart",
                 f"{', '.join(d.alike)} are drawn the same, so a learner who cannot read the names cannot answer, and reading "
-                "is not what this round is for.",
+                "is not what this round is for." + (" Nothing says the names aloud." if _unsaid(kit, d) else ""),
                 f"{len(d.alike)} named things share one picture.",
                 "Draw things a learner can tell apart without reading, such as different animals.",
             )

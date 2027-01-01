@@ -16,7 +16,11 @@ Asked (the owner, 2027-01-01): "Look at how to improve review to pick up issues 
 - `kit.py`, `harness.py`: what the browser pressed, and the board after it (`played` in `render-report.json`, `Screenshot played=true`), so a fault that only shows once answered can be seen.
 - `harness.py`, `findings.py`: a trial's reviews were refused up to nine times, one missing field at a time. The first refusal now lays out everything `Complete` wants and every wrong field is named at once. `level_check` and `picture_check` are in the result (`--json`), which left the first out.
 - `roundreview/saved.py`: the answers are kept with the review.
-- **New** `tests/unit/test_round_demand.py`, `tests/unit/test_round_pictures.py`, `tests/unit/test_round_cases.py`, `tests/unit/test_school_years.py`; `tests/unit/test_round_review.py`; `docs/round-review.md`.
+- First score on the nine broken rounds (18 faults): the reviewer before this work found none that held up when read, this one about 7, nearly all from counting; every fault that had to be seen was missed. So:
+  - **New** `roundreview/looking.py`: a second model is shown each board, before and after it was played, and is told only what it asks. Two drawings of the word asked for, and one of a row left alone on a line, are findings by code; its other doubts the reviewer must settle one by one (`look_check`).
+  - `cases.py`, `kit.py` (`rendered`): the browser's own findings are scored with the reviewer's, as the nightly review reports them. They were left out, so a board that locked after a wrong answer was scored as missed.
+  - `demand.py` says when nothing says the names that tell things apart; `findings.py` names every bad field of a finding at once.
+- **New** `tests/unit/test_round_demand.py`, `tests/unit/test_round_looking.py`, `tests/unit/test_round_pictures.py`, `tests/unit/test_round_cases.py`, `tests/unit/test_school_years.py`; `tests/unit/test_round_review.py`; `docs/round-review.md`.
 
 ## 2027-01-01: review stage runs go back to the queue on a spent plan too
 

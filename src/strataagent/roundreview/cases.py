@@ -20,7 +20,8 @@ from strata_python.contracts import ApiModel
 
 from strataagent.roundreview import demand
 from strataagent.roundreview.findings import Category, Finding
-from strataagent.roundreview.kit import load
+from strataagent.roundreview.kit import load, rendered
+from strataagent.roundreview.made import render_findings
 
 LIST = "cases.json"
 HOLDS = ("blocker", "major")
@@ -101,7 +102,10 @@ def run(
     for name, case in cases.items():
         if wanted and name not in wanted:
             continue
-        counted = demand.findings(load(folder / case.kit))
+        kit = load(folder / case.kit)
+        # The nightly review hands the browser's own findings back beside the reviewer's, so they are scored with it.
+        browser = [Finding.model_validate(f) for f in render_findings(rendered(kit))]
+        counted = [*demand.findings(kit), *browser]
         if review is None:
             out.append(score(name, case, counted, counted))
             continue
@@ -110,7 +114,7 @@ def run(
         except (KeyError, ValueError, RuntimeError) as e:
             out.append(CaseResult(name=name, missed=[f.fault for f in case.must_find], error=str(e)))
             continue
-        out.append(score(name, case, found, counted).model_copy(update={"cost_usd": cost}))
+        out.append(score(name, case, [*found, *browser], counted).model_copy(update={"cost_usd": cost}))
     return out
 
 

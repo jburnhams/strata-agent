@@ -52,12 +52,12 @@ def _plain(word: str) -> str:
     return next((w.removeprefix(a) for a in ARTICLES if w.startswith(a)), w)
 
 
-def _same(one: str, other: str) -> bool:
+def same(one: str, other: str) -> bool:
     a, b = _plain(one), _plain(other)
     return bool(a) and (a == b or f"{a}s" == b or f"{b}s" == a)
 
 
-def _choices(r: Mapping[str, Any]) -> tuple[list[dict[str, Any]], set[str]]:
+def choices(r: Mapping[str, Any]) -> tuple[list[dict[str, Any]], set[str]]:
     """A choose round's tiles, and the ids of the right ones (none for a round that is not one)."""
     key = cast(dict[str, Any], r.get("key") or {})
     keyed = cast(list[dict[str, Any]], key.get("options") or [])
@@ -78,7 +78,7 @@ def to_say(kit: Kit) -> list[str]:
     """The pictures a review must say: each that is a tile beside others, or the one a word is chosen for."""
     out: dict[str, None] = {}
     for r in kit.rounds:
-        tiles, _ = _choices(r)
+        tiles, _ = choices(r)
         if len(tiles) < 2:
             continue
         out.update(dict.fromkeys(str(t["picture"]) for t in tiles if drawn(t.get("picture"))))
@@ -135,7 +135,7 @@ def findings(raw: object, kit: Kit) -> list[Finding]:
         )
 
     for r in kit.rounds:
-        tiles, right = _choices(r)
+        tiles, right = choices(r)
         if len(tiles) < 2:
             continue
         above = _above(r)
@@ -143,14 +143,14 @@ def findings(raw: object, kit: Kit) -> list[Finding]:
             word, picture = str(t.get("word") or ""), str(t.get("picture") or "")
             if str(t["id"]) in right:
                 continue
-            if above and not drawn(picture) and any(_same(word, s) for s in seen.get(above, [])):
+            if above and not drawn(picture) and any(same(word, s) for s in seen.get(above, [])):
                 clash(
                     r, word, above, f"The picture also shows the wrong answer “{word}”",
                     f"A learner who sees “{word}” in the picture and picks it is told they are wrong.",
                 )  # fmt: skip
             for a in (a for a in tiles if str(a["id"]) in right and a.get("word")):
                 wanted = str(a["word"])
-                if drawn(picture) and any(_same(wanted, s) for s in seen.get(picture, [])):
+                if drawn(picture) and any(same(wanted, s) for s in seen.get(picture, [])):
                     clash(
                         r, wanted, picture, f"The wrong picture “{word}” also shows “{wanted}”",
                         f"Asked for “{wanted}”, a learner can fairly pick the picture for “{word}”, and is told they are wrong.",

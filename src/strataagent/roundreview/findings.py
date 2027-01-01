@@ -245,8 +245,7 @@ def parse(raw: object) -> tuple[list[Finding], list[str]]:
         try:
             found.append(Finding.model_validate(item))
         except ValidationError as e:
-            first = e.errors()[0]
-            problems.append(f"finding {n}: {'.'.join(str(p) for p in first['loc'])}: {first['msg']}")
+            problems += [f"finding {n}: {w}" for w in wrongs(e)]
     return found, problems
 
 

@@ -22,7 +22,7 @@ from strata_python.contracts import ApiModel
 
 from strataagent import artifacts, clients, engine, llm, school_years, settings, store
 from strataagent.builtins import keel_builtin_tools
-from strataagent.roundreview import demand, pictures, saved
+from strataagent.roundreview import demand, looking, pictures, saved
 from strataagent.roundreview import findings as fnd
 from strataagent.roundreview import kit as kitlib
 from strataagent.tap_only import TAP_ONLY
@@ -231,6 +231,7 @@ def _release(ctx: ToolContext) -> None:
 
 ListenFn = Callable[[Path], str]
 SolveFn = Callable[[str, str], dict[str, Any]]
+MODEL_TROUBLE = (ValueError, RuntimeError, OSError, llm.LlmError, sm.Unavailable, sm.JobFailed)
 
 
 def models_listen(path: Path) -> str:
@@ -272,6 +273,7 @@ class ReviewSession:
     listened: set[str] = field(default_factory=lambda: set())  # rounds whose spoken question was listened to
     transcripts: dict[str, str] = field(default_factory=lambda: {})
     solve_failed: bool = False  # the solver could not run (rate limit, budget): its use is then waived by the gate
+    looks: dict[str, looking.Look] = field(default_factory=lambda: {})  # round id -> what a model told nothing saw
     shape_told: bool = False  # everything Complete wants has been laid out once, at its first refusal
     done: fnd.RoundReport | None = None
     blocked: fnd.RoundReport | None = None  # what a reviewer that could not finish the review reported
@@ -520,7 +522,7 @@ def build_tool_group(sess: ReviewSession) -> ToolGroup:
                 got = sess.solve_fn(
                     SOLVER_PROMPT.format(round=kitlib.render_blind(kit, r, notes=False)), sess.solver_model
                 )
-            except (ValueError, RuntimeError, OSError, llm.LlmError, sm.Unavailable, sm.JobFailed) as e:
+            except MODEL_TROUBLE as e:
                 sess.solve_failed = True
                 return _err(f"the solver could not run: {e}")
             try:
@@ -556,6 +558,7 @@ def build_tool_group(sess: ReviewSession) -> ToolGroup:
                 else []
             ),
             *pictures.gate(args, kit),
+            *looking.gate(args, sess.looks),
             *fnd.gate(
                 args,
                 round_ids={str(r["id"]) for r in kit.rounds},
@@ -591,6 +594,8 @@ def build_tool_group(sess: ReviewSession) -> ToolGroup:
             }
         if shown := pictures.to_say(kit):
             want["picture_check"] = [{"picture": p, "seen": ["..."]} for p in shown]
+        if doubted := looking.doubts(sess.looks):
+            want["look_check"] = [{"doubt": k, "real": "true | false", "why": "..."} for k in doubted]
         return "All of it, to fill in and send in one call (add your findings): " + json.dumps(want, ensure_ascii=False)
 
     def complete_capture(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
@@ -605,7 +610,12 @@ def build_tool_group(sess: ReviewSession) -> ToolGroup:
             report = fnd.RoundReport(
                 summary=str(args.get("summary") or ""),
                 # What code counted goes in whatever the reviewer made of it: it passed these rounds before.
-                findings=[*demand.findings(kit), *pictures.findings(args.get("picture_check"), kit), *found]
+                findings=[
+                    *demand.findings(kit),
+                    *pictures.findings(args.get("picture_check"), kit),
+                    *looking.findings(kit, sess.looks, args.get("look_check")),
+                    *found,
+                ]
                 if res.ending_status == "done"
                 else found,
                 negative_steps=negative,
@@ -653,6 +663,8 @@ def build_tool_group(sess: ReviewSession) -> ToolGroup:
         props["year_check"] = fnd.YEAR_SCHEMA
     if pictures.to_say(kit):
         props["picture_check"] = pictures.SCHEMA
+    if looking.doubts(sess.looks):
+        props["look_check"] = looking.SCHEMA
     wrapped = ToolSpec(
         name=complete.name,
         description=complete.description,
@@ -704,6 +716,7 @@ def run_round_review(
     llm_client: llm.LlmClient | None = None,
     listen_fn: ListenFn | None = None,
     solve_fn: SolveFn | None = None,
+    look_fn: looking.LookFn | None = None,
     root: Path | None = None,
     audio: bool = False,
     extra_notes: Sequence[str] = (),
@@ -719,10 +732,19 @@ def run_round_review(
     if solve_fn:
         sess.solve_fn = solve_fn
     client = llm_client or clients.make_client(base_url=settings.models_url())
+    notes: list[str] = []
+    for r in looking.chosen(kit):
+        s.commit()  # no transaction is held open while another model looks (see `_release`)
+        try:
+            sess.looks[str(r["id"])] = looking.look(kit, r, look_fn or looking.models_look, solver)
+        except MODEL_TROUBLE as e:  # a second pair of eyes, not the review: it goes on, and says what it went without
+            notes.append(f"The second model could not look at {r['id']}: {e}")
+            if not isinstance(e, ValueError):  # the service, not this answer: the next would fail the same way
+                break
     tools = build_tool_group(sess)
     user = (
         f"Review this kind of round. {len(kit.rounds)} sampled rounds are in the kit.\n\nGUIDE\n{kit.doc['guide']}\n\n"
-        f"KIND\n{kitlib.dossier(kit)}\n\n{for_year(kit)}{demand.text(kit)}\n\n{kitlib.notes_block(kit, extra_notes)}"
+        f"KIND\n{kitlib.dossier(kit)}\n\n{for_year(kit)}{demand.text(kit)}\n\n{looking.text(sess.looks)}{kitlib.notes_block(kit, extra_notes)}"
         f"You have {max_turns} turns."
     )
     spec = engine.RunSpec(
@@ -739,7 +761,6 @@ def run_round_review(
     run = engine.create_run(s, spec)
     row = engine.drive_run(s, run.id, tools=tools, llm_client=client, artifact_root=root, max_steps=None)
     summary = store.get_run(s, row.id)
-    notes: list[str] = []
     if sess.done is None:
         if sess.blocked is None:
             notes.append(f"The reviewer did not complete (run {row.id} ended as {row.status}), so there is no review.")

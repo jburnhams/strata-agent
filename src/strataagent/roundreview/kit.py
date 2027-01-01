@@ -96,6 +96,16 @@ def seen_by_browser(kit: Kit) -> dict[str, Json]:
     return {str(cast(Json, r).get("id")): cast(Json, r) for r in cast("list[Any]", rounds or []) if isinstance(r, dict)}
 
 
+def rendered(kit: Kit) -> list[Json]:
+    """The browser's issues with the kit's rounds, each naming its round."""
+    return [
+        {"round": rid, **cast(Json, i)}
+        for rid, r in seen_by_browser(kit).items()
+        for i in cast("list[Any]", r.get("issues") or [])
+        if isinstance(i, dict)
+    ]
+
+
 def played(kit: Kit, round_id: str) -> tuple[list[str], str | None]:
     """What a browser pressed on a round, answering anyhow, and the picture of the board then (None: not played)."""
     got = seen_by_browser(kit).get(round_id, {}).get("played")
