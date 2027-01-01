@@ -74,6 +74,7 @@ def test_an_open_generator_request_says_which_side_is_wrong(db_session: Session,
             priority="blocker",
             problem=problem,
             expected="it",
+            status="resolved" if expected == "wanted" else "open",  # answered since or not, it was why the run ended
         )
     )
     db_session.flush()
