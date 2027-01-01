@@ -1703,9 +1703,11 @@ def step_run(
     tools: ToolGroup,
     artifact_root: Path | None = None,
     may_defer: bool = False,
+    takeover: bool = False,
 ) -> AgentRun:
     """Advance a run or poll its parked model job or MCP task. With `may_defer` (the worker, for a run nothing is waiting
-    on inline) a model call with no plan allowance puts the run back to `queued` until `not_before` instead of waiting."""
+    on inline) a model call with no plan allowance puts the run back to `queued` until `not_before` instead of waiting. With `takeover` (a caller that did
+    not drive the run's last step), a `running` run nobody holds is claimed only if its deadline has passed."""
     run = s.get(AgentRun, run_id)
     if run is None:
         raise KeyError(f"There is no run {run_id}.")
@@ -1720,9 +1722,13 @@ def step_run(
     # matches the checkpoint it read, so a racing driver either waits and then finds the row changed, or finds it
     # already claimed. A crash rolls the lock back, so a claim cannot strand the run.
     if run.status == "queued" or (run.status == "running" and run.lease_token is None):
+        match = [AgentRun.id == run.id, AgentRun.status == run.status, AgentRun.state_json == run.state_json]
+        if takeover and run.status == "running":
+            # Matched in the claim itself: the run's own driver may have started a turn since this caller chose it.
+            match.append(AgentRun.lease_until < datetime.datetime.now(datetime.UTC))
         claimed = s.scalars(
             update(AgentRun)
-            .where(AgentRun.id == run.id, AgentRun.status == run.status, AgentRun.state_json == run.state_json)
+            .where(*match)
             .values(updated=AgentRun.updated, lease_until=None)
             .returning(AgentRun.id)
             .execution_options(synchronize_session="fetch")
@@ -1965,13 +1971,22 @@ def drive_run(
     artifact_root: Path | None = None,
     max_steps: int = 100,
     may_defer: bool = False,
+    takeover: bool = False,
 ) -> AgentRun:
     """Drive `run_id` until it reaches a terminal status or parks for a model, tool, or human."""
 
-    def step() -> AgentRun:
-        return step_run(s, run_id, llm_client=llm_client, tools=tools, artifact_root=artifact_root, may_defer=may_defer)
+    def step(takeover: bool = False) -> AgentRun:
+        return step_run(
+            s,
+            run_id,
+            llm_client=llm_client,
+            tools=tools,
+            artifact_root=artifact_root,
+            may_defer=may_defer,
+            takeover=takeover,
+        )
 
-    run = step()
+    run = step(takeover)  # only the first step joins the run; the later ones follow this driver's own
     steps = 1
     while run.status in ("queued", "running") and run.not_before is None and steps < max_steps:
         run = step()
@@ -1987,11 +2002,18 @@ def drive_or_yield(
     tools: ToolGroup,
     artifact_root: Path | None = None,
     may_defer: bool = False,
+    takeover: bool = False,
 ) -> AgentRun | None:
     """Drive a run, or return None when another driver holds it, so the caller leaves the run to that driver."""
     try:
         return drive_run(
-            s, run_id, llm_client=llm_client, tools=tools, artifact_root=artifact_root, may_defer=may_defer
+            s,
+            run_id,
+            llm_client=llm_client,
+            tools=tools,
+            artifact_root=artifact_root,
+            may_defer=may_defer,
+            takeover=takeover,
         )
     except RunClaimLost:
         return None

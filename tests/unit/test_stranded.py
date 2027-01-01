@@ -193,3 +193,18 @@ def test_the_deadline_is_written_by_the_commit_that_ends_the_step(
     monkeypatch.setattr(db_session, "commit", commit)
     engine.step_run(db_session, run.id, llm_client=Waiting(0), tools=ToolGroup([make_complete_tool()]))
     assert ("running", True) not in seen
+
+
+def test_a_slot_that_starts_late_leaves_a_run_whose_driver_came_back(db_session: Session) -> None:
+    run = _run(db_session)
+    run.status, run.lease_until = "running", _old()  # what the queue scan saw
+    db_session.commit()
+
+    def tools(row: AgentRun) -> ToolGroup:  # before the slot claims, the driver starts a turn and a tool of its commits
+        row.lease_until = None
+        db_session.commit()
+        return ToolGroup([])
+
+    client = Waiting(0)
+    worker.step_one(db_session, run.id, llm_client=client, tools_for_run=tools)
+    assert client.calls == 0

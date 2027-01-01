@@ -244,7 +244,13 @@ def step_one(
         cause: Literal["lease_lost"] | None = "lease_lost" if outcome == "lease_lost" else None
         return _finish(s, engine.fail_run(s, run_id, message, failure_kind=cause), artifact_root, client)
     updated = engine.drive_or_yield(
-        s, run_id, llm_client=client, tools=tools, artifact_root=artifact_root, may_defer=_may_defer(row)
+        s,
+        run_id,
+        llm_client=client,
+        tools=tools,
+        artifact_root=artifact_root,
+        may_defer=_may_defer(row),
+        takeover=True,
     )
     if updated is None:
         # Another worker holds this run's step; report it as it stands rather than driving it here.
@@ -360,7 +366,13 @@ def tick(
             touched.append(_finish(s, engine.fail_run(s, row.id, _mcp_failure(e)), artifact_root))
             continue
         updated = engine.drive_or_yield(
-            s, row.id, llm_client=client, tools=tools, artifact_root=artifact_root, may_defer=_may_defer(row)
+            s,
+            row.id,
+            llm_client=client,
+            tools=tools,
+            artifact_root=artifact_root,
+            may_defer=_may_defer(row),
+            takeover=True,
         )
         if updated is not None:
             touched.append(_finish(s, updated, artifact_root, client))
