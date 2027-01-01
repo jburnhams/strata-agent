@@ -474,6 +474,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/round-review/made": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Round Review Made */
+        post: operations["post_round_review_made_api_round_review_made_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/round-review/triage": {
         parameters: {
             query?: never;
@@ -2155,6 +2172,87 @@ export interface components {
              * @enum {string}
              */
             status: "candidate" | "promoted" | "rejected";
+        };
+        /**
+         * MadeBatchIn
+         * @description Parameters for one run over Flashtap's made rounds.
+         */
+        MadeBatchIn: {
+            /** Flashtap Url */
+            flashtap_url?: string | null;
+            /** Limit */
+            limit?: number | null;
+            /** Max Cost Usd */
+            max_cost_usd?: number | null;
+            /**
+             * Max Item Cost Usd
+             * @default 2
+             */
+            max_item_cost_usd: number;
+            /**
+             * Max Turns
+             * @default 80
+             */
+            max_turns: number;
+            /** Model */
+            model?: string | null;
+            /** Solver Model */
+            solver_model?: string | null;
+        };
+        /** MadeBatchOut */
+        MadeBatchOut: {
+            /** Reviews */
+            reviews: components["schemas"]["MadeReviewOut"][];
+            /**
+             * Spent Usd
+             * @default 0
+             */
+            spent_usd: number;
+            /**
+             * Stopped Reason
+             * @default
+             */
+            stopped_reason: string;
+            /** Waiting */
+            waiting: number;
+        };
+        /**
+         * MadeReviewOut
+         * @description What came of one template's made rounds.
+         */
+        MadeReviewOut: {
+            /**
+             * Cost Usd
+             * @default 0
+             */
+            cost_usd: number;
+            /**
+             * Error
+             * @default
+             */
+            error: string;
+            /**
+             * Findings
+             * @default 0
+             */
+            findings: number;
+            /** Flashtap */
+            flashtap: {
+                [key: string]: unknown;
+            };
+            /**
+             * Posted
+             * @default false
+             */
+            posted: boolean;
+            /** Rounds */
+            rounds: number;
+            /** Run Id */
+            run_id: number | null;
+            /** Template Id */
+            template_id: string;
+            /** Version */
+            version: number;
         };
         /** Named */
         "Named-Input": {
@@ -4880,6 +4978,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ReviewItem"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_round_review_made_api_round_review_made_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MadeBatchIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MadeBatchOut"];
                 };
             };
             /** @description Validation Error */

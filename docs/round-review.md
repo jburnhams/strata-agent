@@ -58,6 +58,24 @@ strata-agent round-review refine <verdict_id_or_template_id> [--version live|lat
 - **Persisted verdicts** (`round_triage_verdicts`, keyed uniquely by `(template_id, version, content_hash)`): `perfect_review` | `clean_with_notes` | `template_curable` | `upstream_content` | `code_bug`.
 - **HTTP API**: `GET /api/round-review/triage`, `GET /api/round-review/triage/{id}`, `POST /api/round-review/triage`, and one-click `POST /api/round-review/triage/{id}/refine` (queues a `round_template` authoring run pre-loaded with the fetched DB revision and Stage 2 findings, no manual JSON export).
 
+## The rounds Flashtap made overnight
+
+`src/strataagent/roundreview/made.py` reviews the very rounds Flashtap's night job made for play (Flashtap's
+`docs/night-job.md`, "some rounds are reviewed before play"), with this same reviewer: nothing about it is a second,
+lighter review.
+
+```bash
+strata-agent round-review --made [--flashtap-url URL] [--limit N] [--budget 5.0] [--max-cost 2.0] [--model M] [--solver-model M] [--json]
+```
+
+- **What it reads**: `GET /api/v1/made/reviews/due` on Flashtap: the rounds waiting, by template and version, each as its step and seed. Nothing of a learner is in it.
+- **The kit**: `flashtap kinds kit --template ID@V --rounds 0:123,1:456` in the Flashtap checkout (`authoring_flashtap_dir`), with screenshots, so the reviewer sees exactly what a learner will. That checkout must be new enough to know `--rounds`.
+- **The review**: `run_round_review` on that kit, told that these are the rounds for tonight and not a sample. A render check that fails is a `visual` finding on its round.
+- **What goes back**: `POST /api/v1/made/reviews` with the rounds the kit held, every finding, the run and whether the blind solver disagreed. Flashtap decides what a finding does (it withdraws a round on a blocker, a major or a doubted key). A review that did not finish posts nothing, so its rounds stay due.
+- **Budget**: `--budget` for the whole run, `--max-cost` for one template; templates with the most rounds waiting go first, and the rest are reported as not reviewed.
+- **HTTP**: `POST /api/round-review/made` does the same against the configured Flashtap.
+- **When**: nothing in this repo runs it. A deployment runs the command each night after Flashtap's job has made its sets (a timer; `docs/deploying.md` is where a service's timers are described).
+
 ## Not built
 
 - No calibration: how many of a person's own findings it finds, and its false alarms, are unmeasured (a set of kinds with known faults would do, as ReviewBench does for code).

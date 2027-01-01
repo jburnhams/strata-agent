@@ -3234,6 +3234,183 @@
     "title": "LearningStatusUpdateIn",
     "type": "object"
    },
+   "MadeBatchIn": {
+    "description": "Parameters for one run over Flashtap's made rounds.",
+    "properties": {
+     "flashtap_url": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Flashtap Url"
+     },
+     "limit": {
+      "anyOf": [
+       {
+        "maximum": 500.0,
+        "minimum": 1.0,
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Limit"
+     },
+     "max_cost_usd": {
+      "anyOf": [
+       {
+        "minimum": 0.0,
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Max Cost Usd"
+     },
+     "max_item_cost_usd": {
+      "default": 2.0,
+      "exclusiveMinimum": 0.0,
+      "title": "Max Item Cost Usd",
+      "type": "number"
+     },
+     "max_turns": {
+      "default": 80,
+      "maximum": 200.0,
+      "minimum": 1.0,
+      "title": "Max Turns",
+      "type": "integer"
+     },
+     "model": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Model"
+     },
+     "solver_model": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Solver Model"
+     }
+    },
+    "title": "MadeBatchIn",
+    "type": "object"
+   },
+   "MadeBatchOut": {
+    "properties": {
+     "reviews": {
+      "items": {
+       "$ref": "#/components/schemas/MadeReviewOut"
+      },
+      "title": "Reviews",
+      "type": "array"
+     },
+     "spent_usd": {
+      "default": 0.0,
+      "title": "Spent Usd",
+      "type": "number"
+     },
+     "stopped_reason": {
+      "default": "",
+      "title": "Stopped Reason",
+      "type": "string"
+     },
+     "waiting": {
+      "title": "Waiting",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "waiting",
+     "reviews",
+     "spent_usd",
+     "stopped_reason"
+    ],
+    "title": "MadeBatchOut",
+    "type": "object"
+   },
+   "MadeReviewOut": {
+    "description": "What came of one template's made rounds.",
+    "properties": {
+     "cost_usd": {
+      "default": 0.0,
+      "title": "Cost Usd",
+      "type": "number"
+     },
+     "error": {
+      "default": "",
+      "title": "Error",
+      "type": "string"
+     },
+     "findings": {
+      "default": 0,
+      "title": "Findings",
+      "type": "integer"
+     },
+     "flashtap": {
+      "additionalProperties": true,
+      "title": "Flashtap",
+      "type": "object"
+     },
+     "posted": {
+      "default": false,
+      "title": "Posted",
+      "type": "boolean"
+     },
+     "rounds": {
+      "title": "Rounds",
+      "type": "integer"
+     },
+     "run_id": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Run Id"
+     },
+     "template_id": {
+      "title": "Template Id",
+      "type": "string"
+     },
+     "version": {
+      "title": "Version",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "template_id",
+     "version",
+     "rounds",
+     "run_id",
+     "findings",
+     "cost_usd",
+     "posted",
+     "flashtap",
+     "error"
+    ],
+    "title": "MadeReviewOut",
+    "type": "object"
+   },
    "Named-Input": {
     "properties": {
      "id": {
@@ -9682,6 +9859,44 @@
      }
     },
     "summary": "Post Review Retry"
+   }
+  },
+  "/api/round-review/made": {
+   "post": {
+    "operationId": "post_round_review_made_api_round_review_made_post",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/MadeBatchIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/MadeBatchOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Post Round Review Made"
    }
   },
   "/api/round-review/triage": {
