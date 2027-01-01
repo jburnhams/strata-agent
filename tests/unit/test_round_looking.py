@@ -71,13 +71,15 @@ def test_every_doubt_is_settled_and_only_a_real_one_is_a_finding(tmp_path: Path)
     told = looking.text(looks)
     assert "D1 (r1, picture 2): A green triangle. It does not look like a road." in told
     assert "`look_check` is required" in looking.gate({}, looks)[0]
-    said = [{"doubt": "d1", "real": True, "why": "No road to see."}]
+    said = [{"doubt": "d1", "holds": "major", "why": "No road to see."}]
     assert looking.gate({"look_check": said}, looks) == ["`look_check` does not settle D2."]
-    said.append({"doubt": "D2", "real": False, "why": "It is as big as the rest."})
+    said.append({"doubt": "D2", "holds": "no", "why": "It is as big as the rest."})
     assert looking.gate({"look_check": said}, looks) == []
     (found,) = looking.findings(kit, looks, said)
     assert (found.round, found.title, found.evidence) == ("r1", "It does not look like a road.", "No road to see.")
-    assert "look_check 1: why" in looking.gate({"look_check": [{"doubt": "D1", "real": True}]}, looks)[0]
+    said[0]["holds"] = "minor"
+    assert [f.severity for f in looking.findings(kit, looks, said)] == ["minor"]
+    assert "look_check 1: why" in looking.gate({"look_check": [{"doubt": "D1", "holds": "major"}]}, looks)[0]
     assert looking.gate({}, {"r1": _look()}) == []
     assert looking.text({}) == ""
 
@@ -177,7 +179,7 @@ def test_only_the_real_doubts_reach_the_saved_report(tmp_path: Path, db_session:
         "criteria": [{"criterion": c, "status": "met", "evidence": "seen"} for c in harness.CRITERIA],
         "level_check": [{"step": 0, "does": "Picks a picture.", "answers_by": "choice", "must_read": "", "manages": True, "why": "It is one tap."}],
         "picture_check": [{"picture": p, "seen": ["thing"]} for p in ("etch:dog", "etch:dig", "☀️")],
-        "look_check": [{"doubt": "D1", "real": True, "why": "No road to see."}, {"doubt": "D2", "real": False, "why": "As big as the rest."}],
+        "look_check": [{"doubt": "D1", "holds": "major", "why": "No road to see."}, {"doubt": "D2", "holds": "no", "why": "As big as the rest."}],
     }  # fmt: skip
     res = harness.build_tool_group(sess).execute(ctx, "Complete", args, endings_only=False)
     assert not res.is_error, res.text

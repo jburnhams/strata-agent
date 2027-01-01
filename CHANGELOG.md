@@ -23,6 +23,7 @@ Asked (the owner, 2027-01-01): "Look at how to improve review to pick up issues 
   - `demand.py` says when nothing says the names that tell things apart; `findings.py` names every bad field of a finding at once.
   - From the pull request's review: the most answers of any round count at a first step, not the usual; grammar and listening in English are not taken for reading; an unreadable `render-report.json` is a finding in `cases` too, and an unfinished review's cost is kept; `cases` takes `--note`, `--note-file` and `--audio`.
 - **New** `tests/unit/test_round_demand.py`, `tests/unit/test_round_looking.py`, `tests/unit/test_round_pictures.py`, `tests/unit/test_round_cases.py`, `tests/unit/test_school_years.py`; `tests/unit/test_round_review.py`; `docs/round-review.md`.
+
 ## 2027-01-01: a sub-agent on a spent plan goes back to the queue, and its parent waits
 
 Asked: the next part of the gap left by item 1.1 (agent-design `spec/keel/run-spec.md` §3f).

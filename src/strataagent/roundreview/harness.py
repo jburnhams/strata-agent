@@ -218,6 +218,7 @@ and the tiles are in the same order as on the board."""
 
 SOLVER_SCHEMA: dict[str, Any] = {
     "type": "object",
+    "additionalProperties": False,
     "required": ["answer", "sure", "also_possible", "reason"],
     "properties": {
         "answer": {},
@@ -604,7 +605,7 @@ def build_tool_group(sess: ReviewSession) -> ToolGroup:
         if shown := pictures.to_say(kit):
             want["picture_check"] = [{"picture": p, "seen": ["..."]} for p in shown]
         if doubted := looking.doubts(sess.looks):
-            want["look_check"] = [{"doubt": k, "real": "true | false", "why": "..."} for k in doubted]
+            want["look_check"] = [{"doubt": k, "holds": "major | minor | no", "why": "..."} for k in doubted]
         return "All of it, to fill in and send in one call (add your findings): " + json.dumps(want, ensure_ascii=False)
 
     def complete_capture(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:

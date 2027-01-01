@@ -10,7 +10,7 @@ import base64
 import json
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, Literal, cast
 
 from pydantic import Field, ValidationError
 from strata_python.contracts import ApiModel
@@ -20,6 +20,7 @@ from strataagent.roundreview import pictures
 from strataagent.roundreview.findings import Finding, wrongs
 
 MAX_LOOKS = 6  # boards looked at in one review: the steps in turn, so a big sample does not cost a call a round
+MAX_TOKENS = 8_000  # a thinking model spends most of it before the answer: at 2,000 the free ones were cut off
 MAX_DOUBTS = 4  # kept of one board: more than this is nagging, and each has to be settled
 
 PROMPT = """You are shown a screen from a children's learning game{second}. On it a child is told: "{asks}"
@@ -60,7 +61,7 @@ class Look(ApiModel):
 
 class Settled(ApiModel):
     doubt: str = Field(min_length=1)
-    real: bool
+    holds: Literal["major", "minor", "no"]
     why: str = Field(min_length=5)  # becomes its evidence
 
 
@@ -73,10 +74,14 @@ SCHEMA: dict[str, Any] = {
         "type": "object",
         "properties": {
             "doubt": {"type": "string", "description": "Its id, such as 'D1'."},
-            "real": {"type": "boolean", "description": "Would it mislead or stop a learner? True makes it a finding."},
+            "holds": {
+                "type": "string",
+                "enum": ["major", "minor", "no"],
+                "description": "major: a learner would be misled or stopped, and the round is withdrawn. minor: true, but they would manage. no: it is not so.",
+            },
             "why": {"type": "string", "description": "What you see on the board that settles it."},
         },
-        "required": ["doubt", "real", "why"],
+        "required": ["doubt", "holds", "why"],
     },
 }
 
@@ -92,7 +97,7 @@ def models_look(prompt: str, shots: Sequence[Path], model: str) -> dict[str, Any
         data = base64.b64encode(p.read_bytes()).decode()
         content.append({"type": "image_url", "image_url": {"url": f"data:image/png;base64,{data}"}})
     got = models.chat(
-        [{"role": "user", "content": content}], "strata-agent", model=model, max_tokens=2_000,
+        [{"role": "user", "content": content}], "strata-agent", model=model, max_tokens=MAX_TOKENS,
         base_url=settings.models_url(),
     )  # fmt: skip
     text = models.ChatAnswer.from_json(got).text
@@ -175,9 +180,11 @@ def gate(args: Mapping[str, Any], looks: Mapping[str, Look]) -> list[str]:
     return [f"`look_check` does not settle {', '.join(missing)}."] if missing else []
 
 
-def _finding(rid: str, category: str, title: str, body: str, evidence: str, suggestion: str) -> Finding:
+def _finding(
+    rid: str, category: str, title: str, body: str, evidence: str, suggestion: str, severity: str = "major"
+) -> Finding:
     return Finding.model_validate(
-        {"round": rid, "severity": "major", "category": category, "title": title[:140], "body": body,
+        {"round": rid, "severity": severity, "category": category, "title": title[:140], "body": body,
          "evidence": evidence, "confidence": "medium", "suggestion": suggestion}
     )  # fmt: skip
 
@@ -223,7 +230,9 @@ def findings(kit: kitlib.Kit, looks: Mapping[str, Look], settled: object = None)
             )  # fmt: skip
     each = doubts(looks)
     for s in parse(settled)[0]:
-        if s.real and (had := each.pop(s.doubt.strip().upper(), None)):
+        if s.holds != "no" and (had := each.pop(s.doubt.strip().upper(), None)):
             rid, d = had
-            out.append(_finding(rid, "visual", d.trouble, f"Seen by two models: {d.sees} {d.trouble}", s.why, ""))
+            out.append(
+                _finding(rid, "visual", d.trouble, f"Seen by two models: {d.sees} {d.trouble}", s.why, "", s.holds)
+            )
     return out
