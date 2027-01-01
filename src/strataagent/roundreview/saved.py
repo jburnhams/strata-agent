@@ -104,6 +104,7 @@ def save(
         "summary": report.summary,
         "findings": [f.model_dump(mode="json") for f in report.findings],
         "negative_steps": report.negative_steps,
+        "level_check": [c.model_dump(mode="json") for c in report.level_check],
         "kit": kit_ref.sha256,
         "files": files,
         "tried": tried,

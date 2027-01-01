@@ -26,6 +26,7 @@ Category = Literal[
     "other",
 ]
 WordChangeKind = Literal["picture", "alias", "category", "level", "remove", "add", "pair"]
+AnswersBy = Literal["choice", "placing", "one_entry", "several_entries"]
 Confidence = Literal["low", "medium", "high"]
 KIND = "kind"  # a finding about the kind as a whole, not one round
 MAX_FINDINGS = 30
@@ -55,6 +56,56 @@ class RoundReport(ApiModel):
     summary: str
     findings: list[Finding] = Field(default_factory=lambda: cast(list[Finding], []))
     negative_steps: list[int] | None = None  # the steps that ask a negative question; None: a review that did not say
+    level_check: list["StepLevel"] = Field(default_factory=lambda: cast(list[StepLevel], []))
+
+
+class StepLevel(ApiModel):
+    """What a reviewer says of one step for a learner who has just reached it."""
+
+    step: int
+    does: str = Field(min_length=3)
+    answers_by: AnswersBy
+    must_read: str = ""
+    manages: bool
+    why: str = Field(min_length=3)
+
+
+LEVEL_SCHEMA: dict[str, Any] = {
+    "type": "array",
+    "description": "One entry for every step with a round in the kit: whether a learner who has just reached it can do it.",
+    "items": {
+        "type": "object",
+        "properties": {
+            "step": {"type": "integer"},
+            "does": {
+                "type": "string",
+                "description": "Everything a learner must do in one round, counted: 'sorts 8 two-digit numbers into 2 boxes'.",
+            },
+            "answers_by": {
+                "type": "string",
+                "enum": list(AnswersBy.__args__),  # pyright: ignore[reportAttributeAccessIssue]
+                "description": "How an answer is given: one tap on one of a few things (choice), moving or sorting things already "
+                "there (placing), one number or word put in (one_entry), or more than one (several_entries). Keys or a number line "
+                "on the screen are still an entry.",
+            },
+            "must_read": {
+                "type": "string",
+                "description": "The printed words a learner must read to answer, that are not said before they answer and that no "
+                "picture shows; empty when there are none, or when reading them is the skill.",
+            },
+            "manages": {
+                "type": "boolean",
+                "description": "Whether a learner who can only do the step before (for the first step: only the skills this one "
+                "needs) would usually get it right.",
+            },
+            "why": {
+                "type": "string",
+                "description": "What is new since the step before, and why that is or is not too much.",
+            },
+        },
+        "required": ["step", "does", "answers_by", "must_read", "manages", "why"],
+    },
+}
 
 
 NEGATIVE_TILES = 3  # an odd-one-out of two things has two right answers
@@ -147,6 +198,65 @@ def negative_gate(args: dict[str, Any], *, tiles: Mapping[int, int], held_out: b
         problems.append(
             f"Step {', '.join(map(str, few))} asks a negative question with fewer than {NEGATIVE_TILES} things: either could be "
             "the odd one, so report it as a major finding in the category `ambiguous`."
+        )
+    return problems
+
+
+def parse_level(raw: object) -> tuple[list[StepLevel], list[str]]:
+    """What a review says of each step, and what is wrong with how it says it."""
+    if not isinstance(raw, list):
+        return [], [
+            "`level_check` is required: one entry for each step, on whether a learner who just reached it manages."
+        ]
+    out: list[StepLevel] = []
+    problems: list[str] = []
+    for n, item in enumerate(cast(list[Any], raw), start=1):
+        try:
+            out.append(StepLevel.model_validate(item))
+        except ValidationError as e:
+            first = e.errors()[0]
+            problems.append(f"level_check {n}: {'.'.join(str(p) for p in first['loc'])}: {first['msg']}")
+    return out, problems
+
+
+def level_gate(
+    args: dict[str, Any],
+    *,
+    steps: set[int],
+    reading: bool = False,
+    starts: bool = True,
+    counted: list[Finding] | None = None,
+) -> list[str]:
+    """What stops a review that passes over a step's level, or says a learner would not manage it and reports nothing.
+    `reading`: the kind's skill is reading, so words to read are its point. `starts`: step 0 is where a learner meets
+    the skill (not a second form, nor a kind that follows an easier one). `counted`: findings already made by code."""
+    checks, problems = parse_level(args.get("level_check"))
+    if problems:
+        return problems
+    if missing := sorted(steps - {c.step for c in checks}):
+        problems.append(f"`level_check` says nothing of step {', '.join(map(str, missing))}.")
+    reported = [*parse(args.get("findings"))[0], *(counted or [])]
+    if any(f.severity in ("blocker", "major") and f.category in ("level", "aids") for f in reported):
+        return problems
+    by = {c.step: c.answers_by for c in checks}
+    if starts and by.get(0) in ("one_entry", "several_entries"):
+        problems.append(
+            "Step 0 takes an entry: a first step is multiple choice, so report it as a major finding in the category `level`."
+        )
+    if starts and by.get(1) == "several_entries":
+        problems.append(
+            "Step 1 takes several entries: those come only on later steps, after multiple choice and a single entry, so report it "
+            "as a major finding in the category `level`."
+        )
+    if hard := [c.step for c in checks if not c.manages]:
+        problems.append(
+            f"You say a learner would not manage step {', '.join(map(str, hard))}: report it as a major finding in the category "
+            "`level`."
+        )
+    if unread := [c.step for c in checks if c.must_read.strip() and not reading]:
+        problems.append(
+            f"You say step {', '.join(map(str, unread))} needs words read that nobody says, and reading is not the skill: report "
+            "it as a major finding in the category `level`, or leave `must_read` empty if a learner can answer without them."
         )
     return problems
 

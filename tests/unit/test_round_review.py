@@ -19,6 +19,19 @@ PNG = base64.b64decode(
 )
 
 
+LEVELS = [
+    {
+        "step": n,
+        "does": "counts up to 5 foxes",
+        "answers_by": "choice",
+        "must_read": "",
+        "manages": True,
+        "why": "one more tile",
+    }
+    for n in (0, 1)
+]
+
+
 def _round(rid: str, level: int, answer: str = "n3") -> dict[str, Any]:
     ids = ["n3", "n4", "n1"]
     return {
@@ -263,7 +276,7 @@ def test_a_review_is_refused_until_the_gate_passes_then_ends_with_its_findings(
     answers = {"counting-L0-s11": "n3", "counting-L1-s11": "n4", "order-x-s1": {"a": ["p1"], "b": ["p2"]}}
     finding = {"round": "counting-L1-s11", "severity": "minor", "category": "level", "title": "Step 1 barely harder",
                "body": "Step 1 adds one number and a tile, so it asks little more than step 0.", "evidence": "L0 to 5, L1 to 10"}  # fmt: skip
-    done = _c(9, "Complete", status="done", summary="Sound, one small level point.", findings=[finding], negative_steps=[1],
+    done = _c(9, "Complete", status="done", summary="Sound, one small level point.", findings=[finding], negative_steps=[1], level_check=LEVELS,
               criteria=[{"criterion": c, "status": "met", "evidence": "tools"} for c in harness.CRITERIA])  # fmt: skip
     steps = [
         [_c(1, "Complete", status="done", summary="Fine.", findings=[], criteria=done.arguments["criteria"])],  # too early
@@ -439,7 +452,7 @@ def test_the_cli_reviews_a_kit_and_writes_json_and_markdown(
     real = harness.run_round_review
     ids = ["counting-L0-s11", "counting-L1-s11", "order-x-s1"]
     answers = {"counting-L0-s11": "n3", "counting-L1-s11": "n4", "order-x-s1": {"a": ["p1"], "b": ["p2"]}}
-    done = _c(9, "Complete", status="done", summary="Fine.", findings=[], negative_steps=[],
+    done = _c(9, "Complete", status="done", summary="Fine.", findings=[], negative_steps=[], level_check=LEVELS,
               criteria=[{"criterion": c, "status": "met", "evidence": "tools"} for c in harness.CRITERIA])  # fmt: skip
     steps = [
         [c for i, r in enumerate(ids) for c in (_c(10 + i, "Attempt", round=r, answer=answers[r]), _c(20 + i, "Screenshot", round=r))],
@@ -937,3 +950,25 @@ def test_the_reviewer_is_told_what_earlier_reviews_took_for_faults() -> None:
     told = harness.system_prompt(False, words=False)
     assert "`/m.ʌ.d@60/`" in told
     assert "is no fault in the category `level`" in told
+
+
+def test_what_code_counted_is_in_a_review_that_found_nothing(
+    kit_dir: Path, db_session: Session, tmp_path: Path
+) -> None:
+    doc = json.loads((kit_dir / "kit.json").read_text())
+    first = doc["rounds"][0]
+    first["blind"]["stimulus"] = {"items": [{"name": n, "kind": "person"} for n in ("Hal", "Ann", "Ben")]}
+    doc["rounds"] = [first]
+    (kit_dir / "kit.json").write_text(json.dumps(doc))
+    sess = _session(kit_dir, audio=False)
+    _run(sess, "Attempt", db_session, tmp_path, round=first["id"], answer="n3")
+    _run(sess, "Screenshot", db_session, tmp_path, round=first["id"])
+    _run(sess, "Solve", db_session, tmp_path, round=first["id"])
+    args = {"status": "done", "summary": "Fine.", "findings": [], "negative_steps": [],
+            "criteria": [{"criterion": c, "status": "met", "evidence": "tools"} for c in harness.CRITERIA]}  # fmt: skip
+    assert "level_check" in _run(sess, "Complete", db_session, tmp_path, **args).text
+    assert sess.done is None
+    _run(sess, "Complete", db_session, tmp_path, **args, level_check=LEVELS[:1])
+    assert sess.done is not None
+    assert [f.title for f in sess.done.findings] == ["Only printed names tell the things apart"]
+    assert sess.done.level_check[0].manages

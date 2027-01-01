@@ -2,6 +2,16 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2027-01-01: the round review catches rounds that are too hard for the learner who meets them
+
+Asked (the owner, 2027-01-01): "Look at how to improve review to pick up issues I raised": eight numbers to 50 to sort, "how many are between Hal and Ann?" with no voice, and bridge or bride, each met far too early. All had been reviewed that morning. The reviews had seen that names must be read and that a step went past its skill's numbers, and called both minor, which withdraws nothing; nothing asked them how much a round holds.
+
+- **New** `roundreview/demand.py`: counts from the kit how many answers a round wants, its largest number, and whether only printed names tell apart things drawn the same. What is plainly too much (more than 4 answers or numbers past the band at a first step, a big jump between steps, look-alikes with printed names) is a major `level` finding whatever the reviewer says.
+- `roundreview/findings.py`, `roundreview/harness.py`: `level_check`, an answer for every step (what a learner does, what they must read, whether one who has just reached it manages), required to complete; a "no" or unsaid words to read must come with a major finding. The prompt says how to judge a level and that too hard is never minor.
+- How a learner answers, also asked today: "possible for mouse only and favour multiple choice for first rounds, then a single entry, and only multiple entry on later rounds". `tap_only.py` tells writers (`LADDER`) and reviewers; `level_check` names how each step is answered; a typed first step, a second step with several boxes, or a box with no keys on the screen is a major finding, counted from what the browser saw (`render-report.json` `board`, from the Flashtap that writes it). A kind that `follows` a multiple-choice one of its skill may start with an entry.
+- `roundreview/saved.py`: the answers are kept with the review.
+- **New** `tests/unit/test_round_demand.py`; `tests/unit/test_round_review.py`; `docs/round-review.md`.
+
 ## 2027-01-01: made rounds that could not be reviewed are handed back as a major finding
 
 Asked (the owner, 2027-01-01): "failure to review a round should be treated same as major finding not fail process". The first nightly run exited as failed and left four templates' rounds unreviewed and in play.
