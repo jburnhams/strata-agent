@@ -392,7 +392,9 @@ def test_tool_errors_say_what_to_do(kit_dir: Path, db_session: Session, tmp_path
     rows = json.loads(_run(sess, "ListRounds", db_session, tmp_path).text)
     assert [r["round"] for r in rows] == ["counting-L0-s11", "counting-L1-s11", "order-x-s1"]
     failing = _session(kit_dir, solve=lambda p, m, shot: (_ for _ in ()).throw(ValueError("rate limit")))
-    assert "solver could not run" in _run(failing, "Solve", db_session, tmp_path, round="counting-L0-s11").text
+    said = _run(failing, "Solve", db_session, tmp_path, round="counting-L0-s11").text
+    assert "solver could not run" in said
+    assert "nothing about the round" in said  # or the reviewer marks the round down for it
     assert failing.solve_failed
     sess.listens = harness.MAX_LISTENS
     sess.transcripts.clear()

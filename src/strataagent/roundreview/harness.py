@@ -132,7 +132,8 @@ How to work:
      things.
    - List the printed words that must be read to answer and are neither said before the answer nor shown by a picture. Unless the
      skill is reading, needing them is a major finding in `level`, however short they are. Names that tell apart things drawn the
-     same are such words, even when the question says two of them aloud.
+     same are such words, even when the question says two of them aloud. What the skill itself names is never such a word or a
+     barrier: reading the value on a coin is the skill where coins are to be told apart or paid with.
    - Compare it with the step before. One thing gets harder at a time: more things, or larger numbers, or an aid taken away. Two at
      once, or about twice as much of one, is too big a jump and a major finding in `level`.
    - How an answer is given climbs too: multiple choice at the first step, then a single entry, and several entries in one round
@@ -158,7 +159,9 @@ How to work:
    fairly" in Reception is six biscuits onto two plates, not a division written down. Never suggest moving or
    changing the skill: say in `instead` what the round should be. A round that does not suit its year is major.
    For the first step ask: what is the smallest, easiest possible way to introduce this topic to a child? Say it, then say whether
-   step 0 is that. Two things and one tap is usually enough. A first step that could plainly be smaller is major.
+   step 0 is that. Two things and one tap is usually enough. A first step that could plainly be smaller is major. Smaller means
+   fewer things, smaller numbers and fewer answers, not another skill: one number under ten is a small enough start for a
+   skill about written numbers, and wanting pictures or objects in place of it is a suggestion, a nit at most.
 14. Meet the board as the learner does, knowing nothing but what is said. Each of these was passed as clean or minor and then
    stopped a learner, so each is major:
    - A fact the answer rests on that the skill does not name and nobody has shown, such as that a shape turned on its
@@ -534,7 +537,10 @@ def build_tool_group(sess: ReviewSession) -> ToolGroup:
                 got = sess.solve_fn(asked, sess.solver_model, shot)
             except MODEL_TROUBLE as e:
                 sess.solve_failed = True
-                return _err(f"the solver could not run: {e}")
+                return _err(
+                    f"the solver could not run: {e}. That is a fault of the service and says nothing about the round: "
+                    "report no finding for it and mark nothing down. Go by your own attempt."
+                )
             try:
                 ok, said = kitlib.judge(r, got.get("answer"), marker)
             except (kitlib.WrongShape, kitlib.MarkFailed):  # unreadable, or not markable: nothing about the key
@@ -708,6 +714,8 @@ class RoundReviewResult(ApiModel):
     negative_steps: list[int] | None = None  # Flashtap keeps them as the version's negative mark
     solver_disagreed: list[str] = Field(default_factory=lambda: [])
     notes: list[str] = Field(default_factory=lambda: [])
+    # Boards the second model was not able to look at, and why. Not in `notes`: Flashtap counts a note against the round.
+    not_looked: list[str] = Field(default_factory=lambda: [])
 
 
 def for_year(kit: kitlib.Kit) -> str:
@@ -743,12 +751,13 @@ def run_round_review(
         sess.solve_fn = solve_fn
     client = llm_client or clients.make_client(base_url=settings.models_url())
     notes: list[str] = []
+    not_looked: list[str] = []
     for r in looking.chosen(kit):
         s.commit()  # no transaction is held open while another model looks (see `_release`)
         try:
             sess.looks[str(r["id"])] = looking.look(kit, r, look_fn or looking.models_look, solver)
         except MODEL_TROUBLE as e:  # a second pair of eyes, not the review: it goes on, and says what it went without
-            notes.append(f"The second model could not look at {r['id']}: {e}")
+            not_looked.append(f"The second model could not look at {r['id']}: {e}")
             if not isinstance(e, ValueError):  # the service, not this answer: the next would fail the same way
                 break
     tools = build_tool_group(sess)
@@ -799,6 +808,7 @@ def run_round_review(
         negative_steps=sess.done.negative_steps if sess.done else None,
         solver_disagreed=sorted(k for k, v in sess.solves.items() if v.get("agrees_with_key") is False),
         notes=notes,
+        not_looked=not_looked,
     )
 
 

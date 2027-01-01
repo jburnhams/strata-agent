@@ -145,7 +145,7 @@ def test_a_review_goes_on_without_the_looker_and_says_so(tmp_path: Path, db_sess
         db_session, tmp_path, model="a", solver_model="b", look_fn=down, llm_client=Silent(), root=tmp_path / "art"  # type: ignore[arg-type]
     )  # fmt: skip
     assert asked == ["b"]  # the next round would have failed the same way
-    assert res.notes[0] == "The second model could not look at r1: out of allowance"
+    assert res.not_looked[0] == "The second model could not look at r1: out of allowance"
 
 
 def test_complete_wants_the_doubts_settled_and_reports_the_real_ones(tmp_path: Path, db_session: Session) -> None:
@@ -185,3 +185,20 @@ def test_only_the_real_doubts_reach_the_saved_report(tmp_path: Path, db_session:
     assert not res.is_error, res.text
     assert sess.done is not None
     assert [f.title for f in sess.done.findings] == ["It does not look like a road."]
+
+
+def test_a_model_over_its_limit_is_asked_again_before_it_is_given_up() -> None:
+    waited: list[float] = []
+    replies: list[Any] = [RuntimeError("429"), ValueError("cut off"), {"pictures": []}]
+
+    def ask() -> dict[str, Any]:
+        said = replies.pop(0)
+        if isinstance(said, Exception):
+            raise said
+        return said
+
+    assert looking.patiently(ask, waited.append) == {"pictures": []}
+    assert waited == list(looking.WAITS)
+    replies[:] = [RuntimeError("429")] * 3
+    with pytest.raises(RuntimeError, match="429"):
+        looking.patiently(ask, waited.append)
