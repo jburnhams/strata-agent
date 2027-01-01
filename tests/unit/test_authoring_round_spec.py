@@ -243,7 +243,14 @@ def test_the_review_reader_runs_the_round_review_on_a_kit_of_the_candidate(
     monkeypatch.setattr(rs, "make_kit", lambda b, a, out, shots: seen.update(shots=shots) or out / "matching")
     monkeypatch.setattr(rr, "run_round_review", lambda s, kit, **kw: seen.update(kw) or Res())
     got = rs.review(BRIEF, {"toml": TOML}, "claude-haiku-5-5-api", None)
-    assert got == {"completed": True, "summary": "ok", "findings": [], "solver_disagreed": ["r1"], "notes": [], "not_looked": ["r2: no answer"]}
+    assert got == {
+        "completed": True,
+        "summary": "ok",
+        "findings": [],
+        "solver_disagreed": ["r1"],
+        "notes": [],
+        "not_looked": ["r2: no answer"],
+    }
     assert seen["shots"] is True
     assert seen["model"] == "claude-haiku-5-5-api"
     (note,) = seen["extra_notes"]  # the brief, framed as context: the reviewer changes nothing
