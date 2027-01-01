@@ -5,10 +5,13 @@ Delegates HTTP transport, OpenAI chat payloads, and batch job submission/polling
 - `priority="normal" | "low"`: asynchronous `POST /api/jobs/bulk` on role `chat` (`clients.models.chat_submit`) +
   non-blocking `GET /api/jobs/{id}?wait=0` (`clients.models.poll`)."""
 
+import json
+import logging
 import re
 import threading
 import time
 import urllib.error
+import urllib.request
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol, TypeVar, cast
@@ -21,6 +24,8 @@ from strata_python.contracts import ApiModel
 from strataagent import thinking
 
 Priority = Literal["high", "normal", "low"]
+
+logger = logging.getLogger(__name__)
 
 
 def _empty_dict() -> dict[str, Any]:
@@ -71,6 +76,7 @@ class LlmUsage(ApiModel):
     cost_usd: float = 0.0  # what was charged: 0 while a model is free
     # What the call costs at the list price (strata-models `usage.list_cost_usd`); None from a service that does not say, which counts as cost_usd.
     list_cost_usd: float | None = None
+    unpriced_steps: int = 0  # model requests in these counts that nothing gave a list price
 
     @property
     def listed_usd(self) -> float:
@@ -406,6 +412,31 @@ class StrataModelsClient:
     # A call followed to its end (below) that strata-models loses to a restart is sent again, at most this many times: the restart killed
     # the job (it ends "the service restarted while this ran"), so nothing is paid twice by asking again.
     RESUBMITS = 2
+
+    def list_cost(self, model: str, steps: list[LlmUsage]) -> float | None:
+        """What `steps` (one per model request) would cost at `model`'s list price, from strata-models, which holds the price tables.
+        None when it has no price or cannot say: the figure is for comparison and no budget reads it, so a turn never fails for it."""
+        requests = [
+            {
+                "tokens_in": max(0, u.tokens_in - u.cache_read - u.cache_write),
+                "tokens_out": u.tokens_out,
+                "cache_read": u.cache_read,
+                "cache_write": u.cache_write,
+            }
+            for u in steps
+        ]
+        post = urllib.request.Request(  # noqa: S310 - the configured strata-models address
+            f"{self.base_url}/api/list-cost",
+            data=json.dumps({"model": model, "requests": requests}).encode(),
+            headers={"Content-Type": "application/json"},
+        )
+        try:
+            with urllib.request.urlopen(post, timeout=10) as response:  # noqa: S310
+                cost = json.load(response)["list_cost_usd"]
+            return None if cost is None else float(cost)
+        except (OSError, ValueError, KeyError, TypeError) as e:
+            logger.warning("no list cost for %s: %s", model, e)
+            return None
 
     def complete(self, req: LlmRequest) -> LlmResponse:
         """One answer, with `retries` counting what it took to get it (also set on the error when the call fails)."""

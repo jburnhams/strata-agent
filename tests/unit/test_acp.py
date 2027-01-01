@@ -10,8 +10,10 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from sqlalchemy.orm import Session
 
-from strataagent import acp, acp_agents, clients, llm, settings
+from strataagent import acp, acp_agents, clients, engine, llm, settings
+from strataagent.tools import ToolGroup, make_complete_tool
 
 TOOL = {"name": "lookup", "description": "Look up a word", "parameters": {"type": "object"}}
 
@@ -455,3 +457,54 @@ def test_a_first_message_too_long_on_its_own_loses_its_middle() -> None:
     assert " end" in text
     assert "newest" in text
     assert len(text) < 2000
+
+
+def test_each_request_is_priced_and_one_without_a_price_is_counted(fake: Fake, monkeypatch: pytest.MonkeyPatch) -> None:
+    asked: list[tuple[str, list[int]]] = []
+
+    def pricer(model: str, steps: list[llm.LlmUsage]) -> float | None:
+        asked.append((model, [u.tokens_in for u in steps]))
+        return 0.25 if len(asked) == 1 else None
+
+    monkeypatch.setenv("FAKE_ACP_STEPS", json.dumps([[["lookup", {}]]]))
+    client = fake(pricer=pricer)
+    first = client.complete(request())
+    messages = answered(request(), first, "one")
+    step = client.settle(1, messages, over=False)
+    assert step is not None
+    assert (step.list_cost_usd, step.listed_usd, step.cost_usd, step.unpriced_steps) == (0.25, 0.25, 0, 0)
+    last = client.complete(request(messages=messages))
+    assert (last.usage.list_cost_usd, last.usage.unpriced_steps) == (None, 1)
+    assert asked == [("plan/model", [100]), ("plan/model", [7])]
+
+
+def test_list_cost_is_asked_of_strata_models(http_server: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    http_server.route("POST", "/api/list-cost", {"list_cost_usd": 0.5})
+    direct = llm.StrataModelsClient(http_server.url)
+    step = llm.LlmUsage(tokens_in=30, cache_read=20, cache_write=1, tokens_out=5)
+    assert direct.list_cost(settings.acp_list_price_name("sonnet"), [step]) == 0.5
+    assert settings.acp_list_price_name("google-ai-plan/gemini-helium") == "gemini-helium"
+    assert llm.StrataModelsClient("http://127.0.0.1:1").list_cost("sonnet", [step]) is None
+
+
+def test_a_run_over_acp_stops_at_its_token_limit_and_shows_a_list_cost(
+    db_session: Session, fake: Fake, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("FAKE_ACP_STEPS", json.dumps([[["lookup", {}]]] * 5))
+    client = fake(pricer=lambda _model, steps: 0.01 * len(steps))
+    spec = engine.RunSpec(
+        system_prompt="be brief",
+        initial_user_message="go",
+        model="small",
+        budgets=engine.RunBudgets(max_tokens_in=150),
+    )
+    run = engine.create_run(db_session, spec)
+    final = engine.drive_run(
+        db_session, run.id, llm_client=client, tools=ToolGroup([make_complete_tool()]), artifact_root=tmp_path
+    )
+    view = engine.summarize_run(final)
+    assert view.status == "budget_exhausted"
+    assert view.tokens_in >= 150
+    assert view.list_cost_usd > 0
+    assert view.cost_usd == 0
+    assert view.unpriced_requests == 0

@@ -5130,6 +5130,11 @@
       "title": "Id",
       "type": "integer"
      },
+     "list_cost_usd": {
+      "default": 0.0,
+      "title": "List Cost Usd",
+      "type": "number"
+     },
      "model": {
       "title": "Model",
       "type": "string"
@@ -5249,6 +5254,11 @@
       "title": "Turns",
       "type": "integer"
      },
+     "unpriced_requests": {
+      "default": 0,
+      "title": "Unpriced Requests",
+      "type": "integer"
+     },
      "updated": {
       "format": "date-time",
       "title": "Updated",
@@ -5273,6 +5283,8 @@
      "cache_read",
      "cache_write",
      "cost_usd",
+     "list_cost_usd",
+     "unpriced_requests",
      "thinking_returned",
      "thinking_sent",
      "outcome",
@@ -5379,6 +5391,11 @@
      "id": {
       "title": "Id",
       "type": "integer"
+     },
+     "list_cost_usd": {
+      "default": 0.0,
+      "title": "List Cost Usd",
+      "type": "number"
      },
      "model": {
       "title": "Model",
@@ -5489,6 +5506,11 @@
       "title": "Turns",
       "type": "integer"
      },
+     "unpriced_requests": {
+      "default": 0,
+      "title": "Unpriced Requests",
+      "type": "integer"
+     },
      "updated": {
       "format": "date-time",
       "title": "Updated",
@@ -5513,6 +5535,8 @@
      "cache_read",
      "cache_write",
      "cost_usd",
+     "list_cost_usd",
+     "unpriced_requests",
      "thinking_returned",
      "thinking_sent",
      "outcome",
@@ -6251,6 +6275,10 @@
       "title": "Acp Groups",
       "type": "string"
      },
+     "acp_list_prices": {
+      "title": "Acp List Prices",
+      "type": "string"
+     },
      "acp_models": {
       "title": "Acp Models",
       "type": "string"
@@ -6657,6 +6685,7 @@
      "review_llm_backend",
      "acp_models",
      "acp_groups",
+     "acp_list_prices",
      "acp_reserve_percent",
      "acp_concurrency",
      "acp_command",

@@ -23,6 +23,14 @@ import { RunPlan } from './RunPlan'
 import { RunQuestions } from './RunQuestions'
 import { RunSpinoffs } from './RunSpinoffs'
 
+/** The list cost, saying so when some requests had no price: a bare $0 would read as free. */
+export function describeListCost(r: { list_cost_usd: number; unpriced_requests: number }): string {
+  const cost = format.currency(r.list_cost_usd, { decimals: 4 })
+  if (r.unpriced_requests === 0) return cost
+  const unpriced = `${format.integer(r.unpriced_requests)} unpriced ${r.unpriced_requests === 1 ? 'request' : 'requests'}`
+  return r.list_cost_usd === 0 ? unpriced : `${cost} + ${unpriced}`
+}
+
 const subagentColumns: Column<RunSummary>[] = [
   {
     key: 'id',
@@ -121,6 +129,7 @@ export function RunDetailScreen() {
               <Metric label="Tokens in" value={format.integer(r.tokens_in)} />
               <Metric label="Cache read" value={format.integer(r.cache_read)} />
               <Metric label="Cost" value={format.currency(r.cost_usd, { decimals: 4 })} />
+              <Metric label="List cost (calculated)" value={describeListCost(r)} />
             </MetricStrip>
             {r.digest && (
               <MetricStrip label="Run digest">

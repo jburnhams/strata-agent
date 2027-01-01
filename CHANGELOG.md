@@ -2,6 +2,18 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2027-01-01: a run over ACP shows a list cost
+
+Asked: plan item 1.4 (agent-design `spec/keel/run-spec.md` §3f). Needs strata-models with `POST /api/list-cost`
+(strata-models #432); until that is deployed the requests show as unpriced.
+
+- `acp.py`, `clients.py`, `llm.py`: each model request an agent serves is priced through strata-models, and one with no price is counted.
+- `settings.py`: **new** `acp_list_prices`, the price name for an agent's model.
+- `engine.py`: a run's view carries `list_cost_usd` and `unpriced_requests`.
+- `web/`: the run page shows "List cost (calculated)"; API types, mocks and tests with it.
+- `docs/acp.md`: **new** "List cost and limits": also why R23 holds at admission (`max_turns` and `max_tokens_in` always exist).
+- `tests/unit/test_acp.py`: pricing per request, the endpoint call, and a run over ACP stopping at its token limit with a list cost.
+
 ## 2027-01-01: a sub-agent on a spent plan goes back to the queue, and its parent waits
 
 Asked: the next part of the gap left by item 1.1 (agent-design `spec/keel/run-spec.md` §3f).

@@ -213,6 +213,10 @@ def _pairs(value: str) -> list[tuple[str, str]]:
     return cast("list[tuple[str, str]]", pairs)
 
 
+def _list_prices(value: str) -> str:
+    return ",".join(f"{k}={v}" for k, v in _pairs(value)) if value.strip() else ""
+
+
 def _acp_models(value: str) -> str:
     return ",".join(f"{k}={v}" for k, v in _pairs(value))
 
@@ -478,6 +482,12 @@ SETTINGS = Settings(
         Setting("review_llm_backend", default="", normalise=_review_llm_backend),
         Setting("acp_models", default="*=google-ai-plan/gemini-helium", normalise=_acp_models),
         Setting("acp_groups", default=acp_groups_spec.DEFAULT_GROUPS, normalise=_acp_groups),
+        Setting(
+            "acp_list_prices",
+            default="haiku=claude-haiku-5-5-api,sonnet=claude-sonnet-5-5-api,opus=claude-opus-5-5-api,"
+            "gemini-3.8-flash=gemini-3.8-flash-api,gemini-4-hydrogen=gemini-4-hydrogen-api,gemini-4-neon=gemini-4-neon-api",
+            normalise=_list_prices,
+        ),
         Setting("acp_reserve_percent", default="10", normalise=_percent),
         Setting("acp_concurrency", default="", normalise=_acp_concurrency),
         Setting("acp_command", default="opencode", normalise=non_empty),
@@ -501,6 +511,12 @@ def review_llm_backend() -> str:
 def acp_models() -> dict[str, str]:
     """`requested=agent-model` pairs; `*` is every id not named."""
     return dict(_pairs(SETTINGS.get("acp_models")))
+
+
+def acp_list_price_name(model: str) -> str:
+    """The name strata-models prices an agent's model under: `acp_list_prices`, else the model's own name without its provider."""
+    name = model.rsplit("/", 1)[-1]
+    return dict(_pairs(SETTINGS.get("acp_list_prices"))).get(name, name)
 
 
 def acp_command() -> str:
