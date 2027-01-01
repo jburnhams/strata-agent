@@ -275,6 +275,8 @@ def terminal_review(s: Session, row: PrReview, rt: Any, frozen: dict[str, Any]) 
     prun = s.get(PipelineRun, row.pipeline_run_id)
     if prun is None:
         raise ValueError(f"review {row.id} lost its durable pipeline before recording its outcome")
+    if row.status in ("replaced", "superseded"):
+        return prun.status == "abandoned"  # ended while parked: nothing will resume it
     if row.status == "done":
         return prun.status == "done"
     if row.status != "failed" or prun.status != "failed":
@@ -354,7 +356,9 @@ def record_review(
         }
     )
     try:
-        feat = features_for(s, rt.gh, row.repo, row.number, row.head_sha)
+        # A replaced row's head is renamed to free its slot; the admitted record holds the real one.
+        head = existing.head_sha if existing is not None else row.head_sha
+        feat = features_for(s, rt.gh, row.repo, row.number, head)
     except Exception as e:  # features are optional; the immutable configuration and observed usage are not
         s.rollback()
         feat = {"version": enrich.VERSION, "error": f"{type(e).__name__}: {e}"[:200]}

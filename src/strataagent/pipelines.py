@@ -340,6 +340,7 @@ def reopen_failed(
     *,
     llm_client: llm.LlmClient,
     artifact_root: Path | None = None,
+    may_defer: bool = False,
 ) -> PipelineRun:
     """Carry a pipeline that failed on from the stage it failed at, not from the start.
 
@@ -366,7 +367,7 @@ def reopen_failed(
         pr.output_json = None
         pr.updated = datetime.datetime.now(datetime.UTC)
     s.commit()
-    return advance_pipeline(s, pr.id, pipeline, llm_client=llm_client, artifact_root=artifact_root)
+    return advance_pipeline(s, pr.id, pipeline, llm_client=llm_client, artifact_root=artifact_root, may_defer=may_defer)
 
 
 def _schedule_retry(
@@ -429,6 +430,7 @@ def advance_pipeline(
     *,
     llm_client: llm.LlmClient,
     artifact_root: Path | None = None,
+    may_defer: bool = False,
 ) -> PipelineRun:
     """Advance or resume a `PipelineRun` from its current stage."""
     pr = s.get(PipelineRun, pipeline_run_id)
@@ -568,7 +570,9 @@ def advance_pipeline(
             pstate["attempts"] = []
             _checkpoint_attempt(pr, pstate, run)
             s.commit()
-            drove = engine.drive_or_yield(s, run.id, llm_client=llm_client, tools=tools, artifact_root=artifact_root)
+            drove = engine.drive_or_yield(
+                s, run.id, llm_client=llm_client, tools=tools, artifact_root=artifact_root, may_defer=may_defer
+            )
             if drove is None:
                 # Another driver holds the new attempt; it owns the next step and this advance stops here.
                 return s.get_one(PipelineRun, pipeline_run_id)
@@ -582,7 +586,7 @@ def advance_pipeline(
                 pr.updated = datetime.datetime.now(datetime.UTC)
                 s.commit()
                 pstate = json.loads(pr.state_json)
-            if run.status in ("queued", "running", "waiting_llm", "waiting_tool"):
+            if not engine.parked(run) and run.status in ("queued", "running", "waiting_llm", "waiting_tool"):
                 pending = engine.pending_mcp_task(run)
                 inherited = pending is not None and "interrupted_attempt" in json.loads(run.state_json)
                 try:
@@ -593,7 +597,7 @@ def advance_pipeline(
                         raise
                     return pr
                 drove = engine.drive_or_yield(
-                    s, run.id, llm_client=llm_client, tools=tools, artifact_root=artifact_root
+                    s, run.id, llm_client=llm_client, tools=tools, artifact_root=artifact_root, may_defer=may_defer
                 )
                 if drove is None:
                     return s.get_one(PipelineRun, pipeline_run_id)
@@ -604,7 +608,9 @@ def advance_pipeline(
             s.rollback()
             return s.get_one(PipelineRun, pipeline_run_id)
 
-        if run.status in ("waiting_llm", "waiting_tool", "waiting_human"):
+        if run.status in ("waiting_llm", "waiting_tool", "waiting_human") or (
+            run.status == "queued" and run.not_before is not None  # put back for plan allowance (run-spec §3f)
+        ):
             pr.status = "waiting"
             pr.updated = datetime.datetime.now(datetime.UTC)
             s.commit()

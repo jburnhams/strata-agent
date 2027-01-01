@@ -18,6 +18,16 @@ Asked (the owner, 2027-01-01): "Look at how to improve review to pick up issues 
 - `roundreview/saved.py`: the answers are kept with the review.
 - **New** `tests/unit/test_round_demand.py`, `tests/unit/test_round_pictures.py`, `tests/unit/test_round_cases.py`, `tests/unit/test_school_years.py`; `tests/unit/test_round_review.py`; `docs/round-review.md`.
 
+## 2027-01-01: review stage runs go back to the queue on a spent plan too
+
+Asked: the gap left by item 1.1 (agent-design `spec/keel/run-spec.md` §3f): a run waiting for plan allowance returns to `queued`.
+
+- `pipelines.py`: `advance_pipeline` and `reopen_failed` take `may_defer`; a parked run is not driven before its retry time, and its pipeline reads `waiting`.
+- `review/dispatcher.py`, `review/queue.py`, `models.py`, **new** migration `20270101_9b3f6c1d2a47`: a queue take whose run is parked gives the slot back and leaves the PR until `pr_review_queue.not_before`; it is then carried on, or ended `stale` if the PR was closed or pushed to.
+- `worker.py`: stage runs the worker drives itself (gate and spin-off pipelines) may be deferred; a parked run whose tools are not the worker's is left to its driver.
+- Still waiting in place: sub-agent runs, runs a harness or a person drives inline, and model calls made inside a tool handler.
+- **New** `tests/unit/test_review_parked.py`; `docs/acp.md`, `docs/review.md`, `docs/implementation-plan.md`.
+
 ## 2027-01-01: made rounds that could not be reviewed are handed back as a major finding
 
 Asked (the owner, 2027-01-01): "failure to review a round should be treated same as major finding not fail process". The first nightly run exited as failed and left four templates' rounds unreviewed and in play.
