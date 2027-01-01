@@ -775,7 +775,7 @@ def cmd_round_review(a: argparse.Namespace) -> int:
                 f"  {res.kind}: run #{res.run.id} status={res.run.status} findings={len(res.findings)} "
                 f"(blocker {by['blocker']}, major {by['major']}, minor {by['minor']}, nit {by['nit']}) cost=${res.run.cost_usd:.4f}"
             )
-            for n in res.notes:
+            for n in [*res.notes, *res.not_looked]:
                 print(f"    {n}")
     return 1 if bad else 0
 

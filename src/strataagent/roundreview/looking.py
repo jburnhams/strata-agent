@@ -8,6 +8,8 @@ line. The rest it doubts, and the reviewer must settle each doubt as real or not
 
 import base64
 import json
+import logging
+import time
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Literal, cast
@@ -19,7 +21,10 @@ from strataagent.roundreview import kit as kitlib
 from strataagent.roundreview import pictures
 from strataagent.roundreview.findings import Finding, wrongs
 
+log = logging.getLogger(__name__)
+
 MAX_LOOKS = 6  # boards looked at in one review: the steps in turn, so a big sample does not cost a call a round
+WAITS = (5.0, 20.0)  # seconds before the second and the third asking
 MAX_TOKENS = 8_000  # a thinking model spends most of it before the answer: at 2,000 the free ones were cut off
 MAX_DOUBTS = 4  # kept of one board: more than this is nagging, and each has to be settled
 
@@ -96,16 +101,32 @@ def models_look(prompt: str, shots: Sequence[Path], model: str) -> dict[str, Any
     for p in shots:
         data = base64.b64encode(p.read_bytes()).decode()
         content.append({"type": "image_url", "image_url": {"url": f"data:image/png;base64,{data}"}})
-    got = models.chat(
-        [{"role": "user", "content": content}], "strata-agent", model=model, max_tokens=MAX_TOKENS,
-        base_url=settings.models_url(),
-    )  # fmt: skip
-    text = models.ChatAnswer.from_json(got).text
-    start, end = text.find("{"), text.rfind("}")
-    raw: Any = json.loads(text[start : end + 1]) if start >= 0 else None
-    if not isinstance(raw, dict):
-        raise ValueError("the model shown the board answered with no JSON object")
-    return cast(dict[str, Any], raw)
+
+    def once() -> dict[str, Any]:
+        got = models.chat(
+            [{"role": "user", "content": content}], "strata-agent", model=model, max_tokens=MAX_TOKENS,
+            base_url=settings.models_url(),
+        )  # fmt: skip
+        text = models.ChatAnswer.from_json(got).text
+        start, end = text.find("{"), text.rfind("}")
+        raw: Any = json.loads(text[start : end + 1]) if start >= 0 else None
+        if not isinstance(raw, dict):
+            raise ValueError("the model shown the board answered with no JSON object")
+        return cast(dict[str, Any], raw)
+
+    return patiently(once)
+
+
+def patiently(ask: Callable[[], dict[str, Any]], sleep: Callable[[float], object] = time.sleep) -> dict[str, Any]:
+    """`ask`, and again after each of `WAITS`. A free model is often over its limit for a few seconds, and one picture it
+    was not shown is not worth a review without it; the last failure is raised."""
+    for wait in WAITS:
+        try:
+            return ask()
+        except (ValueError, RuntimeError, OSError) as e:
+            log.info("the model shown a board failed (%s); asking again in %s s", e, wait)
+            sleep(wait)
+    return ask()
 
 
 def chosen(kit: kitlib.Kit) -> list[kitlib.Json]:

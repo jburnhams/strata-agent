@@ -1192,6 +1192,7 @@ def review(
         "solver_disagreed": res.solver_disagreed,
         "render_issues": render_issues,
         "notes": res.notes,
+        "not_looked": res.not_looked,
     }
 
 

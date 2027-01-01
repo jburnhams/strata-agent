@@ -482,6 +482,7 @@ def test_review_and_sanity_readers_and_render_issue_gating(monkeypatch: pytest.M
         findings: ClassVar[list[Any]] = []
         solver_disagreed: ClassVar[list[str]] = ["r1"]
         notes: ClassVar[list[str]] = []
+        not_looked: ClassVar[list[str]] = ["r2: no answer"]
 
     @contextmanager
     def fake_session() -> Generator[object]:
@@ -495,6 +496,7 @@ def test_review_and_sanity_readers_and_render_issue_gating(monkeypatch: pytest.M
     rc = ReaderContext(tool=ToolContext(session=cast(Session, object()), run_id=77), client=None)
     got = rt.review({**BRIEF, "_sources": {"word-table": "| cat |"}}, TEMPLATE, "haiku", None, rc)
     assert got["render_issues"] == render_issues
+    assert got["not_looked"] == ["r2: no answer"]
     assert seen["author_run_id"] == "77"
     assert any("IMG_ZERO_SIZE" in n for n in seen["extra_notes"])
     assert any("Source `word-table`" in n for n in seen["extra_notes"])
