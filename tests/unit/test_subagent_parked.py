@@ -85,3 +85,15 @@ def test_ending_the_waiting_parent_ends_its_child(db_session: Session) -> None:
     engine.fail_run(db_session, run_id, "cancelled")
 
     assert child_of(db_session, run_id).status == "failed"
+
+
+def test_a_child_whose_call_can_no_longer_run_is_ended(db_session: Session) -> None:
+    client, tools, run_id = setup(db_session)
+    worker.tick(db_session, llm_client=client, tools_for_run=lambda _: tools)
+    child = child_of(db_session, run_id)
+    child.not_before = datetime.datetime.now(datetime.UTC) - datetime.timedelta(seconds=1)
+    db_session.commit()
+
+    worker.tick(db_session, llm_client=client, tools_for_run=lambda _: ToolGroup([make_complete_tool()]))
+
+    assert child_of(db_session, run_id).status == "failed"

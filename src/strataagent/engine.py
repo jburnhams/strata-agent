@@ -1391,6 +1391,9 @@ def _apply_tool_calls(
         if res.pending_child is not None:
             park(calls[index:], None, res.pending_child)
             return
+        if ctx.resume_child is not None:
+            # The call was answered: a sub-agent it did not finish (a tool no longer granted) is nobody's to drive.
+            fail_run(s, ctx.resume_child, "The call waiting for it was answered without it.", commit=False)
         if res.outcome == "unknown" and pending is not None:
             state.setdefault("unknown_tasks", []).append(
                 {"id": tc.id, "server": pending.server, "tool": pending.tool, "task_id": pending.task_id}
