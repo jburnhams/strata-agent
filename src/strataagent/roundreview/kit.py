@@ -269,11 +269,17 @@ class WrongShape(ValueError):
 
 
 def _tile_named(r: Mapping[str, Any], k: Mapping[str, Any], name: str) -> Json | None:
-    """The one keyed tile whose word, as ShowRound prints it, is `name` (any case)."""
+    """The one keyed tile whose word is `name` (any case), or else whose picture is: ShowRound prints both, and a solver
+    that answers with the picture's name ("concept-1194") has still said which tile it means."""
     want = name.strip().casefold()
     tiles = cast(list[Json], cast(Json, r.get("blind") or {}).get("options") or [])
-    ids = [str(t["id"]) for t in tiles if str(t.get("word") or "").strip().casefold() == want and want]
-    return next((o for o in cast(list[Json], k["options"]) if len(ids) == 1 and o["id"] == ids[0]), None)
+    for shown in ("word", "picture") if want else ():
+        ids = [str(t["id"]) for t in tiles if str(t.get(shown) or "").strip().casefold() == want]
+        if len(ids) == 1:
+            return next((o for o in cast(list[Json], k["options"]) if o["id"] == ids[0]), None)
+        if ids:  # several tiles answer to it: which one is meant is not said
+            return None
+    return None
 
 
 def _clock_tile(r: Mapping[str, Any], k: Mapping[str, Any], answer: Any) -> Json | None:
