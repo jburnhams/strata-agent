@@ -108,3 +108,22 @@ def test_a_push_while_it_waited_ends_it_for_the_new_head(
     old = db_session.scalars(select(PrReview).where(PrReview.head_sha == remote.head)).one()
     assert (old.status, old.detail) == ("stale", "pushed to while it waited for plan allowance")
     assert db_session.scalars(select(AgentRun).order_by(AgentRun.id).limit(1)).one().status == "failed"
+
+
+def test_a_review_run_by_hand_that_supersedes_a_parked_one_ends_its_runs(
+    http_server: ScriptedServer, tmp_path: Path, db_session: Session
+) -> None:
+    remote = make_remote(tmp_path)
+    script_pr(http_server, remote)
+    rt = runtime(http_server, remote, tmp_path)
+    queue.enqueue(db_session, REPO, 7)
+    dispatcher.work(db_session, rt, llm_client=Spent(read_then_complete([])), worker="w1")
+    old = db_session.scalars(select(PrReview)).one()
+
+    dispatcher.review_pr(db_session, rt, REPO, 7, llm_client=FakeLlm(read_then_complete([])), force=True)
+
+    db_session.refresh(old)
+    assert old.status == "replaced"
+    first = db_session.scalars(select(AgentRun).order_by(AgentRun.id).limit(1)).one()
+    assert first.status == "failed"
+    assert dispatcher.parked_review(db_session, REPO, 7) is None

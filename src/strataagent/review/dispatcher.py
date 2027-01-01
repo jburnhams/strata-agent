@@ -331,6 +331,7 @@ def review_pr(
     def skip(reason: str) -> PrReview | None:
         """Record the head as skipped and, when reviews are posted, say so on the PR: a PR the poller has seen is never silent."""
         row = _claim(s, pr, "skipped", reason, at_sha)
+        _drop_superseded_parked(s, rt, repo, number)
         said = row is not None and rt.post_reviews and not pinned and not allow_closed
         if (
             row is not None
@@ -386,6 +387,7 @@ def review_pr(
         if why is not None:
             return skip(why)
     row = _claim(s, pr, "running", "", at_sha)
+    _drop_superseded_parked(s, rt, repo, number)
     if row is None:
         return find(s, repo, number, head)
     return _run_review(
@@ -1205,6 +1207,29 @@ class StillMoving(Exception):
     """The PR was pushed to within the settle window: it goes back to the end of the queue, so a burst of pushes is reviewed once."""
 
 
+def _mention_scan(s: Session, repo: str, number: int, pr: PullRequest) -> bool:
+    from strataagent.review import mentions
+
+    return mentions.pr_needs_mention_scan(s, repo, number, pr.updated_at)
+
+
+def _answer_mentions(
+    s: Session,
+    rt: ReviewRuntime,
+    repo: str,
+    number: int,
+    *,
+    llm_client: llm.LlmClient,
+    review_bots: bool,
+) -> None:
+    from strataagent.review import mentions
+
+    try:
+        mentions.handle_pr_mentions(s, rt, repo, number, llm_client=llm_client, review_bots=review_bots, max_actions=5)
+    except Exception as e:
+        log.warning("mention check failed on %s#%s: %s", repo, number, e)
+
+
 def _work_item(
     s: Session,
     rt: ReviewRuntime,
@@ -1227,7 +1252,11 @@ def _work_item(
         row_ = waiting[0]
         if pr.state == "open" and pr.head_sha == row_.head_sha:
             # Carried on before anything else, as a review that waited in place would have been.
-            return _resume_parked(s, rt, row_, llm_client=llm_client)
+            scan = check_mentions and _mention_scan(s, repo, number, pr)  # asked before the resume writes the row
+            resumed = _resume_parked(s, rt, row_, llm_client=llm_client)
+            if scan:
+                _answer_mentions(s, rt, repo, number, llm_client=llm_client, review_bots=review_bots)
+            return resumed
         # Closed, or pushed to: what it would find could no longer be posted, so no more allowance is spent on it.
         _abandon_parked(s, rt, row_, "closed" if pr.state != "open" else "pushed to")
     if pr.state != "open":
@@ -1237,11 +1266,7 @@ def _work_item(
     existing = find(s, repo, number, pr.head_sha)
     row: PrReview | None = None  # only a review made now is returned: a head already reviewed is left as it is
     # Asked before the review: the row it writes is newer than the comment that asked, and would hide it.
-    scan = False
-    if check_mentions:
-        from strataagent.review import mentions
-
-        scan = mentions.pr_needs_mention_scan(s, repo, number, pr.updated_at)
+    scan = check_mentions and _mention_scan(s, repo, number, pr)
     retake = existing is not None and (
         _interrupted(existing)
         or (recovered and existing.status == "running")
@@ -1261,16 +1286,8 @@ def _work_item(
             auto=True,
             may_defer=True,
         )
-    if check_mentions:
-        from strataagent.review import mentions
-
-        if scan:
-            try:
-                mentions.handle_pr_mentions(
-                    s, rt, repo, number, llm_client=llm_client, review_bots=review_bots, max_actions=5
-                )
-            except Exception as e:
-                log.warning("mention check failed on %s#%s: %s", repo, number, e)
+    if scan:
+        _answer_mentions(s, rt, repo, number, llm_client=llm_client, review_bots=review_bots)
     return row
 
 
@@ -1309,22 +1326,62 @@ def _resume_parked(s: Session, rt: ReviewRuntime, row: PrReview, *, llm_client: 
     return _run_review(s, rt, row, llm_client=llm_client, pinned=False, allow_closed=False, resume=True, may_defer=True)
 
 
-def _abandon_parked(s: Session, rt: ReviewRuntime, row: PrReview, what: str) -> None:
-    """The PR was closed or pushed to while its review waited: end the review and the runs nobody will drive again."""
+def _end_parked_attempt(s: Session, rt: ReviewRuntime, row: PrReview, why: str) -> None:
+    """End a parked review's runs and pipeline, which nobody will drive again, remove its checkout and settle its record."""
     for run_id in s.scalars(
         select(AgentRun.id).where(AgentRun.pipeline_run_id == row.pipeline_run_id, AgentRun.status == "queued")
     ).all():
-        engine.fail_run(s, run_id, f"The pull request was {what} while its review waited for plan allowance.")
-    row.status, row.detail, row.updated = "stale", f"{what} while it waited for plan allowance", _now()
+        engine.fail_run(s, run_id, why)
     prun = s.get(PipelineRun, row.pipeline_run_id)
     if prun is not None:
         prun.status, prun.updated = "abandoned", _now()
     s.commit()
     remove_tree(workdir_for(rt, row.repo, row.number, row.head_sha, row.id))
+    _log_review_data(s, rt, row)
+
+
+def _abandon_parked(s: Session, rt: ReviewRuntime, row: PrReview, what: str) -> None:
+    """The PR was closed or pushed to while its review waited: end the review and its comment."""
+    # The comment's identity as the review started it (a follow-up's is marked with its head), read while the row is still open.
+    prun = s.get(PipelineRun, row.pipeline_run_id)
+    asked = policy.parsed_input(prun.input_json) if prun is not None else {}
+    prior = (
+        None
+        if asked.get("fresh")
+        else followup.find_prior_session(s, row.repo, row.number, row.head_sha, same_head=bool(asked.get("retrigger")))
+    )
+    row.status, row.detail, row.updated = "stale", f"{what} while it waited for plan allowance", _now()
+    s.commit()
+    _end_parked_attempt(s, rt, row, f"The pull request was {what} while its review waited for plan allowance.")
     if rt.post_reviews:
-        note = ReviewStatus(rt.gh, row.repo, row.number, row.head_sha, modelshare.label(rt, row.repo, row.number))
+        note = ReviewStatus(
+            rt.gh,
+            row.repo,
+            row.number,
+            row.head_sha,
+            str(asked.get("requested_model") or "") or modelshare.label(rt, row.repo, row.number),
+            prior_head_sha=prior.last_head_sha if prior is not None else "",
+            details_base=rt.details_url,
+        )
         note.start()
         note.finish(row.status, row.detail, row.findings_total, row.findings_posted, _usage(s, row))
+
+
+def _drop_superseded_parked(s: Session, rt: ReviewRuntime, repo: str, number: int) -> None:
+    """A parked review that a newer one has superseded or replaced (a `review run`, a mention) is never carried on."""
+    rows = s.scalars(
+        select(PrReview)
+        .join(AgentRun, AgentRun.pipeline_run_id == PrReview.pipeline_run_id)
+        .where(
+            PrReview.repo == repo,
+            PrReview.number == number,
+            PrReview.status.in_(("superseded", "replaced")),
+            AgentRun.status == "queued",
+            AgentRun.not_before.is_not(None),
+        )
+    ).all()
+    for row in {row.id: row for row in rows}.values():
+        _end_parked_attempt(s, rt, row, "A newer review took this one's place while it waited for plan allowance.")
 
 
 def work(
