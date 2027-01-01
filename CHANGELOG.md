@@ -2,6 +2,14 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2027-01-01: a word picked out by a few letters is a fault of the wrong tiles, not of the spoken names
+
+Reviewing "Read a long word" again, the reviewer no longer said that a picture's name gave the answer away, but asked for silent
+pictures all the same, because a learner might know the word from part of its spelling. Silent pictures change nothing there.
+
+- `src/strataagent/roundreview/harness.py`: such a finding names the wrong tiles that one letter rules out, and asks for closer ones.
+- `tests/unit/test_round_review.py`, `docs/round-review.md`: to match.
+
 ## 2027-01-01: review models and efforts are drawn by score per million tokens
 
 The owner asked for the draw to follow acted-on, severity-weighted findings per million tokens instead of findings for a review.

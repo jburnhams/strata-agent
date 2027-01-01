@@ -1042,3 +1042,5 @@ def test_the_reviewer_is_told_that_a_picture_saying_its_name_is_no_give_away() -
         " is right: read a printed word that is never said, or work a new word out from its sounds. It does when the"
         " question or a cue says the answer's name aloud in a round that credits reading"
     ) in told
+    assert "report it only by naming the tiles one letter rules out" in told
+    assert "never by asking for the names to be silent" in told

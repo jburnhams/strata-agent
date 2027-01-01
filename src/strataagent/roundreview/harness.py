@@ -103,6 +103,9 @@ How to work:
    - A picture that says its own name gives nothing away when the learner must still do the skill to know which name is right: read
      a printed word that is never said, or work a new word out from its sounds. It does when the question or a cue says the
      answer's name aloud in a round that credits reading: then matching two sounds is enough.
+     That the printed word could be picked out from a few of its letters is not about the names either: silent pictures would be
+     picked the same way. It is a fault of the wrong tiles, so report it only by naming the tiles one letter rules out on a step
+     that should ask for more, with closer tiles as the fix, and never by asking for the names to be silent.
    - A `held_out` kind asks the skill in another form, such as the written word for a picture beside words spelt like it, or a yes or
      no about what a robot says. That form, or its two tiles, is no fault in the category `level`.
    - A handful of seeds is a small sample: an answer that is in one place in 5 of 6 rounds is no pattern until the sampled rounds
