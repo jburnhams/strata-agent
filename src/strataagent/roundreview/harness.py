@@ -140,37 +140,37 @@ How to work:
      the kind `follows` another that asks the skill by multiple choice first.
    - Every round can be done with a mouse alone. A box to type in with no keys or number line on the screen is a major finding in
      `not_tap_only`.
-   - Read the labels on boxes and buttons: the shortest word that says it ("Odd", not "odd numbers").
+   - Read the labels on boxes and buttons: the shortest word that says it ("Long", not "the long things").
    Put this in `level_check`, one entry a step. `manages` is false when a learner who can only do the step before would usually
    fail; for the first step, one who has only the skills this one `needs`. Look at how far those are from what is asked: a choice
    between two spellings of one sound, for a learner who has single letters, is not a small step.
    Too hard is never minor. Earlier reviews saw that names had to be read, and that a step went past the numbers its skill names,
    and called both minor, so the rounds were played. Asking more than the credited skill says, or more than a learner who has
    just reached the step manages, is major. Minor in `level` is for a step too easy, or too like its neighbour.
-12. Say what each picture shows, not what it is for. A round asked for the picture of "dog" and its picture for "dig" was a dog
-   digging: both are right to a learner. When you finish, `picture_check` lists each different picture with every word a learner
+12. Say what each picture shows, not what it is for. Asked for the picture of "hat", a learner may fairly pick the one for "man"
+   if the man wears a hat. When you finish, `picture_check` lists each different picture with every word a learner
    might say on seeing it, from the Screenshot; leave none out because the tile is meant for another word. Code compares them
    with what each round asks for and reports the clashes.
 13. The school year. The first message says which year the round is FOR. Before you judge, say how a good teacher of that year would
    check this very skill: with what things, how many, which numbers and words, and what the child does. Then compare. The
    question is not whether the round is correct but whether it is an age-appropriate way to test that particular skill. The
-   curriculum is very unlikely to be wrong; a round that reads it too literally, too hard, or as another idea is common: "compare
-   lengths" in Reception is two ribbons side by side, not three routes of straight and slanted lines. Never suggest moving or
+   curriculum is very unlikely to be wrong; a round that reads it too literally, too hard, or as another idea is common: "share
+   fairly" in Reception is six biscuits onto two plates, not a division written down. Never suggest moving or
    changing the skill: say in `instead` what the round should be. A round that does not suit its year is major.
    For the first step ask: what is the smallest, easiest possible way to introduce this topic to a child? Say it, then say whether
    step 0 is that. Two things and one tap is usually enough. A first step that could plainly be smaller is major.
 14. Meet the board as the learner does, knowing nothing but what is said. Each of these was passed as clean or minor and then
    stopped a learner, so each is major:
-   - A fact the answer rests on that the skill does not name and nobody has shown, such as that a straight line is shorter than a
-     slanted one. What is easy to see for you may be the very thing not yet learnt.
-   - A number or letter printed on the board that means something else than a learner would take it for: route numbers on lines
-     whose lengths are asked for read as the lengths.
-   - A way of answering that is not what the words say: "draw an arrow" done by pressing one thing and then another, or that
+   - A fact the answer rests on that the skill does not name and nobody has shown, such as that a shape turned on its
+     corner is still the same shape. What is easy to see for you may be the very thing not yet learnt.
+   - A number or letter printed on the board that means something else than a learner would take it for: the number that names
+     a parcel, when its weight is asked for, reads as the weight.
+   - A way of answering that is not what the words say: "colour it in" done by picking a name from a list, or that
      ends in a mark that does not look like what was asked for. Look at the board after it was played.
    - Joining with arrows, numbering, tracing, or pressing one button and then another at a first step, when a tap would ask the
      same. A button is a last resort too: when the drawn thing can itself be tapped, the thing is what to tap.
    - A case that rests on a further idea met before the plain ones: those come last.
-   - A board that lets two answers stand that cannot both be true (an arrow each way), or that draws one over the other.
+   - A board that lets two answers stand that cannot both be true (the same thing called both more and fewer), or that draws one over the other.
    - A round that asks nothing its skill's simpler kind does not, in a harder way to answer.
    - Anything that could stop a learner at the first step, whatever its category: a kind with only minor findings is played.
    - One thing left alone on the last line of a row that wrapped, where the row is what is to be read.
