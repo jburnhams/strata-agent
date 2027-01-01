@@ -2,6 +2,25 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2027-01-01: a story round is reviewed with the story it was made from
+
+A review of a story or lesson template ended with no screenshots: "Pinned overlay ... missing from template_overlay_versions".
+The throwaway Flashtap was filled by an export and an import, which number the overlays again from 1, so a round pinned to
+version 2 found none. Found by the deployed reviewer.
+
+- `authoring/kinds/round_template.py` `_copy_overlays`: uses Flashtap's `templates copy-overlays`, which keeps
+  the numbers. Deploy Flashtap first: an older one does not know the command.
+- `tests/unit/test_authoring_round_template.py`.
+
+Also, three false alarms in the first night's review of made rounds: the number of a quick
+look's 3, 2, 1 read as the answer given away, the Wait and Go lamp read as a button, and seven drawn seeds counted as ten.
+
+- `roundreview/harness.py` `SYSTEM_PROMPT`: says what the count and the lamp are, and that a wrong number of drawn things is
+  reported only after counting row by row, with that count as its evidence. `roundreview/looking.py` `PROMPT`: the same of the
+  lamp and of counts. Not scored again on the test set. Flashtap's side (the picture waits for the count) is in its #447.
+- The same prompt: a short printed tile that is said aloud is no fault (the owner, 2027-01-01: "Short tiles with voice over
+  are ok"). About 30 of the 131 findings on the story drafts were that. Six words as the length of "short" is ours.
+
 ## 2027-01-01: review models and efforts are drawn by score per million tokens
 
 The owner asked for the draw to follow acted-on, severity-weighted findings per million tokens instead of findings for a review.

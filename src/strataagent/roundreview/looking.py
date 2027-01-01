@@ -43,6 +43,8 @@ You have never seen this game. Say only what you see, not what it must be meant 
 - `doubts`: what would mislead or stop a child, at most {most}, worst first, [] when nothing would. `picture` is the screen it
   is on (1 or 2). Ask of each thing drawn: does it look like what the words call it? Could a printed number or letter be taken to
   tell something it does not? Do drawn things cover each other or run off an edge? Is it plain what to press?
+  A small lamp with the word Wait or Go is a sign that tells when to start, not a button: leave it out. Do not say how many
+  of a thing are drawn unless you can point to each one.
   Do not comment on taste, colour, empty space or how hard the question is."""
 SECOND = ", and then the same screen after somebody pressed things without knowing the answer"
 

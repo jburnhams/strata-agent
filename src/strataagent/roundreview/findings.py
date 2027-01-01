@@ -92,7 +92,7 @@ LEVEL_SCHEMA: dict[str, Any] = {
             },
             "must_read": {
                 "type": "string",
-                "description": "The printed words a learner must read to answer, that are not said before they answer and that no "
+                "description": "The printed words a learner must read to answer, that are not said before they answer (read out, or on mouse over) and that no "
                 "picture shows; empty when there are none, or when reading them is the skill.",
             },
             "manages": {
