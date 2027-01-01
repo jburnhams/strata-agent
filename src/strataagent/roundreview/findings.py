@@ -81,7 +81,7 @@ LEVEL_SCHEMA: dict[str, Any] = {
             "step": {"type": "integer"},
             "does": {
                 "type": "string",
-                "description": "Everything a learner must do in one round, counted: 'sorts 8 two-digit numbers into 2 boxes'.",
+                "description": "Everything a learner must do in one round, counted: 'matches 4 halves to 4 shapes'.",
             },
             "answers_by": {
                 "type": "string",

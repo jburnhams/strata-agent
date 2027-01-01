@@ -34,7 +34,7 @@ SCHEMA: dict[str, Any] = {
             "seen": {
                 "type": "array",
                 "items": {"type": "string"},
-                "description": "Single words a learner might say on seeing it: every animal, person and thing in it and what they are doing. A dog digging is ['dog', 'dig', 'hole'].",
+                "description": "Single words a learner might say on seeing it: every animal, person and thing in it and what they are doing. A man in a hat is ['man', 'hat'].",
             },
         },
         "required": ["picture", "seen"],

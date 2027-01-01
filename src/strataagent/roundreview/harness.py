@@ -142,8 +142,8 @@ How to work:
      `not_tap_only`.
    - Read the labels on boxes and buttons: the shortest word that says it ("Long", not "the long things").
    Put this in `level_check`, one entry a step. `manages` is false when a learner who can only do the step before would usually
-   fail; for the first step, one who has only the skills this one `needs`. Look at how far those are from what is asked: a choice
-   between two spellings of one sound, for a learner who has single letters, is not a small step.
+   fail; for the first step, one who has only the skills this one `needs`. Look at how far those are from what is asked: a clock at
+   ten to four, for a learner who has only whole hours, is not a small step.
    Too hard is never minor. Earlier reviews saw that names had to be read, and that a step went past the numbers its skill names,
    and called both minor, so the rounds were played. Asking more than the credited skill says, or more than a learner who has
    just reached the step manages, is major. Minor in `level` is for a step too easy, or too like its neighbour.
