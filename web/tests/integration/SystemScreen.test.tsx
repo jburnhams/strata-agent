@@ -49,7 +49,7 @@ describe('System', () => {
   it('lists the runs that should be moving and are not', async () => {
     openApp('/system')
     expect(await screen.findByText('Waiting for a plan to have allowance')).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Run 2' })).toHaveAttribute('href', '/runs/2')
+    expect(screen.getByRole('link', { name: 'Run 4' })).toHaveAttribute('href', '/runs/4')
   })
 
   it('says so when no run is stranded', async () => {
@@ -64,6 +64,6 @@ describe('System', () => {
     server.use(strandedError)
     openApp('/system', { client })
     expect(await screen.findByText(/This list is from (\w+ )?08:50\./)).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Run 2' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Run 4' })).toBeInTheDocument()
   })
 })

@@ -1,14 +1,16 @@
 """A run waiting on a spent plan goes back to the queue or keeps its lease, and a stuck one is reported (run-spec §3f)."""
 
 import datetime
+import json
 from collections.abc import Callable
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
 from strataagent import engine, llm, store, worker
 from strataagent.models import AgentRun
-from strataagent.tools import ToolGroup
+from strataagent.tools import ToolGroup, make_complete_tool
 
 
 class Waiting:
@@ -17,11 +19,13 @@ class Waiting:
     def __init__(self, times: int = 1, seen: Callable[[], None] = lambda: None) -> None:
         self.times = times
         self.seen = seen
+        self.calls = 0
 
     def answers_now(self, model: str) -> bool:
         return True
 
     def complete(self, req: llm.LlmRequest) -> llm.LlmResponse:
+        self.calls += 1
         while self.times:
             self.times -= 1
             assert req.on_wait is not None
@@ -101,3 +105,58 @@ def test_stranded_runs_are_the_ones_not_moving(db_session: Session) -> None:
 
 def test_the_stranded_list_is_served(client: TestClient) -> None:
     assert client.get("/api/runs/stranded").json() == []
+
+
+def _spent(run: AgentRun) -> None:
+    run.status, run.updated = "running", _old()
+
+
+def test_a_stalled_run_whose_tools_the_worker_lacks_is_listed_not_taken(db_session: Session) -> None:
+    parent, child = _run(db_session), _run(db_session)
+    parent.status = "done"
+    child.parent_run_id = parent.id
+    _spent(child)
+    db_session.commit()
+    worker.tick(db_session, llm_client=Waiting(0), tools_for_run=lambda _: ToolGroup([]))
+    db_session.refresh(child)
+    assert child.status == "running"
+    assert [(r.id, r.reason) for r in store.stranded_runs(db_session, 3600)] == [(child.id, "lapsed_lease")]
+
+
+def test_a_step_request_before_the_retry_time_waits(db_session: Session) -> None:
+    run = _run(db_session)
+    run.not_before = _old(-1)
+    db_session.commit()
+    worker.step_one(db_session, run.id, llm_client=Waiting(0), tools_for_run=lambda _: ToolGroup([]))
+    db_session.refresh(run)
+    assert (run.status, run.turns) == ("queued", 0)
+
+
+def test_a_renewed_lease_is_not_taken_over(db_session: Session, monkeypatch: pytest.MonkeyPatch) -> None:
+    run = _run(db_session)
+    run.status, run.lease_token, run.lease_until = "running", "t", _old(-1)
+    db_session.commit()
+    monkeypatch.setattr(engine, "lease_expired", lambda _: True)  # as read just before the holder renewed it
+    with pytest.raises(engine.RunClaimLost):
+        engine.step_run(db_session, run.id, llm_client=Waiting(0), tools=ToolGroup([]))
+
+
+def test_a_deferred_final_turn_is_still_to_be_taken(db_session: Session) -> None:
+    spec = engine.RunSpec(
+        system_prompt="s", initial_user_message="p", model="m", budgets=engine.RunBudgets(max_turns=0)
+    )
+    run = engine.create_run(db_session, spec)
+    tools = ToolGroup([make_complete_tool()])
+    client = Waiting(1)
+    engine.drive_run(db_session, run.id, llm_client=client, tools=tools, may_defer=True)
+    db_session.refresh(run)
+    assert run.status == "queued"
+    assert not json.loads(run.state_json).get("final_turn_steered")
+    done = engine.drive_run(db_session, run.id, llm_client=client, tools=tools, may_defer=True)
+    assert client.calls == 2
+    assert done.turns == 1
+
+
+def test_a_threshold_too_large_to_subtract_is_refused(client: TestClient) -> None:
+    assert client.put("/api/settings", json={"stranded_after_s": "1e14"}).status_code >= 400
+    assert client.get("/api/runs/stranded").status_code == 200

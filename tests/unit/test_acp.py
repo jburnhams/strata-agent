@@ -164,6 +164,15 @@ def test_a_spent_allowance_waits_and_tries_again(fake: Fake, monkeypatch: pytest
     assert client.gate.wait("plan") == 0
 
 
+def test_the_caller_is_told_before_a_wait(fake: Fake, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("FAKE_ACP_ERROR", "You've reached your monthly allowance")
+    client = fake(fallback=Direct())
+    waits(client, [], lambda: monkeypatch.delenv("FAKE_ACP_ERROR"))
+    told: list[str] = []
+    client.complete(request().model_copy(update={"on_wait": lambda reason, _: told.append(reason)}))
+    assert told == ["allowance"]
+
+
 def test_another_failure_is_raised(fake: Fake, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("FAKE_ACP_ERROR", "boom")
     with pytest.raises(llm.LlmInfrastructureError, match="boom"):

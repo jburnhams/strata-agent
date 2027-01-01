@@ -270,8 +270,20 @@ export function approvalFixture(
 
 const at = (path: string) => `*${path}`
 
+const strandedSummary: RunSummary = {
+  ...initialRuns[0],
+  id: 4,
+  template_name: 'round_template',
+  status: 'queued',
+  priority: 'low',
+  turns: 0,
+  pending_llm_job_id: null,
+  pipeline_run_id: null,
+  outcome: null,
+}
+
 export const strandedRuns: StrandedRun[] = [
-  { id: 2, template_name: 'round_template', status: 'queued', priority: 'low', reason: 'waiting_allowance', since: '2026-12-31T06:00:00Z' },
+  { id: 4, template_name: 'round_template', status: 'queued', priority: 'low', reason: 'waiting_allowance', since: '2026-12-31T06:00:00Z' },
 ]
 
 export const paths = {
@@ -473,7 +485,8 @@ export const handlers = [
   }),
   http.get(at(paths.strandedRuns), () => HttpResponse.json(strandedRuns)),
   http.get(at(paths.run), ({ params }) => {
-    const found = mock.runs.find(r => r.id === Number(params.id))
+    const id = Number(params.id)
+    const found = mock.runs.find(r => r.id === id) ?? (id === strandedSummary.id ? strandedSummary : undefined)
     return found ? HttpResponse.json(found) : refused(`There is no run ${String(params.id)}.`, 404)
   }),
   http.delete(at(paths.run), ({ params }) => {

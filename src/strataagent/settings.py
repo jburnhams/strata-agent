@@ -145,6 +145,13 @@ def _timeout_seconds(value: str) -> str:
     return _seconds(value, allow_zero=False)
 
 
+def _stranded_seconds(value: str) -> str:
+    seconds = _timeout_seconds(value)
+    if float(seconds) > 365 * 86400:  # far larger values overflow the date arithmetic of the stranded list
+        raise ValueError(f"stranded_after_s is at most a year in seconds, not {value!r}")
+    return seconds
+
+
 def _passes(value: str) -> str:
     try:
         n = int(value.strip())
@@ -400,7 +407,7 @@ SETTINGS = Settings(
         Setting("review_details_url", default="", normalise=_base_url),
         Setting("review_model", default="small", normalise=_review_model),
         Setting("review_llm_timeout", default="1800", normalise=_timeout_seconds),
-        Setting("stranded_after_s", default="3600", normalise=_timeout_seconds),
+        Setting("stranded_after_s", default="3600", normalise=_stranded_seconds),
         Setting("review_settle", default="120", normalise=_settle_seconds),
         Setting("review_workers", default="12", normalise=_workers),
         Setting("review_profile", default="normal", normalise=policy.canonical),

@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any, Literal, cast
 
 from pydantic import Field, model_validator
-from sqlalchemy import func, select, text, update
+from sqlalchemy import func, or_, select, text, update
 from sqlalchemy.orm import Session
 from strata_python.contracts import ApiModel
 
@@ -751,7 +751,7 @@ def _time_reason(run: AgentRun, budgets: RunBudgets) -> str | None:
         return None
     # From when a driver first took the run up: the wait in the queue is not the run's time.
     driven = json.loads(run.state_json).get(DRIVEN_AT)
-    started = datetime.datetime.fromisoformat(driven) if driven else _aware(run.created)
+    started = datetime.datetime.fromisoformat(driven) if driven else aware(run.created)
     if (datetime.datetime.now(datetime.UTC) - started).total_seconds() < budgets.max_seconds:
         return None
     return f"max_seconds ({budgets.max_seconds:g}) reached"
@@ -1581,14 +1581,14 @@ class RunClaimLost(Exception):
 LEASE_SECONDS = 3600.0
 
 
-def _aware(when: datetime.datetime) -> datetime.datetime:
+def aware(when: datetime.datetime) -> datetime.datetime:
     return when if when.tzinfo else when.replace(tzinfo=datetime.UTC)
 
 
 def lease_expired(run: AgentRun) -> bool:
     """True for a run that was waiting on a model call whose driver has gone: the lease has lapsed."""
     return run.lease_token is not None and (
-        run.lease_until is None or _aware(run.lease_until) <= datetime.datetime.now(datetime.UTC)
+        run.lease_until is None or aware(run.lease_until) <= datetime.datetime.now(datetime.UTC)
     )
 
 
@@ -1714,9 +1714,15 @@ def step_run(
             raise RunClaimLost(run_id)  # another driver is waiting on the model for this step
         taken = s.scalars(
             update(AgentRun)
-            .where(AgentRun.id == run.id, AgentRun.lease_token == run.lease_token)
+            # The expiry is matched too: the holder may have renewed the lease since it was read.
+            .where(
+                AgentRun.id == run.id,
+                AgentRun.lease_token == run.lease_token,
+                or_(AgentRun.lease_until.is_(None), AgentRun.lease_until <= datetime.datetime.now(datetime.UTC)),
+            )
             .values(lease_token=None, lease_until=None)
             .returning(AgentRun.id)
+            .execution_options(synchronize_session=False)  # SQLite's naive times cannot be compared in Python
         ).first()
         if taken is None:
             s.rollback()
@@ -1797,15 +1803,18 @@ def step_run(
     if exhausted is None and full is not None:
         exhausted = full
         _emit(s, run, state, "budget_stop", {"budget": full, "admission_point": "model_request"})
+    granted: str | None = None  # the ending turn this step used up, given back if the call defers
     if exhausted is not None:
         if "summarising" in state:
             cancel_summary(state)  # no summary turn once the budget is gone
         if state.get("final_turn_awaiting_ending") and tools.ending_names():
             state["final_turn_awaiting_ending"] = False
             endings_only = True
+            granted = "awaiting"
         elif not state.get("final_turn_steered") and tools.ending_names():
             state["final_turn_steered"] = True
             endings_only = True
+            granted = "steered"
             state["messages"].append(
                 {
                     "role": "user",
@@ -1901,6 +1910,11 @@ def step_run(
             if run.waiting_since is None:
                 _emit(s, run, state, "allowance_wait", {"retry_in_s": int(e.seconds)})
                 run.waiting_since = now
+            if granted == "awaiting":
+                state["final_turn_awaiting_ending"] = True
+            elif granted == "steered":
+                state["final_turn_steered"] = False
+                state["messages"].pop()  # the notice is appended again when the turn is taken
             run.status = "queued"
             run.not_before = now + datetime.timedelta(seconds=e.seconds)
             run.state_json = json.dumps(state)
@@ -2151,6 +2165,7 @@ def resume_waiting_runs(
     llm_client: llm.LlmClient,
     tools_for_run: Callable[[AgentRun], ToolGroup],
     artifact_root: Path | None = None,
+    may_defer: Callable[[AgentRun], bool] = lambda _: False,
 ) -> list[AgentRun]:
     """Advance parked model jobs and acknowledged MCP tasks whose next poll is due."""
     waiting = list(
@@ -2174,7 +2189,9 @@ def resume_waiting_runs(
             cause: Literal["lease_lost"] | None = "lease_lost" if outcome == "lease_lost" else None
             advanced.append(fail_run(s, run.id, f"Tool setup failed: {e}", failure_kind=cause))
             continue
-        updated = drive_or_yield(s, run.id, llm_client=llm_client, tools=tools, artifact_root=artifact_root)
+        updated = drive_or_yield(
+            s, run.id, llm_client=llm_client, tools=tools, artifact_root=artifact_root, may_defer=may_defer(run)
+        )
         if updated is not None:
             advanced.append(updated)
     return advanced

@@ -217,7 +217,11 @@ def stranded_runs(s: Session, after_s: float) -> list[StrandedRun]:
     now = datetime.datetime.now(datetime.UTC)
     cutoff = now - datetime.timedelta(seconds=after_s)
     waiting = and_(AgentRun.status.in_(("queued", "running")), AgentRun.waiting_since <= cutoff)
-    lapsed = and_(AgentRun.status == "running", AgentRun.lease_until < now)
+    idle = now - datetime.timedelta(seconds=engine.LEASE_SECONDS)  # between turns a run holds no lease
+    lapsed = and_(
+        AgentRun.status == "running",
+        or_(AgentRun.lease_until < now, and_(AgentRun.lease_token.is_(None), AgentRun.updated < idle)),
+    )
     unstarted = and_(
         AgentRun.status == "queued", AgentRun.turns == 0, AgentRun.waiting_since.is_(None), AgentRun.created <= cutoff
     )
@@ -225,8 +229,9 @@ def stranded_runs(s: Session, after_s: float) -> list[StrandedRun]:
     for run in s.scalars(select(AgentRun).where(or_(waiting, lapsed, unstarted)).order_by(AgentRun.id)):
         reason: Literal["waiting_allowance", "lapsed_lease", "not_started"] = "not_started"
         since = run.created
-        if run.status == "running" and run.lease_until is not None and engine.lease_expired(run):
-            reason, since = "lapsed_lease", run.lease_until
+        dropped = run.lease_token is None and engine.aware(run.updated) < idle
+        if run.status == "running" and (engine.lease_expired(run) or dropped):
+            reason, since = "lapsed_lease", run.lease_until or run.updated
         elif run.waiting_since is not None:
             reason, since = "waiting_allowance", run.waiting_since
         out.append(
