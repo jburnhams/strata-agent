@@ -1732,7 +1732,12 @@ def step_run(
     # matches the checkpoint it read, so a racing driver either waits and then finds the row changed, or finds it
     # already claimed. A crash rolls the lock back, so a claim cannot strand the run.
     if run.status == "queued" or (run.status == "running" and run.lease_token is None):
-        match = [AgentRun.id == run.id, AgentRun.status == run.status, AgentRun.state_json == run.state_json]
+        match = [
+            AgentRun.id == run.id,
+            AgentRun.status == run.status,
+            AgentRun.state_json == run.state_json,
+            AgentRun.lease_token.is_(None),  # a model call begun since the read need not have changed the checkpoint
+        ]
         if claim is not None and claim.number is not None:
             match.append(AgentRun.claims == claim.number)
         if takeover and run.status == "running":

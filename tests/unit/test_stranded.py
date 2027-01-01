@@ -227,3 +227,15 @@ def test_a_driver_that_comes_back_after_a_takeover_stops(db_session: Session) ->
     with pytest.raises(engine.RunClaimLost):
         engine.step_run(db_session, run.id, llm_client=client, tools=tools, claim=claim)
     assert client.calls == 0
+
+
+def test_a_sub_agent_that_died_in_a_model_call_is_not_taken_either(db_session: Session) -> None:
+    parent, child = _run(db_session), _run(db_session)
+    parent.status = "done"
+    child.parent_run_id = parent.id
+    child.status, child.lease_token, child.lease_until = "running", "t", _old()
+    db_session.commit()
+    client = Waiting(0)
+    worker.tick(db_session, llm_client=client, tools_for_run=lambda _: ToolGroup([]))
+    assert client.calls == 0
+    assert [(r.id, r.reason) for r in store.stranded_runs(db_session, 3600)] == [(child.id, "lapsed_lease")]
