@@ -1064,6 +1064,7 @@ def _apply_response(
     *,
     endings_only: bool,
     artifact_root: Path | None,
+    may_defer: bool = False,
 ) -> None:
     run.turns += 1
     if resp.resolved_model:
@@ -1139,7 +1140,15 @@ def _apply_response(
         return
 
     _apply_tool_calls(
-        s, run, spec, state, resp.tool_calls, tools, endings_only=endings_only, artifact_root=artifact_root
+        s,
+        run,
+        spec,
+        state,
+        resp.tool_calls,
+        tools,
+        endings_only=endings_only,
+        artifact_root=artifact_root,
+        may_defer=may_defer,
     )
 
 
@@ -1280,6 +1289,7 @@ def _apply_tool_calls(
     *,
     endings_only: bool,
     artifact_root: Path | None,
+    may_defer: bool = False,
 ) -> None:
     continuation: dict[str, Any] = state.pop("mcp_turn", {})
     pending = PendingMcpTask.model_validate(continuation["task"]) if continuation.get("task") else None
@@ -1290,7 +1300,9 @@ def _apply_tool_calls(
         durable_mcp=True,
         described=set(cast(list[str], state.get("described_tools") or [])),
         endings_only=endings_only,
+        may_defer=may_defer,
     )
+    child: int | None = continuation.get("child")
     pending_images: list[str] = continuation.get("images", [])
     pinned_images: list[str] = continuation.get("pinned", [])
     unread: list[dict[str, Any]] = state.setdefault("unread", [])
@@ -1310,10 +1322,11 @@ def _apply_tool_calls(
     note_threshold = spec.budgets.consecutive_error_note_threshold
     triggered_monitors: list[tuple[str, int]] = continuation.get("monitors", [])
 
-    def park(remaining: list[llm.LlmToolCall], task: dict[str, Any] | None) -> None:
+    def park(remaining: list[llm.LlmToolCall], task: dict[str, Any] | None, waits_for: int | None = None) -> None:
         state["mcp_turn"] = {
             "calls": [call.model_dump() for call in remaining],
             "task": task,
+            "child": waits_for,
             "images": pending_images,
             "pinned": pinned_images,
             "not_exclusive": not_exclusive,
@@ -1325,13 +1338,17 @@ def _apply_tool_calls(
     for index, tc in enumerate(calls):
         following = pending is not None and index == 0
         ctx.pending_mcp = pending if following else None
-        if not following:
+        # The call that parked for a sub-agent is made again: it was recorded and admitted the first time.
+        ctx.resume_child = child if index == 0 else None
+        if not following and ctx.resume_child is None:
             _emit(s, run, state, "tool_call", {"id": tc.id, "name": tc.name, "arguments": tc.arguments})
         _allow_slow_tool(s)  # each time: a tool that commits starts a new transaction
         if following:
             res = tools.execute(ctx, tc.name, tc.arguments)
             if res.is_error and res.outcome is None and res.pending_mcp is None and not ctx.mcp_polled:
                 res = unknown_mcp_outcome()
+        elif ctx.resume_child is not None:
+            res = tools.execute(ctx, tc.name, tc.arguments)
         elif not_exclusive and tc.name in exclusive:
             res = ToolResult(
                 text=(
@@ -1370,6 +1387,9 @@ def _apply_tool_calls(
             if not following:
                 _emit(s, run, state, "mcp_task_started", {"id": tc.id, "name": tc.name, **task})
             park(calls[index:], task)
+            return
+        if res.pending_child is not None:
+            park(calls[index:], None, res.pending_child)
             return
         if res.outcome == "unknown" and pending is not None:
             state.setdefault("unknown_tasks", []).append(
@@ -1798,6 +1818,8 @@ def step_run(
         task = continuation["task"]
         if task and time.time() < min(task["poll_at"], task["deadline"]):
             return run
+        if _child_not_due(s, continuation):
+            return run
         # Serialize resumption by matching the saved checkpoint. A racing worker must not drive the run at all.
         # Its suffix may commit (Retrospect does), so the winner's status can read `running` to a loser afterwards.
         claimed = s.scalars(
@@ -1811,7 +1833,17 @@ def step_run(
             raise RunClaimLost(run_id)
         run.status = "running"
         calls = [llm.LlmToolCall.model_validate(call) for call in continuation["calls"]]
-        _apply_tool_calls(s, run, spec, state, calls, tools, endings_only=endings_only, artifact_root=artifact_root)
+        _apply_tool_calls(
+            s,
+            run,
+            spec,
+            state,
+            calls,
+            tools,
+            endings_only=endings_only,
+            artifact_root=artifact_root,
+            may_defer=may_defer,
+        )
         _end_step(s, run, state)
         return run
 
@@ -1839,12 +1871,27 @@ def step_run(
             return run  # still queued or running in strata-models' Batcher
         run.pending_llm_job_id = None
         run.status = "running"
-        _apply_response(s, run, spec, state, polled, tools, endings_only=endings_only, artifact_root=artifact_root)
+        _apply_response(
+            s,
+            run,
+            spec,
+            state,
+            polled,
+            tools,
+            endings_only=endings_only,
+            artifact_root=artifact_root,
+            may_defer=may_defer,
+        )
         _end_step(s, run, state)
         return run
 
     run.status = "running"
     run.not_before = None
+    left: dict[str, Any] = state.get("mcp_turn") or {}
+    if left.get("child") is not None:
+        # A driver that died while repeating the call: its sub-agent is nobody's, and the call is not made again.
+        state.pop("mcp_turn")
+        fail_run(s, left["child"], "The driver waiting for it stopped.", commit=False)
     _patch_dangling_tool_calls(state["messages"])
     full = None if endings_only or "summarising" in state else fit_context(s, run, state, spec, tools, llm_client)
     _note_repeats(s, run, state)
@@ -1992,7 +2039,17 @@ def step_run(
         _end_step(s, run, state)
         return run
 
-    _apply_response(s, run, spec, state, resp, tools, endings_only=endings_only, artifact_root=artifact_root)
+    _apply_response(
+        s,
+        run,
+        spec,
+        state,
+        resp,
+        tools,
+        endings_only=endings_only,
+        artifact_root=artifact_root,
+        may_defer=may_defer,
+    )
     _settle(s, run, state, llm_client, artifact_root=artifact_root)
     _end_step(s, run, state)
     return run
@@ -2060,6 +2117,15 @@ def drive_or_yield(
         return None
 
 
+def _child_not_due(s: Session, continuation: dict[str, Any]) -> bool:
+    """Whether the sub-agent a parked call waits for is still waiting for its own retry time."""
+    waits_for = continuation.get("child")
+    if waits_for is None:
+        return False
+    child = s.get(AgentRun, waits_for)
+    return child is not None and child.status == "queued" and parked(child)
+
+
 def pending_mcp_task(run: AgentRun) -> PendingMcpTask | None:
     if run.status != "waiting_tool":
         return None
@@ -2087,6 +2153,9 @@ def fail_run(
     outcome: dict[str, Any] = {"error": error}
     if failure_kind is not None:
         outcome["failure_kind"] = failure_kind
+    if continuation and continuation.get("child") is not None:
+        # Nobody else holds the sub-agent's tools, so it ends with the run that was waiting for it.
+        fail_run(s, continuation["child"], f"Its parent run ended: {error}", commit=False)
     if continuation and continuation["task"]:
         status = "blocked"
         state["interrupted_mcp_turn"] = continuation
@@ -2237,6 +2306,8 @@ def resume_waiting_runs(
     for run in waiting:
         pending = pending_mcp_task(run)
         if pending and time.time() < min(pending.poll_at, pending.deadline):
+            continue
+        if run.status == "waiting_tool" and _child_not_due(s, json.loads(run.state_json).get("mcp_turn") or {}):
             continue
         try:
             tools = tools_for_run(run)

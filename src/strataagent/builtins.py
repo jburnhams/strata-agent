@@ -775,6 +775,9 @@ def make_spawn_subagent_tool(
             return ToolResult(text=f"Error: mode must be 'isolated' or 'fork', got {mode_raw!r}.", is_error=True)
         mode: Literal["isolated", "fork"] = "fork" if mode_raw == "fork" else "isolated"
 
+        if ctx.resume_child is not None:
+            return _drive(ctx, ctx.session.get_one(AgentRun, ctx.resume_child), mode)
+
         depth = _run_depth(ctx, ctx.run_id)
         if depth >= max_depth:
             return ToolResult(
@@ -811,14 +814,26 @@ def make_spawn_subagent_tool(
             }
         )
         child = engine.spawn_subagent(ctx.session, ctx.run_id, task, mode=mode, spec_override=override)
+        return _drive(ctx, child, mode)
+
+    def _drive(ctx: ToolContext, child: AgentRun, mode: str) -> ToolResult:
+        from strataagent import engine
+
         child_tools = (
             tools_for_child(child)
             if tools_for_child is not None
             else ToolGroup([*keel_builtin_tools(), make_complete_tool()])
         )
         finished = engine.drive_or_yield(
-            ctx.session, child.id, llm_client=llm_client, tools=child_tools, artifact_root=ctx.artifact_root
+            ctx.session,
+            child.id,
+            llm_client=llm_client,
+            tools=child_tools,
+            artifact_root=ctx.artifact_root,
+            may_defer=ctx.may_defer,
         ) or ctx.session.get_one(AgentRun, child.id)
+        if finished.status == "queued" and engine.parked(finished):
+            return ToolResult(text="", pending_child=finished.id)
         outcome: dict[str, Any] | None = json.loads(finished.outcome_json) if finished.outcome_json else None
         payload = {
             "child_run_id": finished.id,
