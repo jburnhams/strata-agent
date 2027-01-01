@@ -14,7 +14,7 @@ answered, so a stop in between lost it. Needs strata-models #434; an older one i
 - `pyproject.toml`, `uv.lock`: strata-python 1.18.5 (`chat_submit(key=)`).
 - `tests/unit/test_engine.py`: a worker stopped between submit and commit; a job lost repeatedly.
 - `tests/unit/test_acp.py`: the unpriced count is asserted exactly (review comment on #352).
-- `docs/implementation-plan.md`: 1.7 done.
+- `docs/implementation-plan.md`: 1.7 done; `docs/overview.md`: how a parked turn is found again; `AGENTS.md`: the strata-python floor.
 
 ## 2027-01-01: a model over its limit is no fault of the round
 

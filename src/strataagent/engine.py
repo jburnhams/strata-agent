@@ -1886,8 +1886,11 @@ def step_run(
         except llm.LlmJobLost as e:
             # Nothing was billed (§10b): the turn goes again, unless jobs keep dying with the service.
             _job_ended(run, state, lost=True)
-            _emit(s, run, state, "llm_error", {"error": str(e)[:500], "kind": type(e).__name__, "retries": e.retries})
-            if state["lost_jobs"] <= MAX_LOST_JOBS:
+            again = state["lost_jobs"] <= MAX_LOST_JOBS
+            # Sending the turn again is a retry, and the run's digest counts retries from these events.
+            retries = e.retries + int(again)
+            _emit(s, run, state, "llm_error", {"error": str(e)[:500], "kind": type(e).__name__, "retries": retries})
+            if again:
                 run.status = "running"
                 if state.get("final_turn_steered"):
                     state["final_turn_awaiting_ending"] = True  # as for an empty answer: the ending turn is still owed

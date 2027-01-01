@@ -1155,6 +1155,8 @@ def test_a_job_lost_to_a_restart_is_submitted_again_a_few_times(
             run = engine.drive_run(db_session, run.id, llm_client=client, tools=tools, artifact_root=tmp_path)
     assert run.status == "failed"
     assert len(fake_models.jobs) == engine.MAX_LOST_JOBS + 1
+    errors = [e.payload["retries"] for e in engine.list_events(db_session, run.id) if e.kind == "llm_error"]
+    assert errors == [1] * engine.MAX_LOST_JOBS + [0]  # the loss that ended the run was not sent again
 
 
 def test_a_parked_run_waits_out_a_strata_models_that_cannot_be_asked(
