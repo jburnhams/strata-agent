@@ -12,6 +12,13 @@ version 2 found none. Found by the deployed reviewer.
   the numbers. Deploy Flashtap first: an older one does not know the command.
 - `tests/unit/test_authoring_round_template.py`.
 
+Also, three false alarms in the first night's review of made rounds, each withdrawing a sound round: the number of a quick
+look's 3, 2, 1 read as the answer given away, the Wait and Go lamp read as a button, and seven drawn seeds counted as ten.
+
+- `roundreview/harness.py` `SYSTEM_PROMPT`: says what the count and the lamp are, and that a wrong number of drawn things is
+  reported only after counting row by row, with that count as its evidence. `roundreview/looking.py` `PROMPT`: the same of the
+  lamp and of counts. Not scored again on the test set. Flashtap's side (the picture waits for the count) is in its #447.
+
 ## 2027-01-01: a model over its limit is no fault of the round
 
 From the first real use of the stricter round reviewer, on number drafts: a free model over its limit was written down as a

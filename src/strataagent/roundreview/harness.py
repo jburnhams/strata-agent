@@ -102,6 +102,11 @@ How to work:
      and never shown, so their spelling is no finding; what you hear or see is.
    - A `held_out` kind asks the skill in another form, such as the written word for a picture beside words spelt like it, or a yes or
      no about what a robot says. That form, or its two tiles, is no fault in the category `level`.
+   - The lamp that says Wait and then Go is a sign that a tap counts now, on every board. It is not a button and not an answer.
+   - A quick look counts 3, 2, 1 in large numbers before its pictures. A screenshot taken then shows that number, not the answer.
+   - A count read off a picture at a glance: you miscount a cluster of small things easily (seven drawn seeds were reported as
+     ten). Before you report that a picture shows the wrong number, pin the screenshot, count row by row, and give that count
+     in `evidence` ("3 in the top row, 4 below"). If two counts differ, you cannot tell, and it is no finding.
    - A handful of seeds is a small sample: an answer that is in one place in 5 of 6 rounds is no pattern until the sampled rounds
      give it no other place. Report a lean only when something in the rounds causes it.
 8. Call Complete with status 'done', a summary of the kind's overall quality in a few sentences, the findings strongest first
