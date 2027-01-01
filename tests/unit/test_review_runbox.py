@@ -274,6 +274,24 @@ def test_the_tool_is_withdrawn_on_a_host_without_the_resource_scope(
     assert not runbox.available()
 
 
+@pytest.mark.parametrize(
+    ("script", "why"),
+    [
+        ("echo 'no bus' >&2; exit 1", "systemd-run cannot make a scope: no bus"),
+        ("printf 'memory.max max\\npids.max 512\\ncpu.max max 100000\\n'", "does not get its memory, CPU limit"),
+    ],
+)
+def test_a_scope_that_fails_or_does_not_apply_its_limits_counts_as_none(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, script: str, why: str
+) -> None:
+    fake = tmp_path / "systemd-run"
+    fake.write_text(f"#!/bin/sh\n{script}\n")
+    fake.chmod(0o755)
+    prefix, said = runbox._scope_of(str(fake))
+    assert prefix == ()
+    assert why in said
+
+
 @needs_scope
 def test_a_command_cannot_start_more_processes_than_the_limit(ws: RepoView, tmp_path: Path) -> None:
     script = (

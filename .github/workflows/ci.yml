@@ -39,8 +39,9 @@ jobs:
     - name: A user manager for RunCode's limits
       run: |-
         sudo loginctl enable-linger "$USER"
-        sleep 2
         export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+        # The user manager starts after the call returns: wait for its socket, not for a fixed time.
+        for _ in $(seq 30); do test -S "$XDG_RUNTIME_DIR/systemd/private" && break; sleep 0.5; done
         echo "XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR" >> "$GITHUB_ENV"
         systemd-run --user --scope --quiet --collect -p MemoryMax=1G -p TasksMax=64 -p CPUQuota=100% -- true
       shell: bash
