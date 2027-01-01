@@ -1,6 +1,7 @@
 """What a round review produces: findings about a kind of round, each tied to the round that shows it (or to the kind),
 and the gate that decides a review may end (the sibling of `review/findings.py`, for rounds instead of lines)."""
 
+from collections.abc import Mapping
 from typing import Any, Literal, cast
 
 from pydantic import Field, ValidationError
@@ -53,6 +54,16 @@ class Finding(ApiModel):
 class RoundReport(ApiModel):
     summary: str
     findings: list[Finding] = Field(default_factory=lambda: cast(list[Finding], []))
+    negative_steps: list[int] | None = None  # the steps that ask a negative question; None: a review that did not say
+
+
+NEGATIVE_TILES = 3  # an odd-one-out of two things has two right answers
+NEGATIVE_SCHEMA: dict[str, Any] = {
+    "type": "array",
+    "items": {"type": "integer"},
+    "description": "The steps (numbered as ListRounds does) whose question asks for the one that is NOT, is different or is "
+    "wrong; an empty list when no step does.",
+}
 
 
 FINDINGS_SCHEMA: dict[str, Any] = {
@@ -102,6 +113,42 @@ def parse(raw: object) -> tuple[list[Finding], list[str]]:
             first = e.errors()[0]
             problems.append(f"finding {n}: {'.'.join(str(p) for p in first['loc'])}: {first['msg']}")
     return found, problems
+
+
+def parse_negative(raw: object) -> tuple[list[int] | None, list[str]]:
+    """The negative steps a review named, and what is wrong with how it named them."""
+    if raw is None:
+        return None, ["`negative_steps` is required: the steps that ask a negative question, or [] when none does."]
+    if not isinstance(raw, list) or not all(
+        isinstance(x, int) and not isinstance(x, bool) for x in cast(list[Any], raw)
+    ):
+        return None, [f"`negative_steps` is a list of step numbers, such as [2, 3] or [], not {raw!r}."]
+    return sorted(set(cast(list[int], raw))), []
+
+
+def negative_gate(args: dict[str, Any], *, tiles: Mapping[int, int], held_out: bool = False) -> list[str]:
+    """What stops a review that marks negative steps and lets them break the two rules. `tiles` is the fewest tiles a
+    sampled round of each step lays out (0 for a board with none)."""
+    steps, problems = parse_negative(args.get("negative_steps"))
+    if steps is None:
+        return problems
+    if unknown := [n for n in steps if n not in tiles]:
+        problems.append(
+            f"`negative_steps` names {unknown}, which no sampled round is at; the steps are {sorted(tiles)}."
+        )
+    holding = [f for f in parse(args.get("findings"))[0] if f.severity in ("blocker", "major")]
+    if 0 in steps and not held_out and not any(f.category == "level" for f in holding):
+        problems.append(
+            "Step 0 is in `negative_steps`: a first step never asks for the one that is not or is different, so report it "
+            "as a major finding in the category `level` (or leave step 0 out if its question is a positive one)."
+        )
+    few = [n for n in steps if 0 < tiles.get(n, 0) < NEGATIVE_TILES]
+    if few and not any(f.category == "ambiguous" for f in holding):
+        problems.append(
+            f"Step {', '.join(map(str, few))} asks a negative question with fewer than {NEGATIVE_TILES} things: either could be "
+            "the odd one, so report it as a major finding in the category `ambiguous`."
+        )
+    return problems
 
 
 def gate(
