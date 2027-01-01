@@ -58,7 +58,7 @@ The tools a run repeats also take a list (`tools.with_many`):
 Kept per turn: response text, tool calls and arguments, tool results, stop reason, model, input, output and cache-read tokens
 (read from the agent's server once the step is over; reasoning tokens are counted as output).
 
-Not available: money cost or list price (a plan bills none, so `max_cost_usd` never stops a run), `max_tokens`, temperature, a forced
+Not available: money cost (a plan bills none, so `max_cost_usd` never stops a run; see "List cost and limits"), `max_tokens`, temperature, a forced
 `tool_choice`, batch priority (`normal` and `low` turns are taken at once), and a group's model preference.
 
 ## When the allowance is spent
@@ -85,7 +85,7 @@ waiting on a tool result holds no place, so an author waiting on its own review 
 
 ## What is recorded
 
-Money is always zero: a plan bills nothing. Each turn's `llm_response` event holds the model, the reasoning effort the agent
+Money charged is always zero: a plan bills nothing (the list cost is below). Each turn's `llm_response` event holds the model, the reasoning effort the agent
 was set to, and its tokens: in, out, cache read and write, the thinking part of the output, and how many model requests they cover.
 
 ## List cost and limits
