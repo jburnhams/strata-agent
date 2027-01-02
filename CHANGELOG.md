@@ -2,6 +2,15 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2027-01-02: a queued vectorisation is shown its source
+
+Found in review of agent-design's record of 2.2: a `vectorise_svg` or `vectorise_scene` run queued over HTTP had no source picture, and a
+scene run no starting scene. Only the arm command gave them.
+
+- `authoring/kind.py`, `runner.py`: `Kind.opening`, what the first message adds from the prepared session.
+- `authoring/kinds/vectorise.py`: the source's reference and picture; the Arm B scene is set up with the session, so a rebuild has it too.
+- `tests/unit/test_authoring_inputs.py`.
+
 ## 2027-01-02: no member of a group is tried first
 
 The owner asked for OpenCode to stop being tried ahead of the draw: its Google plan is no longer available.

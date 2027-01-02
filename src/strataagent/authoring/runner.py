@@ -370,6 +370,11 @@ def _prepare_authoring(
         else None
     )
     images = initial_image_refs if initial_image_refs is not None else [ref_sha] if ref_sha else []
+    if kind.opening is not None and initial_user_message is None:
+        more, pictures = kind.opening(sess)
+        user += more
+        if initial_image_refs is None:
+            images = [*images, *pictures]
     run_spec = engine.RunSpec(
         template_name=template_name or f"authoring.{kind.name}",
         system_prompt=kind.system_prompt,
