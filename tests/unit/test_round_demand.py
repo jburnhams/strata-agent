@@ -180,3 +180,47 @@ def test_one_overfull_round_is_enough_at_a_first_step() -> None:
 def test_english_that_is_not_reading_may_not_rest_on_printed_names(skill: str) -> None:
     kit = _kit([_line("Hal", "Ann", "Eve")], skill={"id": skill, "role": "primary"}, band="L0.4")
     assert any("Only printed names tell the things apart" in t for t in _titles(kit))
+
+
+def _hard(rid: str, severity: Any = "minor", too_hard: bool | None = True) -> findings.Finding:
+    return findings.Finding(round=rid, severity=severity, category="level", title=f"Level of {rid}",
+                            body="What the learner meets.", evidence="the board", too_hard=too_hard)  # fmt: skip
+
+
+def test_every_round_a_review_calls_too_hard_is_withdrawn() -> None:
+    steps = {"a": 0, "b": 1, "c": 1}
+
+    def major(found: list[findings.Finding], *levels: dict[str, Any], **kw: Any) -> list[str]:
+        checks = findings.parse_level(list(levels))[0]
+        got = findings.withdraw_too_hard(found, checks, kw.pop("year", None), steps=steps, **kw)
+        return sorted(f.round for f in got if f.severity == "major")
+
+    assert major([_hard("a"), _hard("b", too_hard=False)]) == ["a"]  # called minor, and too hard all the same
+    hard = _level(1, manages=False)
+    assert major([_hard("b", "major")], _level(), hard) == ["b", "c"]  # one finding had left `c` to be played
+    assert major([], _level(), hard, counted=[_hard("kind", "major")]) == []  # the whole kind is held already
+    later = _hard("kind", "major").model_copy(update={"steps": [4]})
+    assert major([later], _level(), hard) == ["b", "c", "kind"]  # step 4's fault does not answer for step 1
+    both = later.model_copy(update={"steps": [1, 4]})
+    assert major([both], _level(), hard) == ["kind"]
+    names = _level(1, must_read="Hal, Ann")
+    assert major([], _level(), names) == ["b", "c"]
+    assert major([], _level(), names, reading=True) == []
+    year = findings.YearCheck(
+        in_class="Two ribbons, side by side.", fits=False, unfit_steps=[0], why="Three routes....."
+    )
+    assert major([], _level(), year=year) == ["a"]
+    assert major([], _level(), year=year.model_copy(update={"unfit_steps": []})) == ["a", "b", "c"]
+    assert major([], _level(), year=year.model_copy(update={"fits": True, "unfit_steps": []})) == []
+
+
+def test_a_level_finding_that_does_not_hold_a_round_says_which_way_it_is_wrong() -> None:
+    def why(f: findings.Finding) -> str:
+        args = {"findings": [f.model_dump(mode="json")]}
+        return " ".join(findings.gate(args, round_ids={"a"}, untried=[], unseen=[]))
+
+    assert "say `too_hard`" in why(_hard("a", too_hard=None))
+    assert not why(_hard("a", too_hard=False))
+    assert not why(_hard("a", "major", too_hard=None))
+    assert "which steps it is about" in why(_hard("kind", "major"))
+    assert not why(_hard("kind", "major").model_copy(update={"steps": [4]}))

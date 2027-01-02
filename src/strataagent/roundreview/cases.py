@@ -19,12 +19,11 @@ from pydantic import Field
 from strata_python.contracts import ApiModel
 
 from strataagent.roundreview import demand
-from strataagent.roundreview.findings import Category, Finding
+from strataagent.roundreview.findings import HOLDS, Category, Finding
 from strataagent.roundreview.kit import load
 from strataagent.roundreview.made import render_findings
 
 LIST = "cases.json"
-HOLDS = ("blocker", "major")
 
 
 class Fault(ApiModel):
