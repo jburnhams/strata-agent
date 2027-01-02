@@ -13,6 +13,7 @@ them".
   A minor `level` finding must say which way it is wrong.
 - `src/strataagent/roundreview/harness.py`: applies it when a review completes, and tells the reviewer what it does.
 - `src/strataagent/roundreview/cases.py`: the severities that withdraw are kept in one place.
+- `web/openapi.json`, `web/src/api.generated.ts`, `web/src/mocks/fixtures.ts`: a finding's `too_hard`.
 - `tests/unit/test_round_demand.py`, `tests/unit/test_round_review.py`; `docs/round-review.md`.
 
 ## 2027-01-02: two pictures of one thing are found in template rounds too
@@ -22,7 +23,7 @@ Asked: score the round review on rounds the owner had reported. The second model
 - `src/strataagent/roundreview/kit.py`: a template's kit names its pictures without their set (`dog`, not `noto:dog`), which
   read as a word printed on the tile, so neither check for two pictures of one thing had ever run on a template round. They
   get their set as the kit is read. **New** `above`: what is shown over the tiles, which a template keeps under `stimulus`; a
-  speaker there is no picture. `drawn` moves here from `pictures.py`. An answer may name a picture with or without its set.
+  speaker there is no picture, and a word printed there is one to read, so two pictures of it are still a clash. `drawn` moves here from `pictures.py`. An answer may name a picture with or without its set.
 - `src/strataagent/roundreview/pictures.py`, `src/strataagent/roundreview/looking.py`: use both.
 - `tests/unit/test_round_pictures.py`; `docs/round-review.md`.
 

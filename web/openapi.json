@@ -2501,6 +2501,17 @@
       "title": "Title",
       "type": "string"
      },
+     "too_hard": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Too Hard"
+     },
      "word_change": {
       "anyOf": [
        {
@@ -2521,6 +2532,7 @@
      "evidence",
      "confidence",
      "suggestion",
+     "too_hard",
      "word_change"
     ],
     "title": "Finding",

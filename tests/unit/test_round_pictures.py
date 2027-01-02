@@ -80,8 +80,10 @@ def test_a_template_kit_names_its_pictures_without_their_set_and_they_are_drawin
     assert found.title == "The wrong picture “dig” also shows “dog”"
     dogs = looking.Look.model_validate({"pictures": [{"where": w, "shows": ["dog"]} for w in ("left", "middle")]})
     assert [f.title for f in looking.findings(kit, {"r1": dogs})] == ["More than one picture shows “dog”"]
-    matching = _template_kit(tmp_path / "matching", "dog")  # the same picture is above, so two dogs are meant
+    matching = _template_kit(tmp_path / "matching", "noto:dog")  # the same picture is above, so two dogs are meant
     assert looking.findings(matching, {"r1": dogs}) == []
+    read = _template_kit(tmp_path / "read", "dog")  # the word, printed to be read: one picture is meant
+    assert len(looking.findings(read, {"r1": dogs})) == 1
 
 
 def test_an_answer_may_name_a_template_picture_with_or_without_its_set(tmp_path: Path) -> None:
