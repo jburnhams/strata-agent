@@ -109,30 +109,43 @@ def test_only_drafting_kinds_need_a_flashtap_server(client: Any, monkeypatch: py
     assert "FLASHTAP_URL" in r.text
 
 
+# Kinds an empty checkout can queue for real, with the least brief each takes. The others need something a test run does
+# not have (a Flashtap checkout, a model kit, a vectorisation item, a spec file), so their queue step is stood in for.
+_DIAGRAM = {"title": "a barn", "requirements": ["a red barn"]}
+REAL_BRIEFS: dict[str, dict[str, Any]] = {
+    **{f"diagram_{n}": _DIAGRAM for n in ("checked", "checked_library", "shapes", "solo", "solo_library", "svg")},
+    "lesson": {},
+    "story": {},
+}
+
+
 def test_every_registered_kind_is_taken_over_http(client: Any, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Item 2.2's test: the route takes each kind as far as the queue. Only a kind with files refuses an empty brief."""
+    """Item 2.2's test: the route takes each kind. Only a kind with files refuses a brief for want of one."""
+    submit.kind_named("story")  # registers them
+    for name, brief in REAL_BRIEFS.items():
+        r = client.post("/api/authoring", json={"kind": name, "brief": brief, "draft": False, "models": MODELS})
+        assert r.status_code == 200, (name, r.text)
+        assert r.json()["status"] == "queued"
+    summary = r.json()
     queued: list[str] = []
 
     class Run:
-        id = 1
+        id = summary["id"]
 
     def queue(_s: Any, kind: Any, _brief: dict[str, Any], **_kw: Any) -> tuple[Any, None]:
         queued.append(kind.name)
         return Run(), None
 
-    summary = client.post(
-        "/api/authoring", json={"kind": "diagram_solo", "brief": {}, "draft": False, "models": MODELS}
-    ).json()
     monkeypatch.setattr(submit.runner, "queue_authoring", queue)
-    monkeypatch.setattr(submit.store, "get_run", lambda _s, _id: summary)
-    for name, kind in sorted(submit.KINDS.items()):
+    rest = sorted(set(submit.KINDS) - set(REAL_BRIEFS))
+    for name in rest:
         r = client.post("/api/authoring", json={"kind": name, "brief": {}, "draft": False, "models": MODELS})
-        if kind.file_fields:
+        if submit.KINDS[name].file_fields:
             assert r.status_code == 400, (name, r.text)
             assert "artifact://" in r.text
         else:
             assert r.status_code == 200, (name, r.text)
-    assert queued == sorted(n for n, k in submit.KINDS.items() if not k.file_fields)
+    assert queued == [n for n in rest if not submit.KINDS[n].file_fields]
     r = client.post("/api/authoring", json={"kind": "sculpture", "brief": {}})
     assert r.status_code == 400
     assert "No such kind" in r.text
@@ -187,3 +200,13 @@ def test_submit_uploads_before_it_posts(tmp_path: Path, monkeypatch: pytest.Monk
     brief.write_text(json.dumps({"image": str(tmp_path / "gone.png")}), encoding="utf-8")
     with pytest.raises(SystemExit, match="no such file"):
         cli.main(["submit", "redraw", str(brief), "--url", "http://svc"])
+
+
+def test_the_command_line_says_a_picture_is_too_big_before_sending_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(inputs, "MAX_UPLOAD_BYTES", 10)
+    picture = tmp_path / "p.png"
+    picture.write_bytes(png())
+    with pytest.raises(ValueError, match="is over"):
+        inputs.upload_named_files(REDRAW, {"image": str(picture)}, lambda _d, _t: pytest.fail("sent"))

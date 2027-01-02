@@ -52,6 +52,10 @@ def upload_named_files(kind: Kind, brief: Mapping[str, Any], upload: Callable[[b
         path = Path(value).expanduser()
         if not path.is_file():
             raise ValueError(f"The brief's `{field}` names no such file: {value}")
+        # Said here because the service answers an over-long body before it has all arrived, which a sender sees only as a
+        # dropped connection.
+        if path.stat().st_size > MAX_UPLOAD_BYTES:
+            raise ValueError(f"The brief's `{field}` is over {MAX_UPLOAD_BYTES // (1024 * 1024)} MB: {value}")
         data = path.read_bytes()
         out[field] = f"artifact://{upload(data, image_type(data))}"
     return out
