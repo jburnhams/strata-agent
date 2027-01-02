@@ -855,6 +855,10 @@ def test_answers_written_another_way_are_read() -> None:
         "key": {"kind": "place", "places": [{"id": "a", "holds": 1, "takes": ["p1"]}]},
     }
     assert kitlib.judge(placed, {"a": ["one"]})[0]
+    placed["blind"]["pieces"][0]["picture"] = "noto:one"
+    placed["blind"]["pieces"][1]["picture"] = "noto:pear"
+    assert kitlib.judge(placed, {"a": ["noto:one"]})[0]  # the round as shown names each piece by its picture too
+    assert not kitlib.judge(placed, {"a": ["noto:pear"]})[0]
     spelt = {
         "blind": {"pieces": [{"id": "l1", "word": "l"}, {"id": "l2", "word": "l"}, {"id": "x0", "word": "z"},
                              {"id": "t0", "word": "x0"}]},
