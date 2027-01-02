@@ -303,11 +303,12 @@ class WrongShape(ValueError):
 
 def _tile_named(r: Mapping[str, Any], k: Mapping[str, Any], name: str) -> Json | None:
     """The one keyed tile whose word is `name` (any case), or else whose picture is: ShowRound prints both, and a solver
-    that answers with the picture's name ("concept-1194") has still said which tile it means."""
-    want = name.strip().casefold()
+    that answers with the picture's name ("concept-1194") has still said which tile it means. So has one that leaves off the set, as a template's
+    board data does."""
+    want = name.strip().casefold().removeprefix("noto:")
     tiles = cast(list[Json], cast(Json, r.get("blind") or {}).get("options") or [])
     for shown in ("word", "picture") if want else ():
-        ids = [str(t["id"]) for t in tiles if str(t.get(shown) or "").strip().casefold() == want]
+        ids = [str(t["id"]) for t in tiles if str(t.get(shown) or "").strip().casefold().removeprefix("noto:") == want]
         if len(ids) == 1:
             return next((o for o in cast(list[Json], k["options"]) if o["id"] == ids[0]), None)
         if ids:  # several tiles answer to it: which one is meant is not said

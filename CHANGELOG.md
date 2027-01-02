@@ -9,7 +9,7 @@ Asked: score the round review on rounds the owner had reported. The second model
 - `src/strataagent/roundreview/kit.py`: a template's kit names its pictures without their set (`dog`, not `noto:dog`), which
   read as a word printed on the tile, so neither check for two pictures of one thing had ever run on a template round. They
   get their set as the kit is read. **New** `above`: what is shown over the tiles, which a template keeps under `stimulus`; a
-  speaker there is no picture. `drawn` moves here from `pictures.py`.
+  speaker there is no picture. `drawn` moves here from `pictures.py`. An answer may name a picture with or without its set.
 - `src/strataagent/roundreview/pictures.py`, `src/strataagent/roundreview/looking.py`: use both.
 - `tests/unit/test_round_pictures.py`; `docs/round-review.md`.
 

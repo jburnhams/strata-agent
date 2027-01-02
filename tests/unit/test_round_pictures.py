@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any
 
 from strataagent.roundreview import looking, pictures
-from strataagent.roundreview.kit import Kit, load
+from strataagent.roundreview.kit import Kit, judge, load
 
 
 def _round(
@@ -82,6 +82,15 @@ def test_a_template_kit_names_its_pictures_without_their_set_and_they_are_drawin
     assert [f.title for f in looking.findings(kit, {"r1": dogs})] == ["More than one picture shows “dog”"]
     matching = _template_kit(tmp_path / "matching", "dog")  # the same picture is above, so two dogs are meant
     assert looking.findings(matching, {"r1": dogs}) == []
+
+
+def test_an_answer_may_name_a_template_picture_with_or_without_its_set(tmp_path: Path) -> None:
+    (r,) = _template_kit(tmp_path / "k", "🔊").rounds
+    options = [{"id": o["id"], "correct": o["word"] == "dig", "feedback": o["word"]} for o in r["blind"]["options"]]
+    r["key"] = {"kind": "choose", "options": options}
+    for answer in ("concept-1382", "noto:concept-1382", "dig"):
+        assert judge(r, answer) == (True, "dig"), answer
+    assert judge(r, "sun") == (False, "sun")
 
 
 def test_a_word_printed_on_a_template_tile_is_not_made_a_drawing(tmp_path: Path) -> None:
