@@ -32,7 +32,7 @@ from strata_python.http import HttpError
 from strataagent import engine, pipelines, repogit, settings
 from strataagent.acp_agents import is_agent_id, reviewer_label
 from strataagent.builtins import make_read_tool, make_report_problem_tool
-from strataagent.models import AgentRun
+from strataagent.models import AgentRun, PrReview
 from strataagent.repotools import RepoView
 from strataagent.review import (
     choice,
@@ -360,6 +360,19 @@ def follow_up_scope(
     return followup.scope_of(follow_up_interdiff(co, fu, fmt=fmt, fit=fit), full, fu.get("unreviewed") or [])
 
 
+def could_show_before(s: Session, run_id: int) -> dict[str, bool] | None:
+    """Which notes by file kind the run being carried on could have been shown: its record, or for an older one its opening message."""
+    run = s.get(AgentRun, run_id)
+    if run is None:
+        return None
+    spec = cast(dict[str, Any], json.loads(run.spec_json))
+    recorded = cast(dict[str, Any], spec.get("context") or {}).get("tool_applies")
+    if recorded is not None:
+        return cast(dict[str, bool], recorded)
+    opening = str(spec.get("initial_user_message") or "")
+    return kindnotes.could_show(kindnotes.changed_paths(opening)) if "<changed_files>" in opening else None
+
+
 def follow_up_context(
     rt: ReviewRuntime,
     s: Session,
@@ -449,6 +462,7 @@ def follow_up_context(
             "carried": list(prior.carried),
             "passthrough": passthrough,
             "resume_run_id": prior.resume_run_id if resume else None,
+            "resume_applies": could_show_before(s, prior.resume_run_id) if resume and prior.resume_run_id else None,
         }
     )
     out: dict[str, Any] = {
@@ -710,6 +724,15 @@ def _pages(rt: ReviewRuntime, data: dict[str, Any], paths: list[str]) -> list[st
     return _PAGES[key]
 
 
+def applies(data: dict[str, Any], opening: str) -> dict[str, bool]:
+    """`tool_applies` for a review's run. A conversation carried on with nothing pushed keeps its system prompt and is not sent the files
+    again, so it keeps what the earlier run could have been shown."""
+    fu = cast(dict[str, Any] | None, data.get("followup"))
+    if fu is not None and fu.get("resume_applies") is not None and "<changed_files>" not in opening:
+        return cast(dict[str, bool], fu["resume_applies"])
+    return kindnotes.could_show(kindnotes.changed_paths(opening))
+
+
 def review_stage(
     rt: ReviewRuntime,
     name: str = "review",
@@ -771,7 +794,7 @@ def review_stage(
                     now, data, sandbox_engine
                 ),  # which tools this review was offered, for the runs to be told apart afterwards
                 "tool_shares": shares_for(rt, data),
-                "tool_applies": kindnotes.could_show(kindnotes.changed_paths(opening)),
+                "tool_applies": applies(data, opening),
                 "tool_reveal": reveal_for(rt, data),
                 "context_restarts": restarts_for(rt, data),
                 # only when it serves this review's `run_python`, so a comparison never counts a review that had no tool
@@ -1245,13 +1268,29 @@ def post_stage(rt: ReviewRuntime) -> pipelines.DeterministicStage:
                 post_reviews=rt.post_reviews and not pinned,
                 mention_allow=rt.cfg.mention_allow,
             )
+        # Recorded as each delivery happens: a reply is out whatever becomes of the review after it.
+        run_id = rewrite_run(s, repo, number, data.get("pipeline_run_id"))
+        engine.record_outbound_rewrite(s, run_id, "thread_reply", [r.kind for r in thread_res.delivered])
         all_rewrites = [r.kind for r in plan.rewrites] + [r.kind for r in (thread_res.rewrites or [])]
-        annotated: list[str] = []  # the rules that fired on the check run's annotations
+        annotated: list[
+            list[str]
+        ] = []  # per annotation, the rules that fired on it: recorded when the check run is written
 
         def clean(text: str, limit: int) -> str:
             out, changes = rewrite_outbound(text, mention_allow=rt.cfg.mention_allow)
-            annotated.extend(r.kind for r in changes)
+            annotated[-1].extend(r.kind for r in changes)
             return out[:limit]
+
+        def annotation(f: Any) -> dict[str, Any]:
+            annotated.append([])
+            return {
+                "path": f.path,
+                "start_line": f.line,
+                "end_line": max(f.line, f.end_line or f.line),
+                "annotation_level": annotation_level(f.severity),
+                "title": clean(f.title, 255),
+                "message": clean(f.body, 60000),
+            }
 
         result: dict[str, Any] = {
             "findings": len(found),
@@ -1264,17 +1303,8 @@ def post_stage(rt: ReviewRuntime) -> pipelines.DeterministicStage:
             "malformed": problems,
             "body": plan.body,
             # What was posted, as check-run annotations on its lines (review/status.py); the text passes the same outbound check as the review.
-            "annotations": [
-                {
-                    "path": f.path,
-                    "start_line": f.line,
-                    "end_line": max(f.line, f.end_line or f.line),
-                    "annotation_level": annotation_level(f.severity),
-                    "title": clean(f.title, 255),
-                    "message": clean(f.body, 60000),
-                }
-                for f in plan.posted
-            ],
+            "annotations": [annotation(f) for f in plan.posted],
+            "annotation_rewrites": annotated,
         }
         has_thread_action = bool(thread_res.resolved or thread_res.replied)
         if not plan.worth_posting and not rt.post_clean:
@@ -1292,15 +1322,21 @@ def post_stage(rt: ReviewRuntime) -> pipelines.DeterministicStage:
                 rt, repo, number, head=head, body=post.body_with_findings(plan, mention_allow=rt.cfg.mention_allow)
             )
             result["fallback"] = "findings placed in the review body: GitHub refused a line comment"
-        # Any of the review's reviewer runs will do to hang the events on: the latest.
-        runs = sqlalchemy.select(AgentRun.id).where(AgentRun.pipeline_run_id == data.get("pipeline_run_id"))
-        run_id = s.scalar(runs.order_by(AgentRun.id.desc()).limit(1))
         engine.record_outbound_rewrite(s, run_id, "review", [r.kind for r in plan.rewrites])
-        engine.record_outbound_rewrite(s, run_id, "thread_reply", [r.kind for r in (thread_res.rewrites or [])])
-        engine.record_outbound_rewrite(s, run_id, "check_run", annotated)
         return {"result": {**result, "state": "posted", "review_id": review.id}}
 
     return pipelines.DeterministicStage(name="post", fn=run)
+
+
+def rewrite_run(s: Session, repo: str, number: int, pipeline_run_id: int | None) -> int | None:
+    """The run an `outbound_rewrite` event of a review hangs on: the review's latest reviewer run, or, for one that ran none (an earlier
+    review's findings passed through), the latest of the pull request's earlier reviews."""
+    latest = sqlalchemy.select(AgentRun.id).order_by(AgentRun.id.desc()).limit(1)
+    own = s.scalar(latest.where(AgentRun.pipeline_run_id == pipeline_run_id)) if pipeline_run_id is not None else None
+    if own is not None:
+        return own
+    earlier = latest.join(PrReview, PrReview.pipeline_run_id == AgentRun.pipeline_run_id)
+    return s.scalar(earlier.where(PrReview.repo == repo, PrReview.number == number))
 
 
 def build_pipeline(rt: ReviewRuntime) -> pipelines.Pipeline:

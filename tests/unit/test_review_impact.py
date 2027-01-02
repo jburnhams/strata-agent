@@ -3,6 +3,7 @@
 import datetime
 import json
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from strataagent.models import AgentRun, PipelineRun, PrReview, RdFile, RdPr, RdReviewRun, RunEvent
@@ -143,6 +144,19 @@ def test_a_note_by_file_kind_is_compared_only_where_it_could_be_shown(db_session
     db_session.add(pr)
     db_session.flush()
     db_session.add(RdFile(pr_id=pr.id, path="tests/test_x.py", status="modified", additions=1, deletions=0))
+    db_session.flush()
+    table = impact.rows(db_session, since=T0)
+    assert [(r["name"], r["arm"], r["reviews"]) for r in table] == [("TestsNote", "on", 1), ("TestsNote", "off", 2)]
+    # Stored files of a later head say nothing about the head that was reviewed.
+    pr.head_sha = "b" * 40
+    db_session.flush()
+    table = impact.rows(db_session, since=T0)
+    assert [(r["name"], r["arm"], r["reviews"]) for r in table] == [("TestsNote", "on", 1), ("TestsNote", "off", 1)]
+    # An older run's own opening message says what it was shown.
+    run = db_session.scalars(select(AgentRun).order_by(AgentRun.id.desc())).first()
+    assert run is not None
+    opening = "<changed_files>\nM tests/test_y.py (+1 -0)\n</changed_files>"
+    run.spec_json = json.dumps({**json.loads(run.spec_json), "initial_user_message": opening})
     db_session.flush()
     table = impact.rows(db_session, since=T0)
     assert [(r["name"], r["arm"], r["reviews"]) for r in table] == [("TestsNote", "on", 1), ("TestsNote", "off", 2)]

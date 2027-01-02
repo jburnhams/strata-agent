@@ -704,3 +704,13 @@ def test_the_reviewer_is_named_by_the_agent_that_answered():
     assert reviewer_label("small-fast", ["claude-haiku-5-5-api"]) == "small-fast"
     both = ["google-ai-plan/gemini-helium", "agy/gemini-helium", "agy/gemini-helium"]
     assert reviewer_label("small-fast", both) == "OpenCode gemini-helium, agy gemini-helium via ACP"
+
+
+def test_the_annotations_a_check_run_was_sent_are_counted(http_server: ScriptedServer) -> None:
+    _script_comment_calls(http_server)
+    http_server.route("POST", f"/repos/{REPO}/check-runs", {"id": 3})
+    st = make(http_server, [0.0])
+    st.gh.checks_off = False
+    note = {"path": "a.py", "start_line": 1, "end_line": 1, "annotation_level": "notice", "title": "t", "message": "m"}
+    st.finish("done", "", 60, 60, result={"annotations": [note] * 60})
+    assert st.annotations_sent == 50

@@ -323,6 +323,10 @@ def test_every_member_is_asked_first_on_its_share_of_weighted_runs() -> None:
         "google-ai-plan/x",
         "google-ai-plan/x",
     ]
+    # A share too large for the group is an even split of it, not a share for the first members only.
+    client.explore = 1.0
+    assert [first(at) for at in (0.0, 0.34, 0.67)] == ["google-ai-plan/x", "agy/a", "codex/b"]
+    client.explore = 0.02
     # A run that is not drawn by findings is not explored: the random number for it is never asked for.
     client.random = iter([0.5, 0.5]).__next__
     assert client._draw(members, llm.LlmRequest(model="acp-g"))[0].model == "google-ai-plan/x"

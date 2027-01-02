@@ -424,6 +424,10 @@ def test_annotation_text_passes_the_same_outbound_check_as_the_review(
         "title": "Ping @outsider here",
         "body": FINDING["body"] + " Closes #99 and @outsider should look.",
     }
+    rt.gh.checks_off = False
+    http_server.route("GET", f"/repos/{REPO}/commits/{remote.head}/check-runs", {"check_runs": []})
+    http_server.route("POST", f"/repos/{REPO}/check-runs", {"id": 3})
+    http_server.route("PATCH", f"/repos/{REPO}/check-runs/3", {"id": 3})
     row = dispatcher.review_pr(db_session, rt, REPO, 7, llm_client=FakeLlm(read_then_complete([finding])))
     assert row is not None
     [note] = dispatcher._result(db_session, row)["annotations"]  # pyright: ignore[reportPrivateUsage]
@@ -512,3 +516,11 @@ def rewrites(db_session: Session) -> dict[str, dict[str, int]]:
     """The `outbound_rewrite` events written, by delivery."""
     rows = db_session.scalars(select(RunEvent).where(RunEvent.kind == "outbound_rewrite").order_by(RunEvent.id))
     return {p["delivery"]: p["rules"] for p in (json.loads(r.payload_json) for r in rows)}
+
+
+def test_a_carried_on_conversation_with_nothing_pushed_keeps_what_it_could_have_been_shown() -> None:
+    before = {"TestsNote": True, "CiNote": False}
+    data = {"followup": {"resume_applies": before}}
+    assert pipeline.applies(data, "<scope>\nNo new commits.\n</scope>") == before
+    opening = "<changed_files>\nM .github/workflows/ci.yml (+1 -0)\n</changed_files>"
+    assert pipeline.applies(data, opening) == {"TestsNote": False, "CiNote": True}

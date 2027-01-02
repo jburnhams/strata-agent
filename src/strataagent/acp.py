@@ -550,7 +550,8 @@ class AcpClient:
 
     def _draw(self, members: list[Member], req: llm.LlmRequest) -> list[Member]:
         """Tier by tier, each ordered as `_draw_tier` says. Where the draw is by what each has found, each member is also asked first on
-        `explore` of runs: a later tier, or one behind a member with its own allowance, would otherwise go unasked and its weight go stale."""
+        `explore` of runs: a later tier, or one behind a member with its own allowance, would otherwise go unasked and its weight go stale.
+        A share too large for the group is cut to an even split, so that no member is left out of it."""
         order = [
             m
             for t in sorted({m.tier for m in members})
@@ -558,7 +559,7 @@ class AcpClient:
         ]
         if not (self.explore and req.effort_choices):
             return order
-        at = self.random() / self.explore
+        at = self.random() / min(self.explore, 1.0 / len(members))
         if at >= len(members):
             return order
         chosen = members[int(at)]

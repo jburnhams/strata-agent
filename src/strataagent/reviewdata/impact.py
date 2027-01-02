@@ -50,7 +50,8 @@ def drawn(s: Session, since: datetime) -> dict[int, dict[str, bool]]:
 
 def could_not_show(s: Session, since: datetime) -> dict[int, set[str]]:
     """`pr_reviews` id -> the names (as the setting spells them) that could have changed nothing there: a note for a kind of file the
-    pull request does not have. Runs record it; for older ones the stored files say, and with neither the review is left out too."""
+    pull request does not have. Runs record it; for older ones the files listed in their opening message say, else the stored files
+    while they are still those of the head reviewed, and with none of these the review is left out too."""
     notes = {shares.key(n): n for n in kindnotes.NOTES}
     recorded: dict[int, dict[str, bool]] = defaultdict(dict)
     query = select(AgentRun.pipeline_run_id, AgentRun.spec_json).where(
@@ -62,26 +63,31 @@ def could_not_show(s: Session, since: datetime) -> dict[int, set[str]]:
         if pid is None or not isinstance(context, dict):
             continue
         c = cast(dict[str, Any], context)
+        opening = str(_object(spec).get("initial_user_message") or "")
+        if "tool_applies" not in c and "<changed_files>" in opening:  # what it was shown, from before that was recorded
+            c = {**c, "tool_applies": kindnotes.could_show(kindnotes.changed_paths(opening))}
         shared[pid] |= {n for n in cast(dict[str, Any], c.get("tool_shares") or {}) if shares.key(n) in notes}
         for name, could in cast(dict[str, Any], c.get("tool_applies") or {}).items():
             key = shares.key(name)
             recorded[pid][key] = recorded[pid].get(key, False) or bool(could)
     out: dict[int, set[str]] = {}
-    stored: dict[tuple[str, int], dict[str, bool]] = {}
-    reviews = select(PrReview.id, PrReview.pipeline_run_id, PrReview.repo, PrReview.number).where(
+    stored: dict[tuple[str, int, str], dict[str, bool]] = {}
+    reviews = select(PrReview.id, PrReview.pipeline_run_id, PrReview.repo, PrReview.number, PrReview.head_sha).where(
         PrReview.pipeline_run_id.is_not(None)
     )
-    for rid, pid, repo, number in s.execute(reviews):
+    for rid, pid, repo, number, head in s.execute(reviews):
         if pid is None:
             continue
         for name in shared.get(pid, set()):
             could = recorded.get(pid, {}).get(shares.key(name))
             if could is None:
-                if (repo, number) not in stored:
+                if (repo, number, head) not in stored:
                     paths = select(RdFile.path).join(RdPr, RdPr.id == RdFile.pr_id)
-                    found = list(s.scalars(paths.where(RdPr.repo == repo, RdPr.number == number)))
-                    stored[repo, number] = {shares.key(n): v for n, v in kindnotes.could_show(found).items()}
-                could = stored[repo, number][shares.key(name)]
+                    found = list(
+                        s.scalars(paths.where(RdPr.repo == repo, RdPr.number == number, RdPr.head_sha == head))
+                    )
+                    stored[repo, number, head] = {shares.key(n): v for n, v in kindnotes.could_show(found).items()}
+                could = stored[repo, number, head][shares.key(name)]
             if not could:
                 out.setdefault(rid, set()).add(name)
     return out
