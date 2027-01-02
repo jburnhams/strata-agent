@@ -330,3 +330,16 @@ def test_a_job_that_is_not_a_review_is_drawn_by_the_same_rankings() -> None:
     for run_id in range(50):
         client.complete(llm.LlmRequest(model="acp-x", run_id=run_id, reasoning_effort="medium"))
     assert set(asked) == {(B, "medium")}  # the job's own effort is kept
+
+
+def test_a_job_that_names_no_effort_has_one_drawn_by_the_rankings() -> None:
+    asked: list[tuple[str, str | None]] = []
+    weight = {(A, "low"): 0.0001, (A, "medium"): 0.0001, (A, "high"): 1.0}
+    client = _client([Member(A)], weight, asked)
+    client.default_efforts = ["none", "low", "medium", "high"]
+    for run_id in range(50):
+        client.complete(llm.LlmRequest(model="acp-x", run_id=run_id))
+    assert set(asked) == {(A, "high")}
+    asked.clear()
+    client.complete(llm.LlmRequest(model="acp-x", reasoning_effort="none"))  # named, so kept
+    assert asked == [(A, "none")]

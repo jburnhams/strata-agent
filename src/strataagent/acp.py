@@ -465,8 +465,10 @@ class AcpClient:
         pricer: Pricer | None = None,
         multiplier: Callable[[str], float | None] | None = None,
         explore: float = 0.0,
+        default_efforts: Sequence[str] = (),
     ) -> None:
         self.pricer = pricer
+        self.default_efforts = list(default_efforts)  # drawn from for a job that names no effort, as reviews do
         self.multiplier = multiplier
         self.odds = odds
         self.explore = explore  # the share of weighted runs each member is asked first on, whatever its tier
@@ -541,18 +543,22 @@ class AcpClient:
             req.on_wait(reason, seconds)
         self.sleep(seconds)
 
+    def _choices(self, req: llm.LlmRequest) -> Sequence[str]:
+        """The efforts to draw between: the job's own choices; for a job that names no effort at all, the defaults."""
+        return req.effort_choices or ([] if req.reasoning_effort else self.default_efforts)
+
     def _efforts(self, member: Member, req: llm.LlmRequest) -> dict[str, float]:
-        """The efforts this member may be set to (its own, the job's choices, else the one the job asked for), with their weights.
+        """The efforts this member may be set to (its own, else the job's choices, else the one the job asked for, else the
+        client's `default_efforts`), with their weights.
         `none` and the model's own are the agents' least, `low`."""
-        efforts = (
-            [member.effort] if member.effort else agent_efforts(req.effort_choices or [req.reasoning_effort or ""])
-        )
+        choices = self._choices(req) or [req.reasoning_effort or ""]
+        efforts = [member.effort] if member.effort else agent_efforts(choices)
         arms = [(member.model, e) for e in efforts]
         return dict(zip(efforts, self.odds(arms) if self.odds else [1.0] * len(arms), strict=True))
 
     def _effort(self, member: Member, req: llm.LlmRequest) -> str | None:
-        """One of them, in proportion to its weight; the job's own when it gave no choices."""
-        if member.effort or not req.effort_choices:
+        """One of them, in proportion to its weight; the job's own when it named one and gave no choices."""
+        if member.effort or not self._choices(req):
             return member.effort or req.reasoning_effort
         weight = self._efforts(member, req)
         at = self.random() * sum(weight.values())

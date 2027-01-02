@@ -57,6 +57,7 @@ def make_client(*args: Any, backend: str | None = None, **kwargs: Any) -> llm.Ll
         groups=settings.acp_groups(),
         reserve=settings.acp_reserve_percent(),
         explore=settings.acp_explore_share(),
+        default_efforts=settings.review_effort_paid().split("|"),
         places=Places(settings.acp_concurrency()),
         timeout=timeout,
         odds=Odds(db.session, effective_cost(direct)),

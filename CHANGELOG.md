@@ -7,7 +7,8 @@ Newest first, grouped by day. One entry per change, in the same commit or PR as 
 The owner asked for the rankings to be the model preference of every caller, not of reviews alone.
 
 - `acp.py`: a job with one effort (a question, a diagram, a lesson, any agent run) draws its group's member by the same weights, at that
-  effort, and has the explore share too. Before, only a job with effort choices did.
+  effort, and has the explore share too. A job that names no effort has one drawn with the member, by the same weights, from the
+  efforts reviews draw from (`review_effort_paid`). Before, only a job with effort choices drew by findings.
 
 ## 2027-01-02: model time is recorded apart from tool time
 
