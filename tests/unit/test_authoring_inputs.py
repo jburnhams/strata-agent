@@ -242,9 +242,21 @@ def test_a_queued_vectorisation_is_shown_its_source(client: Any, name: str) -> N
         rebuilt = runner.rebuild_session(run, spec, s)
         if name == "vectorise_svg":
             assert rebuilt.artifact is None
+            assert rebuilt.passed is None
         else:
             assert rebuilt.artifact is not None
             shown = {k: rebuilt.artifact[k] for k in ("source_sha256", "width", "height")}
             assert shown == {"source_sha256": sha, "width": 20, "height": 10}
             assert rebuilt.artifact["scene"] == rebuilt.state["vector_session"].current.model_dump(mode="json")
-        assert rebuilt.passed == rebuilt.artifact  # an unchanged starter that passes the gate is already the result
+            assert rebuilt.passed == rebuilt.artifact  # an unchanged starter that passes the gate is the result
+
+        # A caller's own message or pictures take the opening's place (the arm path passes both).
+        brief = {"item_id": item_id}
+        given, _ = runner.queue_authoring(s, submit.KINDS[name], brief, models=MODELS, initial_user_message="Mine.")
+        spec = engine.RunSpec.model_validate_json(given.spec_json)
+        assert spec.initial_user_message == "Mine."
+        assert spec.initial_image_refs == []
+        given, _ = runner.queue_authoring(s, submit.KINDS[name], brief, models=MODELS, initial_image_refs=[])
+        spec = engine.RunSpec.model_validate_json(given.spec_json)
+        assert f"artifact://{sha}" in spec.initial_user_message
+        assert spec.initial_image_refs == []
