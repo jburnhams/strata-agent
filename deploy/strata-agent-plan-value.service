@@ -1,0 +1,11 @@
+[Unit]
+Description=strata-agent: read each CLI's plan and what mypriors says its use is worth
+OnFailure=notify-failure@%n.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/code/github/strata-agent
+Environment=PATH=%h/.local/share/mise/shims:%h/.local/bin:/usr/local/bin:/usr/bin
+Environment=STRATA_DB_LIVE=1 STRATA_DB_DATABASE=omarchy
+ExecStart=%h/.local/share/mise/shims/uv run --locked --no-dev strata-agent plan-value refresh
+TimeoutStartSec=300

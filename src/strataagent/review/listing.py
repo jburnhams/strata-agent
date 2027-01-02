@@ -40,6 +40,7 @@ class ReviewItem(ApiModel):
     turns: int = 0
     cost_usd: float = 0.0
     list_cost_usd: float = 0.0
+    effective_cost_usd: float | None = None  # what was paid, plans counted at their value; None while not known
     friction: Friction = Field(default_factory=Friction)  # errors and retries of the review's runs (review/friction.py)
     created: datetime.datetime
     updated: datetime.datetime
@@ -73,6 +74,7 @@ def _costs() -> Any:
             func.sum(AgentRun.turns).label("turns"),
             func.sum(AgentRun.cost_usd).label("cost"),
             func.sum(func.coalesce(AgentRun.list_cost_usd, AgentRun.cost_usd)).label("list_cost"),
+            func.sum(AgentRun.effective_cost_usd).label("effective_cost"),
         )
         .where(AgentRun.pipeline_run_id.is_not(None))
         .group_by(AgentRun.pipeline_run_id)
@@ -135,6 +137,7 @@ def _item(row: Any) -> ReviewItem:
         turns=int(row.turns or 0),
         cost_usd=round(float(row.cost or 0.0), 6),
         list_cost_usd=round(float(row.list_cost or 0.0), 6),
+        effective_cost_usd=None if row.effective_cost is None else round(float(row.effective_cost), 6),
         created=_utc(r.created) or r.created,
         updated=_utc(r.updated) or r.updated,
         noted_at=_utc(r.noted_at),
@@ -169,7 +172,7 @@ def list_reviews(
     }
     where = _filters(repo=repo, status=status, number=number, q=q, ids=ids)
     base = (
-        select(PrReview, costs.c.run_id, costs.c.turns, costs.c.cost, costs.c.list_cost)
+        select(PrReview, costs.c.run_id, costs.c.turns, costs.c.cost, costs.c.list_cost, costs.c.effective_cost)
         .outerjoin(costs, costs.c.pipeline_run_id == PrReview.pipeline_run_id)
         .where(and_(*where))
     )

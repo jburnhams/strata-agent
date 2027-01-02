@@ -2590,6 +2590,8 @@ export interface components {
             created: string;
             /** Detail */
             detail: string;
+            /** Effective Cost Usd */
+            effective_cost_usd: number | null;
             /** Findings Posted */
             findings_posted: number;
             /** Findings Total */
@@ -2914,6 +2916,8 @@ export interface components {
              */
             created: string;
             digest: components["schemas"]["RunDigest"] | null;
+            /** Effective Cost Usd */
+            effective_cost_usd: number | null;
             /** Id */
             id: number;
             /**
@@ -3017,6 +3021,8 @@ export interface components {
              */
             created: string;
             digest: components["schemas"]["RunDigest"] | null;
+            /** Effective Cost Usd */
+            effective_cost_usd: number | null;
             /** Id */
             id: number;
             /**
@@ -3324,6 +3330,8 @@ export interface components {
             acp_concurrency: string;
             /** Acp Explore Percent */
             acp_explore_percent: string;
+            /** Acp Google Plan */
+            acp_google_plan: string;
             /** Acp Groups */
             acp_groups: string;
             /** Acp List Prices */

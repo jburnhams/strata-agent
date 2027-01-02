@@ -2,6 +2,18 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2027-01-02: the review draw is by findings per effective dollar
+
+The owner asked for findings per cost in place of findings per token, which models count and price so differently, with a review on a free
+model or of unknown cost taken to cost the average of its size of pull request.
+
+- **new** `planvalue.py`, `plan-value refresh|show`, `deploy/strata-agent-plan-value.{service,timer}`: each CLI's plan (Google's is the
+  `acp_google_plan` setting, default Google AI Pro, as neither CLI says) and what mypriors.com measures a dollar of it to buy. What cannot
+  be read keeps what was read before, and the unit fails once, so it alerts.
+- `acp.py`, `llm.py`, `engine.py`: each ACP call records `effective_cost_usd` (list price over that figure); **new** column
+  `runs.effective_cost_usd`, shown on the run page, the reviews list and a review's usage line.
+- `armodds.py`: an arm's worth is its score per effective dollar; `review odds` shows it.
+
 ## 2027-01-02: the review draw allows for pull request size and date
 
 The owner asked for size and recency to be in the draw, since an arm that had small pull requests, or only an earlier and cheaper period,

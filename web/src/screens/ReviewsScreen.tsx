@@ -44,10 +44,14 @@ type Sort = (typeof sorts)[number]['value']
 const isSort = (raw: string): raw is Sort => sorts.some(s => s.value === raw)
 
 /** What a review cost, as "$0.0000 charged, $0.0498 at list price" while a model is free, or the one figure when they agree. */
-export function describeCost(r: Pick<ReviewItem, 'cost_usd' | 'list_cost_usd'>): string {
+export function describeCost(r: Pick<ReviewItem, 'cost_usd' | 'list_cost_usd' | 'effective_cost_usd'>): string {
+  const paid =
+    r.effective_cost_usd && Math.abs(r.effective_cost_usd - r.cost_usd) > 1e-9
+      ? `, about ${format.currency(r.effective_cost_usd, { decimals: 4 })} paid`
+      : ''
   if (r.cost_usd <= 0 && r.list_cost_usd <= 0) return 'no cost reported'
-  if (Math.abs(r.list_cost_usd - r.cost_usd) < 1e-9) return format.currency(r.cost_usd, { decimals: 4 })
-  return `${format.currency(r.cost_usd, { decimals: 4 })} charged, ${format.currency(r.list_cost_usd, { decimals: 4 })} at list price`
+  if (Math.abs(r.list_cost_usd - r.cost_usd) < 1e-9) return format.currency(r.cost_usd, { decimals: 4 }) + paid
+  return `${format.currency(r.cost_usd, { decimals: 4 })} charged, ${format.currency(r.list_cost_usd, { decimals: 4 })} at list price${paid}`
 }
 
 /** Run a failed review again from where it failed: the poller's next pass takes it, so the row says so and the list is read again. */

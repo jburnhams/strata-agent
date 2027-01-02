@@ -85,6 +85,8 @@ class LlmUsage(ApiModel):
     # What the call costs at the list price (strata-models `usage.list_cost_usd`); None from a service that does not say, which counts as cost_usd.
     list_cost_usd: float | None = None
     unpriced_steps: int = 0  # model requests in these counts that nothing gave a list price
+    # What a plan's use is worth in money actually paid: list price over `planvalue.multiplier`. None where not served on a plan, or not known.
+    effective_cost_usd: float | None = None
 
     @property
     def listed_usd(self) -> float:

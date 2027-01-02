@@ -11,6 +11,7 @@ stories, diagrams. Embeddings and other non-chat calls stay on strata-models.
 | `llm_backend` | `strata-models` or `acp` | `strata-models` |
 | `review_llm_backend` | the same, for `strata-agent review` alone (poll, run, @mentions, follow-ups); empty follows `llm_backend` | empty |
 | `acp_models` | `requested=agent-model` pairs; `*` is every other id; the value `strata-models` keeps an id there | `*=google-ai-plan/gemini-helium` |
+| `acp_google_plan` | the Google AI plan behind agy and OpenCode, by its mypriors name | `Google AI Pro` |
 | `acp_list_prices` | `agent-model=price-name` pairs for list cost (below); a model not named is priced under its own name | Claude and Gemini 4 names |
 | `acp_command` | OpenCode's executable | `opencode` |
 | `acp_agy_command` | Antigravity's executable | `agy` |
@@ -89,6 +90,8 @@ Money charged is always zero: a plan bills nothing (the list cost is below). Eac
 was set to, and its tokens: in, out, cache read and write, the thinking part of the output, and how many model requests they cover.
 
 ## List cost and limits
+
+What the use is worth in money paid is recorded beside it as `effective_cost_usd`: the list cost over the plan's value (`planvalue.py`, `docs/review.md`). The Google plan is the `acp_google_plan` setting.
 
 A plan bills nothing, so each model request is also recorded at its **list cost** (agent-design `spec/keel/run-spec.md`
 §3f): strata-models `POST /api/list-cost` prices the tokens from its own tables, under the name `acp_list_prices` gives the

@@ -130,6 +130,9 @@ export function RunDetailScreen() {
               <Metric label="Cache read" value={format.integer(r.cache_read)} />
               <Metric label="Cost" value={format.currency(r.cost_usd, { decimals: 4 })} />
               <Metric label="List cost (calculated)" value={describeListCost(r)} />
+              {r.effective_cost_usd != null && (
+                <Metric label="Paid (estimated)" value={format.currency(r.effective_cost_usd, { decimals: 4 })} />
+              )}
             </MetricStrip>
             {r.digest && (
               <MetricStrip label="Run digest">

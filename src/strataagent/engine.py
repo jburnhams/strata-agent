@@ -205,6 +205,7 @@ class RunSummary(ApiModel):
     cost_usd: float
     list_cost_usd: float = 0.0  # calculated from tokens and list prices; budgets do not read it
     unpriced_requests: int = 0  # model requests `list_cost_usd` leaves out for want of a price
+    effective_cost_usd: float | None = None  # what was paid, plans counted at their value; None while not known
     thinking_returned: int = 0
     thinking_sent: int = 0
     outcome: dict[str, Any] | None
@@ -380,6 +381,7 @@ def summarize_run(run: AgentRun) -> RunSummary:
         cost_usd=run.cost_usd,
         list_cost_usd=run.cost_usd if run.list_cost_usd is None else run.list_cost_usd,
         unpriced_requests=int(json.loads(run.state_json).get("unpriced_requests") or 0),
+        effective_cost_usd=run.effective_cost_usd,
         thinking_returned=run.thinking_returned,
         thinking_sent=run.thinking_sent,
         outcome=outcome,
@@ -1007,6 +1009,9 @@ def _count_usage(s: Session, run: AgentRun, state: dict[str, Any], usage: llm.Ll
         (run.cost_usd if run.list_cost_usd is None else run.list_cost_usd) + usage.listed_usd, 6
     )  # before cost_usd moves: a run begun before the column counts its earlier turns at what they cost
     run.cost_usd = round(run.cost_usd + usage.cost_usd, 6)
+    paid = usage.effective_cost_usd if usage.effective_cost_usd is not None else (usage.cost_usd or None)
+    if paid is not None:
+        run.effective_cost_usd = round((run.effective_cost_usd or 0.0) + paid, 8)
     if usage.unpriced_steps:
         state["unpriced_requests"] = int(state.get("unpriced_requests") or 0) + usage.unpriced_steps
     state["overflow_retried"] = False
