@@ -4,6 +4,7 @@ kit and screenshot steps with the subprocesses doubled."""
 import json
 import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, ClassVar
 
 import pytest
@@ -233,6 +234,7 @@ def test_the_review_reader_runs_the_round_review_on_a_kit_of_the_candidate(
         findings: ClassVar[list[Any]] = []
         solver_disagreed: ClassVar[list[str]] = ["r1"]
         not_looked: ClassVar[list[str]] = ["r2: no answer"]
+        run: ClassVar[Any] = SimpleNamespace(id=41)
         notes: ClassVar[list[str]] = []
 
     @contextmanager
@@ -245,6 +247,7 @@ def test_the_review_reader_runs_the_round_review_on_a_kit_of_the_candidate(
     got = rs.review(BRIEF, {"toml": TOML}, "claude-haiku-5-5-api", None)
     assert got == {
         "completed": True,
+        "reader_run": 41,
         "summary": "ok",
         "findings": [],
         "solver_disagreed": ["r1"],

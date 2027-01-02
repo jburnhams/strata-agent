@@ -2799,6 +2799,16 @@ export interface components {
              * @default 200
              */
             overflow_stub_floor: number;
+            /**
+             * Reader Cost Usd
+             * @default 0
+             */
+            reader_cost_usd: number;
+            /**
+             * Reader Tokens In
+             * @default 0
+             */
+            reader_tokens_in: number;
         };
         /**
          * RunCreateIn

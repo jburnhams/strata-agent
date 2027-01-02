@@ -46,6 +46,8 @@ class ReaderContext:
     client: Any  # strataagent.llm.LlmClient | None
     previous_finding: str = ""
     finding_repeats: int = 0
+    candidate: str = ""  # the digest of the text being read
+    as_run: "RunReader | None" = None
 
 
 # A reader is asked (brief, artifact, model, approved): `approved` is the approved version in keep-revert mode (the
@@ -68,6 +70,32 @@ class Source:
 
 
 @dataclass(frozen=True)
+class RunReader:
+    """A reader that is a run (Keel `tools-and-agents.md` §4k clause 3): a template at a version, run as a child of the author's
+    run. Its verdict is bound to the candidate's digest, it is paid from the root run's budget ledger, and a rebuild reads
+    the stored verdict."""
+
+    template: str
+    version: int
+    why: str  # why the kind needs this reader
+    max_cost_usd: float  # what one reading may cost
+    max_tokens_in: int
+
+
+def as_child(ctx: "ReaderContext | None") -> dict[str, Any]:
+    """The arguments that make a run reader's run a child of the author's, bound to the text it reads and held to what the
+    kind declared one reading may cost. Empty outside a run (a direct call, a run id of 0)."""
+    if ctx is None or ctx.as_run is None or not ctx.tool.run_id:
+        return {}
+    return {
+        "parent_run_id": ctx.tool.run_id,
+        "reader_of": ctx.candidate,
+        "max_cost_usd": ctx.as_run.max_cost_usd,
+        "max_tokens_in": ctx.as_run.max_tokens_in,
+    }
+
+
+@dataclass(frozen=True)
 class Reader:
     """Something outside the author that reads the artifact: a tool the author calls and the gate reads."""
 
@@ -86,6 +114,11 @@ class Reader:
     # For a reader that lists several problems: every complaint of a verdict, each followed on its own (`diagnostics.complaints_of`). Else `complaint`.
     complaints: Callable[[Verdict], list[str] | None] | None = None
     repeat_reask: bool = False  # opt in to one re-ask on the second matching complaint (requires wants_context)
+    as_run: RunReader | None = None  # a reader that is a run (requires wants_context, for the author's run)
+
+    def __post_init__(self) -> None:
+        if self.as_run is not None and not (self.wants_context and self.as_run.why):
+            raise ValueError(f"The {self.name} reader is a run: it wants the context and says why the kind needs it.")
 
     def complaints_in(self, verdict: Verdict) -> list[str] | None:
         """The complaints of a verdict: the listed ones, or the reader's single one; None when the reading did not finish, so it says nothing."""

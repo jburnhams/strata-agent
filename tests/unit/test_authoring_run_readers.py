@@ -1,0 +1,115 @@
+"""A reader that is a run (Keel `tools-and-agents.md` §4k clause 3): declared by template, recorded against the text it
+read, and replayed from the record."""
+
+import json
+from dataclasses import replace
+from pathlib import Path
+from typing import Any
+
+import pytest
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from strataagent import engine
+from strataagent.authoring import runner
+from strataagent.authoring.kind import Reader, RunReader, Verdict, as_child, register
+from strataagent.authoring.kinds.round_spec import ROUND_SPEC
+from strataagent.authoring.kinds.round_template import ROUND_REVIEW, ROUND_TEMPLATE
+from strataagent.models import AgentRun, RunEvent
+from strataagent.roundreview import harness
+from tests.unit.test_authoring import REVERT, Readers, _call, _complete, _run
+
+AS_RUN = RunReader("fake.review", 3, "nothing else can tell", 0.5, 1000)
+
+
+def test_the_round_review_is_declared_by_template_on_both_round_kinds() -> None:
+    assert (ROUND_REVIEW.template, ROUND_REVIEW.version) == (harness.TEMPLATE, harness.TEMPLATE_VERSION)
+    for kind in (ROUND_TEMPLATE, ROUND_SPEC):
+        (review,) = [r for r in kind.readers if r.name == "review"]
+        assert review.as_run == ROUND_REVIEW
+
+
+def test_a_run_reader_says_why_and_takes_the_run_that_asked() -> None:
+    with pytest.raises(ValueError, match="says why"):
+        Reader("judge", "judge", lambda *a: {}, lambda v: (True, []), as_run=AS_RUN)
+    assert as_child(None) == {}
+
+
+def test_a_run_readers_allowance_is_added_without_raising_the_authors_own_limits() -> None:
+    budgets = engine.RunBudgets(max_cost_usd=1.0, max_tokens_in=10)
+    got = runner.with_reader_allowance(ROUND_TEMPLATE, budgets)
+    (review,) = [r for r in ROUND_TEMPLATE.readers if r.name == "review"]
+    assert (got.max_cost_usd, got.max_tokens_in) == (1.0, 10)
+    assert got.reader_cost_usd == (review.max_calls + 1) * ROUND_REVIEW.max_cost_usd
+    assert got.reader_tokens_in == (review.max_calls + 1) * ROUND_REVIEW.max_tokens_in
+
+
+def test_a_run_readers_verdict_is_recorded_with_its_text_and_replayed_without_it(
+    db_session: Session, tmp_path: Path
+) -> None:
+    asked: list[dict[str, Any]] = []
+
+    def read(_b: Any, _a: Any, _m: str, _approved: Any, rc: Any) -> Verdict:
+        asked.append(as_child(rc))
+        child = engine.create_run(
+            rc.tool.session, engine.RunSpec(initial_user_message="r"), parent_run_id=asked[-1]["parent_run_id"]
+        )
+        return {"ok": True, "done": "yes", "reader_run": child.id}
+
+    def passes(v: Verdict) -> tuple[bool, list[str]]:
+        return bool(v["ok"]), []
+
+    kind = register(
+        replace(
+            REVERT,
+            name="fake_run_reader",
+            readers=(
+                Reader(
+                    "judge",
+                    "judge",
+                    read,
+                    passes,
+                    model_key="judge",
+                    done=lambda v: v.get("done") == "yes",
+                    wants_context=True,
+                    as_run=AS_RUN,
+                ),
+            ),
+        )
+    )
+    rd = Readers()
+    rd.fns = lambda: {"judge": read}
+    res, _ = _run(
+        db_session,
+        tmp_path,
+        kind,
+        [
+            [_call(1, "write", artifact={"text": "the cat sat"})],
+            [_call(2, "judge")],
+            [_complete(kind)],
+        ],
+        rd,
+    )
+    run = db_session.get_one(AgentRun, res.run.id)
+    (event,) = [
+        e
+        for e in db_session.scalars(select(RunEvent).where(RunEvent.run_id == run.id, RunEvent.kind == "tool_result"))
+        if json.loads(e.payload_json)["id"] == "a2"
+    ]
+    record = json.loads(event.payload_json)["record"]
+    assert asked[0]["parent_run_id"] == run.id
+    assert asked[0]["reader_of"] == record["candidate"]
+    assert asked[0]["max_cost_usd"] == AS_RUN.max_cost_usd
+    assert (record["template"], record["template_version"]) == ("fake.review", 3)
+    assert db_session.get_one(AgentRun, record["reader_run"]).parent_run_id == run.id
+
+    spec = engine.RunSpec.model_validate_json(run.spec_json)
+    assert runner.rebuild_session(run, spec, db_session).gate() == []
+    assert len(asked) == 1  # the stored verdict was applied, the reader not asked again
+
+    payload = json.loads(event.payload_json)
+    payload["record"]["candidate"] = "of another text"
+    event.payload_json = json.dumps(payload)
+    db_session.commit()
+    with pytest.raises(RuntimeError, match="of another text"):
+        runner.rebuild_session(run, spec, db_session)

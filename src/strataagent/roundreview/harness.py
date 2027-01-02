@@ -39,6 +39,7 @@ from strataagent.tools import (
 
 WORKLOAD = "round-review"
 TEMPLATE = "round-review.review"
+TEMPLATE_VERSION = 1  # raise it when the prompt, tools or gate change what a verdict means
 MAX_SOLVES = 24
 MAX_LISTENS = 24
 
@@ -771,6 +772,9 @@ def run_round_review(
     root: Path | None = None,
     audio: bool = False,
     extra_notes: Sequence[str] = (),
+    max_tokens_in: int = 4_000_000,
+    parent_run_id: int | None = None,
+    reader_of: str | None = None,
 ) -> RoundReviewResult:
     reviewer = model or settings.round_review_model()
     solver = solver_model or settings.round_review_solver_model()
@@ -804,16 +808,23 @@ def run_round_review(
     )
     spec = engine.RunSpec(
         template_name=TEMPLATE,
+        template_version=TEMPLATE_VERSION,
         system_prompt=system_prompt(audio, words=bool(kit.doc.get("words"))),
         model=reviewer,
         priority="high",
         initial_user_message=user,
         max_tokens=8_000,
-        budgets=engine.RunBudgets(max_turns=max_turns, max_cost_usd=max_cost_usd, max_tokens_in=4_000_000),
+        budgets=engine.RunBudgets(max_turns=max_turns, max_cost_usd=max_cost_usd, max_tokens_in=max_tokens_in),
         criteria=CRITERIA,
-        context={"workload": WORKLOAD, "kind": kitlib.kind_id(kit.kind), "solver_model": solver, "audio": audio},
+        context={
+            "workload": WORKLOAD,
+            "kind": kitlib.kind_id(kit.kind),
+            "solver_model": solver,
+            "audio": audio,
+            **({engine.READER_OF: reader_of} if reader_of else {}),
+        },
     )
-    run = engine.create_run(s, spec)
+    run = engine.create_run(s, spec, parent_run_id=parent_run_id)
     row = engine.drive_run(s, run.id, tools=tools, llm_client=client, artifact_root=root, max_steps=None)
     summary = store.get_run(s, row.id)
     if sess.done is None:

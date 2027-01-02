@@ -265,3 +265,30 @@ def test_a_run_over_its_time_gets_a_final_turn_to_write_up(db_session: Session):
 
     assert finished.status == "blocked"  # more time would not help, so the final turn's answer stands
     assert [e.kind for e in _events(db_session, run.id)].count("budget_stop") == 1
+
+
+def test_a_reader_is_paid_from_room_of_its_own_in_the_root_ledger_and_its_turns_are_not_the_roots(db_session: Session):
+    budgets = engine.RunBudgets(max_turns=2, max_cost_usd=1.0, reader_cost_usd=2.0)
+    root_spec = engine.RunSpec(initial_user_message="author", budgets=budgets)
+    root = engine.create_run(db_session, root_spec)
+    spec = engine.RunSpec(initial_user_message="r", context={engine.READER_OF: "digest"})
+    reader = engine.create_run(db_session, spec, parent_run_id=root.id)
+    root.turns, root.cost_usd = 1, 0.5
+    reader.turns, reader.cost_usd = 10, 2.0
+    db_session.commit()
+
+    # 2.5 in the tree and 11 turns: within 1 + 2, and the reader's turns are not the author's.
+    assert engine.ledger_reason(db_session, root, root_spec) is None
+    root.turns = 2
+    db_session.commit()
+    assert engine.ledger_reason(db_session, reader, spec) is None  # asked for on the author's last turn, it still runs
+    assert engine.ledger_reason(db_session, root, root_spec) == "max_turns (2) reached"
+
+    # The author's own spend is held to what it was before readers were charged to it.
+    root.turns, root.cost_usd = 1, 1.0
+    db_session.commit()
+    assert engine.ledger_reason(db_session, root, root_spec) == "max_cost_usd (1.0) reached"
+    root.cost_usd = 0.5
+    reader.cost_usd = 2.5
+    db_session.commit()
+    assert engine.ledger_reason(db_session, root, root_spec) == "max_cost_usd (3.0) reached"

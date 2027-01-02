@@ -115,6 +115,8 @@ def build_tool_group(sess: Session, ctx: ToolContext | None = None) -> ToolGroup
             model = sess.models.get(r.model_key, "") if r.model_key else ""
             approved = sess.approved if kind.mode == "keep_revert" else None
 
+            candidate = sess.current_hash()  # the text read: a keep-revert judgement changes the current one
+
             def read(previous: str = "", repeats: int = 0) -> Verdict:
                 return (
                     cast(Callable[..., Verdict], fn)(
@@ -127,6 +129,8 @@ def build_tool_group(sess: Session, ctx: ToolContext | None = None) -> ToolGroup
                             sess.client or clients.make_client(base_url=settings.models_url()),
                             previous,
                             repeats,
+                            candidate=candidate,
+                            as_run=r.as_run,
                         ),
                     )
                     if r.wants_context
@@ -203,6 +207,16 @@ def build_tool_group(sess: Session, ctx: ToolContext | None = None) -> ToolGroup
                     # Kept for a rebuild only: the model is told `passed`.
                     "verdict": verdict.get("verdict"),
                     "broken": failed,
+                    "candidate": candidate,
+                    **(
+                        {
+                            "reader_run": verdict.get("reader_run"),
+                            "template": r.as_run.template,
+                            "template_version": r.as_run.version,
+                        }
+                        if r.as_run
+                        else {}
+                    ),
                 },
                 text=json.dumps(
                     {

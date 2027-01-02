@@ -131,6 +131,10 @@ def rebuild_session(
             ok, done = (m.group(1) == "true", m.group(2) == "true") if m else (False, False)
             detail = _recorded_detail(str(res.get("text") or ""))
             record = cast(dict[str, Any], res.get("record") or {})  # runs started before it was kept have only the text
+            if record.get("candidate") not in (None, sess.current_hash()):
+                raise RuntimeError(
+                    f"Could not rebuild the {kind.name} run: {name}'s stored verdict is of another text."
+                )
             ok, done = bool(record.get("passed", ok)), bool(record.get("done", done))
             if record.get("verdict") is not None:
                 detail = {**detail, "verdict": record["verdict"]}
@@ -317,6 +321,18 @@ def draw_code_mode() -> str:
     return secrets.choice(settings.authoring_code_mode().split("|"))
 
 
+def with_reader_allowance(kind: Kind, budgets: engine.RunBudgets) -> engine.RunBudgets:
+    """The run's budgets plus room in its tree's ledger for every reading its run readers may make, so the author's own
+    limits are what they were and a reading is still charged to the run that asked for it."""
+    readers = [(r.max_calls + 1, r.as_run) for r in kind.readers if r.as_run]  # +1: the confirming read
+    return budgets.model_copy(
+        update={
+            "reader_cost_usd": sum(n * a.max_cost_usd for n, a in readers),
+            "reader_tokens_in": sum(n * a.max_tokens_in for n, a in readers),
+        }
+    )
+
+
 def _prepare_authoring(
     s: DbSession,
     kind: Kind,
@@ -384,9 +400,12 @@ def _prepare_authoring(
         initial_image_refs=images,
         inject_promoted_learnings=inject_promoted_learnings,
         max_tokens=16_000,
-        budgets=budgets
-        or engine.RunBudgets(
-            max_turns=max_turns, max_cost_usd=max_cost_usd, max_tokens_in=2_000_000, max_seconds=max_seconds
+        budgets=with_reader_allowance(
+            kind,
+            budgets
+            or engine.RunBudgets(
+                max_turns=max_turns, max_cost_usd=max_cost_usd, max_tokens_in=2_000_000, max_seconds=max_seconds
+            ),
         ),
         criteria=kind.criteria_of(sess.brief),
         context={
