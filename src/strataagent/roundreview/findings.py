@@ -7,6 +7,8 @@ from typing import Any, Literal, cast
 from pydantic import Field, ValidationError
 from strata_python.contracts import ApiModel
 
+from strataagent import streaks
+
 Severity = Literal["blocker", "major", "minor", "nit"]
 Category = Literal[
     "wrong_answer",  # the keyed answer is not right, or a wrong tile is right
@@ -158,6 +160,7 @@ def parse_year(raw: object) -> tuple[YearCheck | None, list[str]]:
     try:
         return YearCheck.model_validate(raw), []
     except ValidationError as e:
+        streaks.note_invalid(e, "year_check")
         return None, [f"year_check: {w}" for w in wrongs(e)]
 
 
@@ -245,6 +248,7 @@ def parse(raw: object) -> tuple[list[Finding], list[str]]:
         try:
             found.append(Finding.model_validate(item))
         except ValidationError as e:
+            streaks.note_invalid(e, "findings", "*")
             problems += [f"finding {n}: {w}" for w in wrongs(e)]
     return found, problems
 
@@ -302,6 +306,7 @@ def parse_level(raw: object) -> tuple[list[StepLevel], list[str]]:
         try:
             out.append(StepLevel.model_validate(item))
         except ValidationError as e:
+            streaks.note_invalid(e, "level_check", "*")
             problems += [f"level_check {n}: {w}" for w in wrongs(e)]
     return out, problems
 

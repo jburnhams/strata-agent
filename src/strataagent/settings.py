@@ -16,6 +16,7 @@
                       model strata-models puts first. Ids separated by `|` (`small|glm-5.3-opencode-go-api`) split the pull requests between models with equal chance, drawn once per PR (review/modelshare.py, review/choice.py). `review bench` (evals) does not use it: it runs on the `free` group only (docs/review.md).
   review_llm_timeout  seconds one model call may take in a review (default 1800).
   stranded_after_s    seconds a run may wait on a spent plan, or stay queued unstarted, before it is listed as stranded (default 3600).
+  cache_retention     how long each provider keeps a prompt cache, as `pattern=seconds` by model id (default claude-*=300).
   review_settle       seconds a pull request must stay unchanged before its head is reviewed (default 120).
   review_workers      how many heads `review poll` reviews at once (default 12, the 12 calls Ember allows at once; a review mostly waits for the model).
   review_passes       independent review passes pooled into one review: 1 (default), 2 or 3. Two raised recall about six points on ReviewBench
@@ -109,6 +110,7 @@ Report clusters (`strata-agent clusters`, reportclusters.py):
   cluster_title_model model that names a group (default `claude-haiku-5-5-api`; a group is named from a few of its members, in batches)."""
 
 import datetime
+import fnmatch
 import math
 import shlex
 import urllib.parse
@@ -366,6 +368,15 @@ def _whole(value: str) -> str:
     return str(int(value))
 
 
+def _retention(value: str) -> str:
+    """`pattern=seconds,...`: how long each provider keeps a prompt cache, by model id (`fnmatch` pattern)."""
+    for part in filter(None, (p.strip() for p in value.split(","))):
+        pattern, _, seconds = part.partition("=")
+        if not pattern or not seconds.isdigit():
+            raise ValueError(f"a cache retention is pattern=seconds, not {part!r}")
+    return value.strip()
+
+
 def _percent(value: str) -> str:
     text = _whole(value)
     if int(text) > 100:
@@ -490,6 +501,7 @@ SETTINGS = Settings(
         ),
         Setting("acp_reserve_percent", default="10", normalise=_percent),
         Setting("acp_explore_percent", default="2", normalise=_percent),
+        Setting("cache_retention", default="claude-*=300", normalise=_retention),
         Setting("acp_concurrency", default="", normalise=_acp_concurrency),
         Setting("acp_command", default="opencode", normalise=non_empty),
         Setting("acp_agy_command", default="agy", normalise=non_empty),
@@ -539,6 +551,15 @@ def acp_reserve_percent() -> float:
 
 def acp_explore_share() -> float:
     return float(SETTINGS.get("acp_explore_percent")) / 100
+
+
+def cache_retention_seconds(model: str) -> float | None:
+    """The provider's prompt-cache window for `model`, or None where none is published or configured."""
+    for part in filter(None, (p.strip() for p in SETTINGS.get("cache_retention").split(","))):
+        pattern, _, seconds = part.partition("=")
+        if fnmatch.fnmatch(model, pattern):
+            return float(seconds)
+    return None
 
 
 def acp_claude_command() -> str:

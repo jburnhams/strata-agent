@@ -17,6 +17,7 @@ from typing import Any, Literal, cast
 from pydantic import Field, ValidationError
 from strata_python.contracts import ApiModel
 
+from strataagent import streaks
 from strataagent.roundreview import kit as kitlib
 from strataagent.roundreview import pictures
 from strataagent.roundreview.findings import Finding, wrongs
@@ -152,6 +153,7 @@ def look(kit: kitlib.Kit, r: Mapping[str, Any], look_fn: LookFn, model: str) -> 
     try:
         said = Look.model_validate(got)
     except ValidationError as e:
+        streaks.note_invalid(e)
         raise ValueError("; ".join(wrongs(e))) from e
     return said.model_copy(update={"doubts": said.doubts[:MAX_DOUBTS]})
 
@@ -188,6 +190,7 @@ def parse(raw: object) -> tuple[list[Settled], list[str]]:
         try:
             out.append(Settled.model_validate(item))
         except ValidationError as e:
+            streaks.note_invalid(e, "look_check", "*")
             problems += [f"look_check {n}: {w}" for w in wrongs(e)]
     return out, problems
 

@@ -2,6 +2,28 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2027-01-02: engine guards as the design has them
+
+Asked: plan item 1.10.
+
+- `src/strataagent/streaks.py`: **new**. Tool error streaks count model responses, not calls, and continue only on the same failure
+  (agent-design `spec/keel/run-spec.md` §3): a validator's `(error type, path)` pairs, or the error code with a digest of the arguments.
+- `src/strataagent/engine.py`: streaks use it and end on a person's answer; a final turn that calls no ending tool now ends
+  `budget_exhausted`, not `failed`; a request still too long after the final turn's steer is an `infra_failure`; the steer asks for
+  `budget_exhausted`; `context_overflow` records the bytes moved; cache state is kept for each model; the run digest has
+  `cache_collapse_reasons` and `cache_read_ratio`.
+- `src/strataagent/llm.py`: a cache collapse is `unexpected`, `unknown`, `ttl_expired` or `compacted`, only the first two are events,
+  and a prefix that stays cold reports once.
+- `src/strataagent/settings.py`: **new** `cache_retention` (default `claude-*=300`), each provider's cache window by model.
+- `src/strataagent/builtins.py`: a sub-agent's report arrives in a nonce-tagged `<subagent_report>` block with a `trust` value.
+- `src/strataagent/tools.py`, `src/strataagent/review/findings.py`, `src/strataagent/review/followup.py`,
+  `src/strataagent/roundreview/findings.py`, `src/strataagent/roundreview/looking.py`, `src/strataagent/roundreview/pictures.py`:
+  validation refusals say which fields, for the streaks.
+- `web/openapi.json`, `web/src/api.generated.ts`, `web/src/mocks/fixtures.ts`, `web/tests/integration/SettingsScreen.test.tsx`:
+  the digest's new fields and the new setting.
+- `tests/unit/`: a test for each clause.
+- `docs/engine-guards.md`: **new**.
+
 ## 2027-01-02: four small gaps closed
 
 Asked: plan item 1.9.

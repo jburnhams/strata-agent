@@ -9,9 +9,11 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Literal, cast
 
+from pydantic import ValidationError
 from sqlalchemy.orm import Session
 from strata_python.contracts import ApiModel
 
+from strataagent import streaks
 from strataagent.artifacts import ArtifactRef, format_stub, preview_text, store_text
 from strataagent.continuations import MAX_PATHS, SpinoffPolicy, normalise_spinoffs
 
@@ -100,6 +102,8 @@ class ToolResult:
     normalisations: int = 0
     # What a rebuild of the run needs from this call, kept whole in the ledger event (its `text` is clipped there). Never sent to the model.
     record: dict[str, Any] | None = None
+    # The fields a validator refused, as `streaks.note_invalid` recorded them; empty for any other failure.
+    invalid: list[str] = field(default_factory=_empty_strs)
     # Optional per-call override for read-only classification (e.g. deferred MCP CallMcpTool forwarding readOnlyHint).
     read_only: bool | None = None
 
@@ -475,8 +479,14 @@ class ToolGroup:
                     normalisations=norm_count,
                 )
 
+        invalid: set[str] = set()
         try:
-            result = spec.handler(ctx, args)
+            with streaks.collecting() as invalid:
+                try:
+                    result = spec.handler(ctx, args)
+                except ValidationError as e:
+                    streaks.note_invalid(e)
+                    raise
         except Exception as e:
             if ctx.pending_mcp is not None:
                 if isinstance(e, OSError):
@@ -487,9 +497,13 @@ class ToolGroup:
                         pending_mcp=ctx.pending_mcp.model_copy(update={"poll_at": time.time() + RESULT_RETRY_DELAY_S}),
                     )
                 return unknown_mcp_outcome()
-            return ToolResult(text=f"Error executing '{name}': {e}", is_error=True, normalisations=norm_count)
+            return ToolResult(
+                text=f"Error executing '{name}': {e}", is_error=True, normalisations=norm_count, invalid=sorted(invalid)
+            )
 
         result.normalisations += norm_count
+        if result.is_error:
+            result.invalid = sorted(invalid)
         if len(result.text) > self.max_result_chars and result.ending_status is None and not spec.no_spill:
             total_lines = len(result.text.splitlines())
             ref = store_text(

@@ -768,7 +768,7 @@ def test_harness_spawn_subagent_read_only_delegation(db_session: Session, tmp_pa
         for ev in parent_events
         if ev.kind == "tool_result" and json.loads(ev.payload_json).get("id") == "p1"
     )
-    spawn_payload = json.loads(spawn_res["text"])
+    spawn_payload = json.loads(spawn_res["text"].split("\n")[1])
     assert spawn_payload["status"] == "done"
     child_events = list(
         db_session.scalars(

@@ -29,7 +29,7 @@ from sqlalchemy.orm import Session
 from strata_python.contracts import ApiModel
 from strata_python.github import IssueComment, PullRequest
 
-from strataagent import engine, thinking
+from strataagent import engine, streaks, thinking
 from strataagent.models import AgentRun, PipelineRun, PrReview, PrReviewThread, RunEvent
 from strataagent.pipelines import StageStart
 from strataagent.repotools import clip
@@ -528,6 +528,7 @@ def parse_thread_updates(raw: object) -> tuple[list[ThreadUpdate], list[str]]:
         try:
             updates.append(ThreadUpdate.model_validate(_thread_entry(item)))
         except ValidationError as e:
+            streaks.note_invalid(e, "thread_updates", "*")
             # Every fault at once: one per refusal costs a turn for each.
             faults = "; ".join(f"{'.'.join(str(p) for p in f['loc'])}: {f['msg']}" for f in e.errors())
             problems.append(f"thread_update {n}: {faults}")

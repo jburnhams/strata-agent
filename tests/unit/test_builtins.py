@@ -846,6 +846,14 @@ def test_promoted_learning_injection_and_digest_calibration(db_session: Session)
     assert d2.high_friction is True
 
 
+def _report(text: str) -> dict[str, Any]:
+    head, body, tail = text.split("\n")
+    nonce = head.split('nonce="')[1].split('"')[0]
+    assert head.startswith("<subagent_report ")
+    assert tail == f'</subagent_report nonce="{nonce}">'
+    return {**json.loads(body), "trust": head.split('trust="')[1].split('"')[0]}
+
+
 def test_spawn_subagent_isolated_fork_and_depth_guard(db_session: Session):
     child_llm = _RecordingLlm(
         [
@@ -883,7 +891,8 @@ def test_spawn_subagent_isolated_fork_and_depth_guard(db_session: Session):
     # Isolated child runs synchronously (even though parent has priority="normal") and caps default turns to parent's 2.
     r1 = group.execute(ctx, "SpawnSubagent", {"task": "check region r_001", "mode": "isolated"})
     assert not r1.is_error
-    p1 = json.loads(r1.text)
+    p1 = _report(r1.text)
+    assert p1["trust"] == "generated"  # isolated, and it called nothing but its ending
     assert p1["mode"] == "isolated"
     assert p1["status"] == "done"
     assert p1["outcome"]["summary"] == "Isolated ok."
@@ -895,7 +904,8 @@ def test_spawn_subagent_isolated_fork_and_depth_guard(db_session: Session):
     # Forked child inherits parent's conversation prefix.
     r2 = group.execute(ctx, "SpawnSubagent", {"task": "verify corners", "mode": "fork"})
     assert not r2.is_error
-    p2 = json.loads(r2.text)
+    p2 = _report(r2.text)
+    assert p2["trust"] == "untrusted"  # a fork read whatever its parent had
     assert p2["mode"] == "fork"
     assert p2["status"] == "done"
 
