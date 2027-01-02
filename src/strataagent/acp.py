@@ -31,7 +31,7 @@ from pathlib import Path
 from typing import Any, Literal, cast
 
 from strataagent import acp_gate, llm
-from strataagent.acp_agents import HOLD_S, OPENCODE_PREFIXES, SERVER, Agent, Usage, UsageReader, agent_for, is_agent_id
+from strataagent.acp_agents import HOLD_S, SERVER, Agent, Usage, UsageReader, agent_for, is_agent_id
 from strataagent.acp_gate import Gate, Places
 from strataagent.acp_groups import Limits, Member, usage_root
 from strataagent.armodds import Arm, agent_efforts
@@ -586,25 +586,21 @@ class AcpClient:
         return [chosen, *(m for m in order if m != chosen)]
 
     def _draw_tier(self, members: list[Member], req: llm.LlmRequest) -> list[Member]:
-        """OpenCode's members first, as listed: its plan has an allowance of its own. Then the other agents in a random order, one with
-        more of its plan left the likelier to come sooner. A plan that does not say what it
+        """The members in a random order, one with more of its plan left the likelier to come sooner. A plan that does not say what it
         has left is weighted as the average of those that do."""
-        first = [m for m in members if m.model.startswith(OPENCODE_PREFIXES)]
-        agents = [m for m in members if m not in first]
-        left = {m.model: self.limits.left(m.model) for m in agents}
+        left = {m.model: self.limits.left(m.model) for m in members}
         known = [v for v in left.values() if v is not None]
         unknown = sum(known) / len(known) if known else 100.0
         weight = {m: max(unknown if v is None else v, 0.01) for m, v in left.items()}
         for (
             m
-        ) in agents:  # and by what it has found in reviews, whoever asks: the mean over the efforts it may be set to
+        ) in members:  # and by what it has found in reviews, whoever asks: the mean over the efforts it may be set to
             efforts = self._efforts(m, req)
             weight[m.model] *= sum(efforts.values()) / len(efforts)
-        drawn = sorted(agents, key=lambda m: self.random() ** (1.0 / weight[m.model]), reverse=True)
-        return first + drawn
+        return sorted(members, key=lambda m: self.random() ** (1.0 / weight[m.model]), reverse=True)
 
     def _group(self, name: str, req: llm.LlmRequest) -> llm.LlmResponse:
-        """The group's agents, OpenCode's first and the rest in a weighted random order. A run stays on the one that served it until that
+        """The group's agents in a weighted random order. A run stays on the one that served it until that
         one fails; the reserve keeps new runs off a low plan but does not move a run already on it. When none can take it for want of
         allowance, wait and go round again."""
         key = (name, req.run_id if req.run_id is not None else -1)
