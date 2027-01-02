@@ -11,7 +11,7 @@ stories, diagrams. Embeddings and other non-chat calls stay on strata-models.
 | `llm_backend` | `strata-models` or `acp` | `strata-models` |
 | `review_llm_backend` | the same, for `strata-agent review` alone (poll, run, @mentions, follow-ups); empty follows `llm_backend` | empty |
 | `acp_models` | `requested=agent-model` pairs; `*` is every other id; the value `strata-models` keeps an id there | `*=agy/gemini-helium` |
-| `acp_google_plan` | the Google AI plan behind agy and OpenCode, by its mypriors name | `Google AI Pro` |
+| `acp_google_plan` | the Google AI plan behind agy, by its mypriors name | `Google AI Pro` |
 | `acp_list_prices` | `agent-model=price-name` pairs for list cost (below); a model not named is priced under its own name | Claude and Gemini 4 names |
 | `acp_command` | OpenCode's executable | `opencode` |
 | `acp_agy_command` | Antigravity's executable | `agy` |
