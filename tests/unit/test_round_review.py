@@ -859,6 +859,11 @@ def test_answers_written_another_way_are_read() -> None:
     placed["blind"]["pieces"][1]["picture"] = "noto:pear"
     assert kitlib.judge(placed, {"a": ["noto:one"]})[0]  # the round as shown names each piece by its picture too
     assert not kitlib.judge(placed, {"a": ["noto:pear"]})[0]
+    assert kitlib.judge(placed, {"a": [" ONE "]})[0]
+    assert kitlib.judge(
+        {**placed, "blind": {"pieces": [{"id": "p1", "word": "1", "picture": "noto:one"}]}}, {"a": [" One"]}
+    )[0]
+
     spelt = {
         "blind": {"pieces": [{"id": "l1", "word": "l"}, {"id": "l2", "word": "l"}, {"id": "x0", "word": "z"},
                              {"id": "t0", "word": "x0"}]},
@@ -877,6 +882,24 @@ def test_answers_written_another_way_are_read() -> None:
     assert shapes.fit(canvas, canvas, {})["events"][0]["points"] == [[200, 300]]
     exact = {"kind": "canvas", "events": [{"at": ["200.5", "300"]}]}
     assert shapes.fit(exact, exact, {})["events"][0]["at"] == [200.5, 300]
+
+
+def test_a_piece_named_by_its_picture_gives_way_to_an_id_and_to_a_word() -> None:
+    def board(*pieces: dict[str, str]) -> dict[str, Any]:
+        return {
+            "blind": {"pieces": list(pieces)},
+            "key": {"kind": "place", "places": [{"id": "a", "holds": 1, "takes": ["p1", "p2"]},
+                                                {"id": "b", "holds": 1, "takes": ["p1"]}]},
+        }  # fmt: skip
+
+    crossed = board({"id": "p1", "word": "other", "picture": "cat"}, {"id": "p2", "word": "cat", "picture": "dog"})
+    assert kitlib.judge(crossed, {"a": ["cat"], "b": ["other"]})[0]  # the word cat, before the picture of one
+    same = board({"id": "p1", "word": "x", "picture": "noto:cat"}, {"id": "p2", "word": "y", "picture": "noto:cat"})
+    assert kitlib.judge(same, {"a": ["noto:cat"], "b": ["p1"]})[0]  # p1 is kept for where it was named
+    an_id = board({"id": "p1", "word": "x", "picture": "z9"}, {"id": "z9", "word": "y", "picture": "noto:dog"})
+    assert not kitlib.judge(an_id, {"a": ["z9"], "b": ["p1"]})[0]  # the piece z9, not the picture
+    heard = board(*({"id": i, "word": w, "picture": "noto:speaker-high-volume"} for i, w in (("p1", "x"), ("p2", "y"))))
+    assert not kitlib.judge(heard, {"a": ["noto:speaker-high-volume"], "b": ["p1"]})[0]  # it names no piece
 
 
 def test_two_refused_shapes_unlock_the_key_and_say_nothing_of_it(
