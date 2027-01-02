@@ -6864,6 +6864,21 @@
       "title": "Brief",
       "type": "object"
      },
+     "code_mode": {
+      "anyOf": [
+       {
+        "enum": [
+         "off",
+         "python"
+        ],
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Code Mode"
+     },
      "draft": {
       "default": true,
       "title": "Draft",
@@ -6882,11 +6897,6 @@
       "title": "Experiment"
      },
      "kind": {
-      "enum": [
-       "round_template",
-       "round_spec",
-       "asset_model"
-      ],
       "title": "Kind",
       "type": "string"
      },
@@ -8205,6 +8215,35 @@
  },
  "openapi": "3.1.0",
  "paths": {
+  "/api/artifacts": {
+   "post": {
+    "description": "Upload a file for a brief to name (a picture; the type is read from the bytes).",
+    "operationId": "post_artifact_api_artifacts_post",
+    "requestBody": {
+     "content": {
+      "image/*": {
+       "schema": {
+        "format": "binary"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ArtifactRef"
+        }
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "summary": "Post Artifact"
+   }
+  },
   "/api/artifacts/{sha256}": {
    "get": {
     "operationId": "get_artifact_api_artifacts__sha256__get",

@@ -1724,6 +1724,7 @@ ROUND_TEMPLATE = register(
         prepare_session=prepare_session,
         prepare_brief=prepare_brief,
         record_result=record_result,
+        drafts=True,
         readers=(
             Reader(
                 "review",

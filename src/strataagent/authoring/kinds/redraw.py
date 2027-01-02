@@ -2,14 +2,11 @@
 
 The same task as `strataagent.redraw` in its plainest profile (shapes added, edited and removed by the author, the picture
 seen after each change, the task's own pairwise judge asked in both orders) as a kind of the authoring engine in keep-revert
-mode. The brief is `{"image": path, "brief": text, "criteria": [...], "background": "#fff"}`; the picture is read from the
-path when a run starts and again by the judge (the path, not the picture, is what the run records, so a private still stays
-out of the repository). The artifact is `{"shapes": [...]}` (the shapes of `strata_python.svg.Drawing`, bottom to top, sized
+mode. The brief is `{"image": "artifact://<sha256>", "brief": text, "criteria": [...], "background": "#fff"}`; the picture is
+read from the upload's place in the artifact store (`_files`, located at each start and rebuild) for the author and the
+judge, and the run records the reference, never the picture, so a private still stays out of the repository. The artifact is `{"shapes": [...]}` (the shapes of `strata_python.svg.Drawing`, bottom to top, sized
 as the picture); a patch is `{"add": [...], "edit": [{"id", ...changes}], "remove": [ids]}`.
-
-Not carried over, so a result here is the author's own drawing: the pixel tools (`trace_parts`, `trace_pattern`,
-`check_positions`, colour sampling, `compare`) and the retrospective. They are what made the redraw task cheap in turns, and they
-are the next thing to port if this kind is to replace it."""
+The pixel tools of the old redraw task are the kind's own tools (`redraw/pixeltools.py`)."""
 
 import io
 import json
@@ -23,6 +20,7 @@ from strata_python.svg import Drawing, Shape, render
 from strata_python.svg import guard as svg_guard
 
 from strataagent import artifacts, settings
+from strataagent.authoring import inputs
 from strataagent.authoring.kind import Kind, Reader, ReaderContext, Verdict, no_hiding, register
 from strataagent.authoring.kinds.diagram_svg import judge_done, judge_passes
 from strataagent.authoring.session import Session
@@ -60,11 +58,15 @@ How to work. Turns are limited, so do several things in one turn and use the lis
 
 
 def _image(brief: Mapping[str, Any]) -> bytes:
-    return Path(str(brief["image"])).expanduser().read_bytes()
+    # `_files` is where the uploaded artifact is stored. A path in `image` is a brief stored before uploads, or one
+    # built in process; the service refuses it.
+    files = cast(dict[str, str], brief.get("_files") or {})
+    return Path(files.get("image") or str(brief["image"])).expanduser().read_bytes()
 
 
 def reference(brief: Mapping[str, Any]) -> tuple[bytes, str]:
-    return _image(brief), "image/png"
+    data = _image(brief)
+    return data, inputs.image_type(data)
 
 
 def _size(brief: Mapping[str, Any]) -> tuple[int, int]:
@@ -263,6 +265,7 @@ def default_models() -> dict[str, str]:
 
 REDRAW = register(
     Kind(
+        file_fields=("image",),
         name="redraw",
         system_prompt=SYSTEM_PROMPT
         + no_hiding(

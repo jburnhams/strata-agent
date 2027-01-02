@@ -3,6 +3,26 @@
 // regenerate with `strata-api-types <schema> -o <this file>`; CI runs it with --check.
 
 export interface paths {
+    "/api/artifacts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Post Artifact
+         * @description Upload a file for a brief to name (a picture; the type is read from the bytes).
+         */
+        post: operations["post_artifact_api_artifacts_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/artifacts/{sha256}": {
         parameters: {
             query?: never;
@@ -3549,6 +3569,8 @@ export interface components {
             brief: {
                 [key: string]: unknown;
             };
+            /** Code Mode */
+            code_mode?: ("off" | "python") | null;
             /**
              * Draft
              * @default true
@@ -3556,11 +3578,8 @@ export interface components {
             draft: boolean;
             /** Experiment */
             experiment?: string | null;
-            /**
-             * Kind
-             * @enum {string}
-             */
-            kind: "round_template" | "round_spec" | "asset_model";
+            /** Kind */
+            kind: string;
             /**
              * Max Cost Usd
              * @default 1
@@ -4117,6 +4136,30 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    post_artifact_api_artifacts_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "image/*": unknown;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactRef"];
+                };
+            };
+        };
+    };
     get_artifact_api_artifacts__sha256__get: {
         parameters: {
             query?: never;

@@ -1375,3 +1375,15 @@ def test_a_field_of_the_wrong_shape_is_the_same_failure_however_the_rest_is_word
     with streaks.collecting() as found:
         findings.parse_findings("none")
     assert found == {"invalid:shape:findings"}
+
+
+def test_a_persons_answer_ends_every_error_streak(db_session: Session) -> None:
+    run = engine.create_run(
+        db_session, engine.RunSpec(model="claude-haiku", priority="high", initial_user_message="go")
+    )
+    state = json.loads(run.state_json)
+    state["error_streaks"] = {"Read": {"signature": "x", "count": 2}}
+    run.state_json, run.status = json.dumps(state), "waiting_human"
+    engine.resume_from_human(db_session, run, "try the other file", gate_id=1)
+    assert "error_streaks" not in json.loads(run.state_json)
+    assert run.status == "queued"

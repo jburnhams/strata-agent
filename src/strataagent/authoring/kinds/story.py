@@ -167,6 +167,7 @@ STORY = register(
         code_checks=code_checks,
         prepare_session=overlay_submit.prepare_session,
         record_result=record_result,
+        drafts=True,
         readers=(
             Reader(
                 "judge",
