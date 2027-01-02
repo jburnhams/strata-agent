@@ -241,3 +241,4 @@ def test_a_queued_vectorisation_is_shown_its_source(client: Any, name: str) -> N
         assert f"artifact://{sha}" in spec.initial_user_message
         rebuilt = runner.rebuild_session(run, spec, s)
         assert (rebuilt.artifact is not None) is (name == "vectorise_scene")
+        assert rebuilt.passed == rebuilt.artifact  # an unchanged starter that passes the gate is already the result

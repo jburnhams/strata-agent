@@ -74,6 +74,7 @@ def _vector(sess: AuthoringSession, ctx: ToolContext) -> v.VectorSession:
     # A scene run starts from the Arm B scene, at the start and again on every rebuild.
     if sess.kind.name == "vectorise_scene" and sess.artifact is None:
         sess.set_artifact(_artifact(vs, direct=False), {"name": "arm_b"}, produced_by="starter")
+        sess.record_if_passed()  # as any starter: finishing on it unchanged leaves a passing result
     return vs
 
 
@@ -262,6 +263,7 @@ def run_agent_arm_on_authoring(
         user = f"Vectorise item '{item.name}' ({item.width}x{item.height}, policy={policy}). Source image ref: artifact://{vs.source_sha256}."
     else:
         sess.set_artifact(_artifact(vs, direct=False), {"name": "arm_b"}, produced_by="starter")
+        sess.record_if_passed()  # as any starter: finishing on it unchanged leaves a passing result
         user = (
             f"Inspect and refine the Arm B scene for '{item.name}' ({item.width}x{item.height}, policy={policy}). "
             f"Source image ref: artifact://{vs.source_sha256}. "
