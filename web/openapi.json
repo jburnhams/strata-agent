@@ -44,6 +44,7 @@
      "priority": {
       "default": "high",
       "enum": [
+       "urgent",
        "high",
        "normal",
        "low"
@@ -4904,6 +4905,7 @@
       "anyOf": [
        {
         "enum": [
+         "urgent",
          "high",
          "normal",
          "low"
@@ -6271,6 +6273,10 @@
       "title": "Acp Concurrency",
       "type": "string"
      },
+     "acp_explore_percent": {
+      "title": "Acp Explore Percent",
+      "type": "string"
+     },
      "acp_groups": {
       "title": "Acp Groups",
       "type": "string"
@@ -6325,6 +6331,7 @@
      },
      "default_priority": {
       "enum": [
+       "urgent",
        "high",
        "normal",
        "low"
@@ -6687,6 +6694,7 @@
      "acp_groups",
      "acp_list_prices",
      "acp_reserve_percent",
+     "acp_explore_percent",
      "acp_concurrency",
      "acp_command",
      "acp_agy_command",
@@ -6843,6 +6851,7 @@
      "priority": {
       "default": "normal",
       "enum": [
+       "urgent",
        "high",
        "normal",
        "low"
@@ -7013,6 +7022,7 @@
       "anyOf": [
        {
         "enum": [
+         "urgent",
          "high",
          "normal",
          "low"
@@ -7119,6 +7129,7 @@
      "priority": {
       "default": "normal",
       "enum": [
+       "urgent",
        "high",
        "normal",
        "low"

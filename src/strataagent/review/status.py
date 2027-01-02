@@ -91,6 +91,7 @@ class ReviewStatus:
         datetime.UTC
     )  # the time printed on each update
     calls: int = 0
+    annotations_sent: int = field(default=0, init=False)  # how many a check run was written with
     details_base: str = ""  # this app's address as a reader reaches it (settings.review_details_url): '' for no links
     _last_edit: float = field(default=0.0, init=False)
 
@@ -183,6 +184,7 @@ class ReviewStatus:
                     conclusion=conclusion,
                     details_url=details_url,
                 )
+            self.annotations_sent += len(output.get("annotations", []))
         except Exception as e:
             if "Resource not accessible by integration" in str(
                 e

@@ -3,11 +3,12 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 from strata_python.http_server import ScriptedServer
 
 from strataagent import llm
-from strataagent.models import PrReview
+from strataagent.models import AgentRun, PrReview, RunEvent
 from strataagent.review import dispatcher, pipeline, runbox
 from strataagent.review.config import CheckSpec, RepoConfig, ReviewConfig
 from tests.unit.test_engine import FakeLlm
@@ -423,12 +424,22 @@ def test_annotation_text_passes_the_same_outbound_check_as_the_review(
         "title": "Ping @outsider here",
         "body": FINDING["body"] + " Closes #99 and @outsider should look.",
     }
+    rt.gh.checks_off = False
+    http_server.route("GET", f"/repos/{REPO}/commits/{remote.head}/check-runs", {"check_runs": []})
+    http_server.route("POST", f"/repos/{REPO}/check-runs", {"id": 3})
+    http_server.route("PATCH", f"/repos/{REPO}/check-runs/3", {"id": 3})
     row = dispatcher.review_pr(db_session, rt, REPO, 7, llm_client=FakeLlm(read_then_complete([finding])))
     assert row is not None
     [note] = dispatcher._result(db_session, row)["annotations"]  # pyright: ignore[reportPrivateUsage]
     assert "@outsider" not in note["title"]  # the mention is broken, as in the review comment
     assert "@outsider" not in note["message"]
     assert "Closes #99" not in note["message"]  # and the closing keyword
+    # Each delivery that was rewritten is recorded by rule and count, never by the text.
+    events = rewrites(db_session)
+    assert events["review"]["closing_keyword"] == 1
+    assert events["review"]["disclosure"] == 1
+    assert events["check_run"] == {"mention": 2, "closing_keyword": 1}
+    assert "outsider" not in json.dumps(events)
 
 
 def test_the_details_link_is_the_review_agents_run_page_in_the_check_and_the_comment(
@@ -499,3 +510,36 @@ def test_report_problem_is_offered_with_its_note_to_a_review_its_share_draws(
     assert "ReportProblem" in names
     assert names[-1] == "Complete"
     assert "ReportProblem files a problem" in fake.requests[0].system
+
+
+def rewrites(db_session: Session) -> dict[str, dict[str, int]]:
+    """The `outbound_rewrite` events written, by delivery."""
+    rows = db_session.scalars(select(RunEvent).where(RunEvent.kind == "outbound_rewrite").order_by(RunEvent.id))
+    return {p["delivery"]: p["rules"] for p in (json.loads(r.payload_json) for r in rows)}
+
+
+def test_a_carried_on_conversation_with_nothing_pushed_keeps_what_it_could_have_been_shown() -> None:
+    before = {"TestsNote": True, "CiNote": False}
+    data = {"followup": {"resume_run_id": 1, "resume_applies": before}}
+    assert pipeline.applies(data, "<scope>\nNo new commits.\n</scope>") == before
+    unsaid = {"followup": {"resume_run_id": 1, "resume_applies": None}}  # an earlier run that recorded nothing
+    assert pipeline.applies(unsaid, "<scope>\nNo new commits.\n</scope>") is None
+    opening = "<changed_files>\nM .github/workflows/ci.yml (+1 -0)\n</changed_files>"
+    assert pipeline.applies(data, opening) == {"TestsNote": False, "CiNote": True}
+
+
+def test_a_run_records_what_it_could_be_shown_and_a_review_with_no_run_uses_an_earlier_one(
+    http_server: ScriptedServer, remote: Remote, tmp_path: Path, db_session: Session
+) -> None:
+    script_pr(http_server, remote)
+    rt = runtime(http_server, remote, tmp_path, post_reviews=False)
+    row = dispatcher.review_pr(db_session, rt, REPO, 7, llm_client=FakeLlm(read_then_complete([FINDING])))
+    assert row is not None
+    run = db_session.scalars(select(AgentRun).where(AgentRun.pipeline_run_id == row.pipeline_run_id)).one()
+    assert json.loads(run.spec_json)["context"]["tool_applies"] == {
+        "TestsNote": True,
+        "CiNote": False,
+    }  # the PR adds a test
+    assert pipeline.rewrite_run(db_session, REPO, 7, row.pipeline_run_id) == run.id
+    assert pipeline.rewrite_run(db_session, REPO, 7, None) == run.id  # a pass-through: no run of its own
+    assert pipeline.rewrite_run(db_session, REPO, 8, None) is None

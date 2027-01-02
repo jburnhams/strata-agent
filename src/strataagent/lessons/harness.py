@@ -650,8 +650,8 @@ def run_lesson(
     root: Path | None = None,
 ) -> tuple[LessonResult, dict[str, Any] | None]:
     """Run a lesson to the end and return the result and the last lesson that passed the gate (None if none did)."""
-    if priority != "high":
-        raise ValueError("A lesson run is synchronous, so its priority must be 'high'.")
+    if priority not in llm.ANSWERED_NOW:
+        raise ValueError("A lesson run is synchronous, so its priority must be 'high' or 'urgent'.")
     author = model or settings.lesson_model()
     j_model = judge_model or settings.lesson_judge_model()
     s_model = sanity_model or settings.lesson_sanity_model()

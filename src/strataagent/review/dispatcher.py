@@ -35,6 +35,7 @@ from strataagent.review.pipeline import (
     ReviewRuntime,
     build_pipeline,
     remove_tree,
+    rewrite_run,
     size_reason,
     workdir_for,
 )
@@ -705,6 +706,8 @@ def _run_review(
                     detail_passes=_passes(s, row),
                     retry_pending=_retry_promised(s, row),
                 )
+                if status.annotations_sent:
+                    _record_annotation_rewrites(s, row, status.annotations_sent)
                 if noted:
                     try:
                         row.noted_at = _now()
@@ -716,6 +719,18 @@ def _run_review(
                     s, rt, row
                 )  # last: the PR's comment is final and the checkout is gone before any extra call is made
     return row
+
+
+def _record_annotation_rewrites(s: Session, row: PrReview, sent: int) -> None:
+    """The `check_run` rewrites, for the annotations that were written. Best effort, as the check run itself is."""
+    try:
+        per = cast(list[list[str]], _result(s, row).get("annotation_rewrites") or [])[:sent]
+        run_id = rewrite_run(s, row.repo, row.number, row.pipeline_run_id)
+        engine.record_outbound_rewrite(s, run_id, "check_run", [kind for kinds in per for kind in kinds])
+        s.commit()
+    except Exception:
+        s.rollback()
+        log.warning("could not record the check run's rewrites of review %s", row.id, exc_info=True)
 
 
 def _log_review_data(s: Session, rt: ReviewRuntime, row: PrReview) -> None:

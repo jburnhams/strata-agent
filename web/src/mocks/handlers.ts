@@ -424,8 +424,8 @@ export const handlers = [
   http.get(at(paths.settings), () => HttpResponse.json(mock.settings)),
   http.put(at(paths.settings), async ({ request }) => {
     const body = (await request.json()) as Partial<Settings>
-    if (body.default_priority !== undefined && !['high', 'normal', 'low'].includes(body.default_priority)) {
-      return refused('default_priority: must be one of high, normal, low')
+    if (body.default_priority !== undefined && !['urgent', 'high', 'normal', 'low'].includes(body.default_priority)) {
+      return refused('default_priority: must be one of urgent, high, normal, low')
     }
     mock.settings = { ...mock.settings, ...body }
     return HttpResponse.json(mock.settings)

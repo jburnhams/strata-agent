@@ -529,3 +529,14 @@ def test_a_run_over_acp_stops_at_its_token_limit_and_shows_a_list_cost(
     assert view.cost_usd == 0
     assert (view.list_cost_usd > 0) is priced
     assert view.unpriced_requests == (0 if priced else 3)
+
+
+def test_the_exploration_share_reaches_the_client_the_app_makes(monkeypatch: pytest.MonkeyPatch) -> None:
+    def share() -> float:
+        client = clients.make_client()
+        assert isinstance(client, acp.AcpClient)
+        return client.explore
+
+    assert share() == 0.02
+    monkeypatch.setenv("STRATA_AGENT_ACP_EXPLORE_PERCENT", "0")
+    assert share() == 0.0

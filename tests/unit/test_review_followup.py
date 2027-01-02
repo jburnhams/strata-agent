@@ -585,14 +585,18 @@ def test_classify_envelope_and_execute_thread_updates_edge_cases(
         REPO,
         7,
         [
-            followup.ThreadUpdate(thread_id="T1", action="resolve_conceded", reply="Acknowledged, closing."),
-            followup.ThreadUpdate(thread_id="T2", action="resolve_fixed", reply="Fixed."),
+            followup.ThreadUpdate(thread_id="T1", action="resolve_conceded", reply="Acknowledged @outsider, closing."),
+            followup.ThreadUpdate(thread_id="T2", action="resolve_fixed", reply="Fixed, @other."),
         ],
         cands_map,
         post_reviews=True,
     )
     assert live.resolved == 1
     assert any("error" in d for d in live.details)
+    # Only what reached GitHub counts as delivered: the reply that was refused was rewritten but never sent.
+    assert [r.kind for r in live.rewrites] == ["mention", "mention"]
+    assert [r.kind for r in live.delivered] == ["mention"]
+    assert dry.delivered == []
     row = db_session.scalar(select(PrReviewThread).where(PrReviewThread.thread_id == "T1"))
     assert row is not None
     assert row.status == "withdrawn"

@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from strata_python.http_server import ScriptedServer
 
 from strataagent import llm
-from strataagent.models import PrReview, PrReviewTrigger
+from strataagent.models import PrReview, PrReviewTrigger, RunEvent
 from strataagent.review import dispatcher, mentions
 from strataagent.review.config import ReviewConfig
 from tests.unit.test_engine import FakeLlm
@@ -140,6 +140,9 @@ def test_conversation_question_runs_readonly_qa_rewrites_outbound_and_dedups(
     assert "@stranger" not in body
     assert "Closes #1" not in body
     assert "Automated answer by strata-agent" in body
+    rows_written = db_session.scalars(select(RunEvent).where(RunEvent.kind == "outbound_rewrite")).all()
+    [event] = [json.loads(r.payload_json) for r in rows_written]
+    assert event == {"delivery": "comment_reply", "rules": {"mention": 1, "closing_keyword": 1, "disclosure": 1}}
 
     # Second pass skips comment 801 (already in pr_review_triggers).
     again = mentions.handle_pr_mentions(db_session, rt, REPO, 7, llm_client=FakeLlm([]))

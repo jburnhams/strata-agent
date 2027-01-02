@@ -144,6 +144,8 @@ that does not say gets the average of those that do):
   others for 10 minutes, and the next is tried; a later turn of a run picks up from the transcript. A context overflow is not a
   reason to change member.
 - A run stays on the member that served it.
+- **Exploring:** where members are drawn by what each has found (review runs), each member is also asked first on `acp_explore_percent` (2)
+  of runs, whatever its tier or the OpenCode rule, so that none goes unasked and its weight stale. The reserve still applies. `0` switches it off.
 - **Reserve:** a plan with `acp_reserve_percent` (10) or less left of its 5-hour window or its week takes no new runs. Read from `agy -p /usage`,
   `claude -p /usage` and Codex's session logs, at most every 10 minutes across all the processes on the machine (kept in `acp-usage/` in
   the application's home). On Linux with bubblewrap, `claude -p /usage` runs with its saved sessions hidden behind an empty folder: it
