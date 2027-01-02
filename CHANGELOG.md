@@ -26,7 +26,9 @@ Asked: plan item 1.9.
   and claimed by a worker first.
 - `web/openapi.json`, `web/src/api.generated.ts`: the schema and types with `urgent` and the new setting.
 - `web/src/api.ts`: the priority choice. `web/src/mocks/fixtures.ts`, `web/src/mocks/handlers.ts`: the mocks.
-- `web/tests/visual/baselines/`: the six general settings screenshots; `web/tests/integration/SettingsScreen.test.tsx`: the new setting.
+- `web/tests/visual/baselines/`: `screens-settings--general--dark.png`, `screens-settings--general--light.png`, `settings--general--phone--dark.png`,
+  `settings--general--phone--light.png`, `settings--general--wide--dark.png`, `settings--general--wide--light.png`.
+- `web/tests/integration/SettingsScreen.test.tsx`: the new setting.
 - `tests/unit/test_review_pipeline.py`, `test_review_mentions.py`, `test_channels.py`, `test_review_impact.py`, `test_acp_groups.py`,
   `test_engine.py`, `test_server.py`, `test_review_status.py`: tests of the above.
 - `tests/integration/test_cli.py`, `tests/integration/test_server_api.py`: they used `urgent` as a bad priority, now `asap`.
