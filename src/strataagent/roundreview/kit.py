@@ -20,6 +20,7 @@ Json = dict[str, Any]
 # the JSON is what it is made from.
 # The most of a round's board data a reader is shown: a maths board can be very long.
 MAX_STIMULUS = 2000
+ART = 0x2190  # from the arrows on: where a tile's picture is an emoji. Below it, it is letters or digits to read
 PICTURED = (
     "clock",
     "until",
@@ -36,6 +37,37 @@ PICTURED = (
     "ladder",
     "sequencer",
 )
+
+
+SPEAKERS = ("🔊", "noto:speaker-high-volume", "speaker-high-volume")  # stands where a picture would, and shows nothing
+
+
+def drawn(picture: object) -> bool:
+    """Whether a tile's `picture` is a drawing, not a word, letter or number printed on it."""
+    return isinstance(picture, str) and (":" in picture.strip(": ") or any(ord(c) >= ART for c in picture))
+
+
+def above(r: Mapping[str, Any]) -> str:
+    """What the board shows over its tiles: a template's kit keeps it with the rest of its board, under `stimulus`."""
+    blind = cast(Json, r["blind"])
+    shown = str(blind.get("show") or cast(Json, blind.get("stimulus") or {}).get("show") or "")
+    return "" if shown.strip() in SPEAKERS else shown
+
+
+def _name_drawings(doc: Json) -> None:
+    """Give each drawing on a template's tiles its set, as a built-in kind's kit has it (`noto:dog`, not `dog`).
+
+    Flashtap keeps template pictures without the set and puts it back to draw them. Read as it stands, "dog" is a word
+    printed on the tile, so both checks for two pictures of one thing passed over every template. A template's tile has
+    a `picture` only when one is drawn (a printed word is its `word` alone), so a bare name there is always a drawing."""
+    if not cast(Json, doc.get("kind") or {}).get("template_id"):
+        return
+    for r in cast(list[Json], doc.get("rounds") or []):
+        blind = cast(Json, r.get("blind") or {})
+        for part in ("options", "pieces", "places"):
+            for tile in cast(list[Json], blind.get(part) or []):
+                if tile.get("picture") and not drawn(tile["picture"]):
+                    tile["picture"] = f"noto:{tile['picture']}"
 
 
 def _board_words(feedback: Json) -> list[str]:
@@ -81,6 +113,7 @@ def load(folder: str | Path) -> Kit:
         ) from None
     if doc.get("kit_version") not in KIT_VERSIONS:
         raise ValueError(f"kit version {doc.get('kit_version')!r} is not one this reviewer reads ({KIT_VERSIONS})")
+    _name_drawings(doc)
     return Kit(root=root, doc=doc)
 
 
