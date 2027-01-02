@@ -62,6 +62,7 @@ def step(streaks: dict[str, Any], calls: list[tuple[str, list[str] | None]]) -> 
     for tool, keys in calls:
         if keys is None:
             streaks.pop(tool, None)
+            failed.pop(tool, None)  # what failed before the success in this response is over too
         else:
             failed.setdefault(tool, set()).update(keys)
     moved: list[tuple[str, int, list[str]]] = []

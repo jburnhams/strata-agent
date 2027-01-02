@@ -372,7 +372,7 @@ def _retention(value: str) -> str:
     """`pattern=seconds,...`: how long each provider keeps a prompt cache, by model id (`fnmatch` pattern)."""
     for part in filter(None, (p.strip() for p in value.split(","))):
         pattern, _, seconds = part.partition("=")
-        if not pattern or not seconds.isdigit():
+        if not pattern or not (seconds.isascii() and seconds.isdigit()):
             raise ValueError(f"a cache retention is pattern=seconds, not {part!r}")
     return value.strip()
 

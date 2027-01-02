@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 from PIL import Image
 from sqlalchemy.orm import Session
 
-from strataagent import artifacts, builtins, cli, db, engine, llm, models, store
+from strataagent import artifacts, builtins, cli, db, engine, llm, models, settings, store
 from strataagent.tools import ToolContext, ToolGroup, ToolResult, ToolSpec, make_complete_tool
 
 
@@ -937,3 +937,19 @@ def test_run_children_api_route(client: TestClient):
     assert rows[0]["id"] == child_id
     assert rows[0]["parent_run_id"] == parent_id
     assert client.get("/api/runs/999999/children").status_code == 404
+
+
+def test_a_sub_agent_handed_images_has_read_something(db_session: Session, tmp_path: Path):
+    done = llm.LlmToolCall(id="c1", name="Complete", arguments={"status": "done", "summary": "Seen."})
+    spawn = builtins.make_spawn_subagent_tool(llm_client=_RecordingLlm([llm.LlmResponse(tool_calls=[done])]))
+    picture = artifacts.store_bytes(db_session, b"SRC", kind="image", media_type="image/png", root=tmp_path)
+    spec = engine.RunSpec(initial_user_message="start", initial_image_refs=[picture.sha256], priority="normal")
+    parent = engine.create_run(db_session, spec)
+    ctx = ToolContext(session=db_session, run_id=parent.id, artifact_root=tmp_path)
+    result = ToolGroup([spawn]).execute(ctx, "SpawnSubagent", {"task": "look"})
+    assert _report(result.text)["trust"] == "untrusted"
+
+
+def test_a_cache_retention_must_be_a_number_the_engine_can_read():
+    with pytest.raises(ValueError, match="pattern=seconds"):
+        settings._retention("claude-*=²")  # pyright: ignore[reportPrivateUsage]

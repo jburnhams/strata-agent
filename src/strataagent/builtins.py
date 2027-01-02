@@ -851,8 +851,12 @@ def make_spawn_subagent_tool(
         tools_called = ctx.session.scalars(
             select(RunEvent.payload_json).where(RunEvent.run_id == finished.id, RunEvent.kind == "tool_call")
         )
-        read_something = mode == "fork" or any(
-            json.loads(p).get("name") not in child_tools.ending_names() for p in tools_called
+        # A fork read what its parent had, and a child handed images has seen them before calling anything.
+        given = engine.RunSpec.model_validate_json(finished.spec_json).initial_image_refs
+        read_something = (
+            mode == "fork"
+            or bool(given)
+            or any(json.loads(p).get("name") not in child_tools.ending_names() for p in tools_called)
         )
         trust = "untrusted" if read_something else "generated"
         return ToolResult(

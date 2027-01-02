@@ -12,7 +12,7 @@ from sqlalchemy import event, select, text, update
 from sqlalchemy.orm import Session
 from strata_python import testing
 
-from strataagent import artifacts, engine, llm
+from strataagent import artifacts, engine, llm, streaks
 from strataagent.models import AgentRun, RunEvent
 from strataagent.tools import ToolContext, ToolGroup, ToolResult, ToolSpec, make_complete_tool
 
@@ -1318,3 +1318,17 @@ def test_a_validation_streak_is_the_fields_refused_whatever_else_changed(db_sess
 def test_a_repair_in_progress_starts_a_new_streak(db_session: Session, tmp_path: Path):
     turns: list[list[dict[str, Any]]] = [[{"line": "x"}], [{"line": "x"}], [{"line": 1}], [{"line": 1}]]
     assert _lookup_run(db_session, tmp_path, turns) == []
+
+
+def test_a_success_ends_the_failures_before_it_in_the_same_response(db_session: Session, tmp_path: Path):
+    held: dict[str, Any] = {}
+    streaks.step(held, [("look", ["x"]), ("look", None)])
+    assert held == {}
+    assert streaks.step(held, [("look", ["x"])]) == [("look", 1, ["x"])]
+
+
+def test_an_overflow_with_nothing_to_stub_does_not_excuse_the_next_cold_read(db_session: Session, tmp_path: Path):
+    fake = FakeLlm([llm.ContextOverflowError("too long"), llm.LlmResponse(text="done")])
+    run = engine.create_run(db_session, engine.RunSpec(model="m", priority="high", initial_user_message="go"))
+    engine.drive_run(db_session, run.id, llm_client=fake, tools=ToolGroup([]), artifact_root=tmp_path)
+    assert "compacted" not in json.loads(db_session.scalars(select(AgentRun.state_json)).one())

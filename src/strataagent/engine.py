@@ -1053,7 +1053,7 @@ def _count_usage(s: Session, run: AgentRun, state: dict[str, Any], usage: llm.Ll
     tracker.at = float(held.get("at", 0.0))
     collapse = tracker.observe(
         usage,
-        now=time.time(),
+        now=float(state.pop("requested_at", None) or time.time()),
         retention=settings.cache_retention_seconds(model),
         compacted=bool(state.pop("compacted", False)),
     )
@@ -1450,7 +1450,8 @@ def _apply_tool_calls(
             )
         if res.is_error:
             ignored = "summary" if tc.name in tools.ending_names() else "description" if tc.name == "Bash" else None
-            keys = streaks.failure(res.text, tc.arguments, invalid=res.invalid, ignored=ignored)
+            asked = tc.arguments if res.args is None else res.args  # as it ran: an alias is the same call
+            keys = streaks.failure(res.text, asked, invalid=res.invalid, ignored=ignored)
             answered.append((tc.name, keys, res.text[:600]))
         elif res.outcome is None:
             answered.append((tc.name, None, ""))
@@ -1628,7 +1629,8 @@ def _handle_overflow(
             s, run.id, state["messages"], floor=spec.budgets.overflow_stub_floor, artifact_root=artifact_root
         )
         state["overflow_retried"] = True
-        state["compacted"] = True  # what follows was shortened here, so a cold cache next is no surprise
+        if stubbed:
+            state["compacted"] = True  # what follows was shortened here, so a cold cache next is no surprise
         _emit(s, run, state, "context_overflow", {"stubbed_results": stubbed, "moved_bytes": moved})
         if stubbed > 0:
             return True
@@ -2124,6 +2126,7 @@ def step_run(
     ):
         try:
             request = build_request()
+            state["requested_at"] = time.time()
             job_id = llm_client.submit_async(request.model_copy(update={"submit_key": _submit_key(run, state)}))
         except llm.LlmError as e:
             _emit(s, run, state, "llm_error", {"error": str(e)[:500], "kind": type(e).__name__, "retries": e.retries})
@@ -2139,6 +2142,7 @@ def step_run(
     # request is built (it reads the history), the checkpoint is committed with a lease, and the lease is checked on the way back.
     for _attempt in range(2):
         request = build_request()
+        state["requested_at"] = time.time()
         token = _begin_lease(s, run, state)
 
         def on_wait(reason: str, seconds: float, token: str = token) -> None:

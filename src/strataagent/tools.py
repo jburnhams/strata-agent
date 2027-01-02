@@ -104,6 +104,8 @@ class ToolResult:
     record: dict[str, Any] | None = None
     # The fields a validator refused, as `streaks.note_invalid` recorded them; empty for any other failure.
     invalid: list[str] = field(default_factory=_empty_strs)
+    # The arguments the call ran with, once normalised; None for a call refused before that.
+    args: dict[str, Any] | None = None
     # Optional per-call override for read-only classification (e.g. deferred MCP CallMcpTool forwarding readOnlyHint).
     read_only: bool | None = None
 
@@ -498,10 +500,15 @@ class ToolGroup:
                     )
                 return unknown_mcp_outcome()
             return ToolResult(
-                text=f"Error executing '{name}': {e}", is_error=True, normalisations=norm_count, invalid=sorted(invalid)
+                text=f"Error executing '{name}': {e}",
+                is_error=True,
+                normalisations=norm_count,
+                invalid=sorted(invalid),
+                args=args,
             )
 
         result.normalisations += norm_count
+        result.args = args
         if result.is_error:
             result.invalid = sorted(invalid)
         if len(result.text) > self.max_result_chars and result.ending_status is None and not spec.no_spill:
