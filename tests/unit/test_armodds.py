@@ -321,3 +321,12 @@ def test_a_review_of_unknown_cost_is_given_the_average_of_its_size() -> None:
     assert seen[(B, "low")].cost == pytest.approx(2.0 + 10.0)
     assert seen[("c", "low")].cost == pytest.approx(14.0 / 3)
     assert armodds._tally([((A, "low"), armodds.Outcome(1, 0, now), None)], now) == {}  # nothing to rank by
+
+
+def test_a_job_that_is_not_a_review_is_drawn_by_the_same_rankings() -> None:
+    asked: list[tuple[str, str | None]] = []
+    weight = {(A, "medium"): 0.0001, (B, "medium"): 1.0}
+    client = _client([Member(A), Member(B)], weight, asked)
+    for run_id in range(50):
+        client.complete(llm.LlmRequest(model="acp-x", run_id=run_id, reasoning_effort="medium"))
+    assert set(asked) == {(B, "medium")}  # the job's own effort is kept

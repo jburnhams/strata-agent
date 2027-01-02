@@ -533,8 +533,11 @@ class AcpClient:
         self.sleep(seconds)
 
     def _efforts(self, member: Member, req: llm.LlmRequest) -> dict[str, float]:
-        """The efforts this member may be set to, with their weights. `none` and the model's own are the agents' least, `low`."""
-        efforts = [member.effort] if member.effort else agent_efforts(req.effort_choices)
+        """The efforts this member may be set to (its own, the job's choices, else the one the job asked for), with their weights.
+        `none` and the model's own are the agents' least, `low`."""
+        efforts = (
+            [member.effort] if member.effort else agent_efforts(req.effort_choices or [req.reasoning_effort or ""])
+        )
         arms = [(member.model, e) for e in efforts]
         return dict(zip(efforts, self.odds(arms) if self.odds else [1.0] * len(arms), strict=True))
 
@@ -559,7 +562,7 @@ class AcpClient:
             for t in sorted({m.tier for m in members})
             for m in self._draw_tier([m for m in members if m.tier == t], req)
         ]
-        if not (self.explore and req.effort_choices):
+        if not self.explore:
             return order
         at = self.random() / min(self.explore, 1.0 / len(members))
         if at >= len(members):
@@ -577,10 +580,11 @@ class AcpClient:
         known = [v for v in left.values() if v is not None]
         unknown = sum(known) / len(known) if known else 100.0
         weight = {m: max(unknown if v is None else v, 0.01) for m, v in left.items()}
-        if req.effort_choices:  # and by what it has found: the mean over the efforts it may be set to
-            for m in agents:
-                efforts = self._efforts(m, req)
-                weight[m.model] *= sum(efforts.values()) / len(efforts)
+        for (
+            m
+        ) in agents:  # and by what it has found in reviews, whoever asks: the mean over the efforts it may be set to
+            efforts = self._efforts(m, req)
+            weight[m.model] *= sum(efforts.values()) / len(efforts)
         drawn = sorted(agents, key=lambda m: self.random() ** (1.0 / weight[m.model]), reverse=True)
         return first + drawn
 

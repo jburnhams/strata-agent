@@ -137,7 +137,7 @@ An agent keeps its thinking while its process lives and loses it when the conver
 `acp-small`, `acp-medium` and `acp-large` (`acp_groups`) are named like a model, by a job, `review_model` or `a|b` alternative,
 and work whatever `llm_backend` says. `acp_models` can map to one (`*=acp-small`), so that ids
 such as `free` fail over between agents too. A run goes to the group's OpenCode member first, since that plan has an allowance of its own.
-The other agents are drawn at random (a review also weighs them by what they have found: `docs/review.md`), weighted by what each plan has left (the smaller of the 5-hour window and the week; a plan
+The other agents are drawn at random weighted also by what each has found in code reviews, whoever is asking (`docs/review.md`), weighted by what each plan has left (the smaller of the 5-hour window and the week; a plan
 that does not say gets the average of those that do):
 
 
@@ -149,7 +149,7 @@ that does not say gets the average of those that do):
   others for 10 minutes, and the next is tried; a later turn of a run picks up from the transcript. A context overflow is not a
   reason to change member.
 - A run stays on the member that served it.
-- **Exploring:** where members are drawn by what each has found (review runs), each member is also asked first on `acp_explore_percent` (2)
+- **Exploring:** members are drawn by what each has found, so each member is also asked first on `acp_explore_percent` (2)
   of runs, whatever its tier or the OpenCode rule, so that none goes unasked and its weight stale. The reserve still applies. `0` switches it off.
 - **Reserve:** a plan with `acp_reserve_percent` (10) or less left of its 5-hour window or its week takes no new runs. Read from `agy -p /usage`,
   `claude -p /usage` and Codex's session logs, at most every 10 minutes across all the processes on the machine (kept in `acp-usage/` in
