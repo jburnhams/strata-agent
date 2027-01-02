@@ -165,7 +165,9 @@ How to work:
    ten to four, for a learner who has only whole hours, is not a small step.
    Too hard is never minor. Earlier reviews saw that names had to be read, and that a step went past the numbers its skill names,
    and called both minor, so the rounds were played. Asking more than the credited skill says, or more than a learner who has
-   just reached the step manages, is major. Minor in `level` is for a step too easy, or too like its neighbour.
+   just reached the step manages, is major. Minor in `level` is for a step too easy, or too like its neighbour. Say which with
+   `too_hard` on the finding: every round you call too hard, there or in `level_check` or `year_check`, is withdrawn before play.
+   So say it of each round that is, and never of one that is not.
 12. Say what each picture shows, not what it is for. Asked for the picture of "hat", a learner may fairly pick the one for "man"
    if the man wears a hat. When you finish, `picture_check` lists each different picture with every word a learner
    might say on seeing it, from the Screenshot; leave none out because the tile is meant for another word. Code compares them
@@ -641,20 +643,31 @@ def build_tool_group(sess: ReviewSession) -> ToolGroup:
             found, _ = fnd.parse(args.get("findings"))
             negative, _ = fnd.parse_negative(args.get("negative_steps"))
             levels, _ = fnd.parse_level(args.get("level_check"))
+            year = fnd.parse_year(args.get("year_check"))[0]
+            # What code counted goes in whatever the reviewer made of it: it passed these rounds before.
+            by_code = [
+                *demand.findings(kit),
+                *pictures.findings(args.get("picture_check"), kit),
+                *looking.findings(kit, sess.looks, args.get("look_check")),
+            ]
             report = fnd.RoundReport(
                 summary=str(args.get("summary") or ""),
-                # What code counted goes in whatever the reviewer made of it: it passed these rounds before.
                 findings=[
-                    *demand.findings(kit),
-                    *pictures.findings(args.get("picture_check"), kit),
-                    *looking.findings(kit, sess.looks, args.get("look_check")),
-                    *found,
+                    *by_code,
+                    *fnd.withdraw_too_hard(
+                        found,
+                        levels,
+                        year,
+                        steps={str(r["id"]): int(r.get("level") or 0) for r in kit.rounds},
+                        reading=demand.asks_reading(kit.kind),
+                        counted=by_code,
+                    ),
                 ]
                 if res.ending_status == "done"
                 else found,
                 negative_steps=negative,
                 level_check=levels,
-                year_check=fnd.parse_year(args.get("year_check"))[0],
+                year_check=year,
                 picture_check={p.picture: p.seen for p in pictures.parse(args.get("picture_check"))[0]},
             )
             if res.ending_status == "done":

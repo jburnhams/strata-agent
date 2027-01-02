@@ -2,6 +2,19 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2027-01-02: every round the review calls too hard comes out of play
+
+Asked: whether the nightly review should withdraw rounds it finds too hard for their school year. The owner: "Withdraw all of
+them".
+
+- `src/strataagent/roundreview/findings.py`: **new** `withdraw_too_hard` and a finding's `too_hard`. Most such rounds were
+  withdrawn already, since "too hard is never minor"; two kinds still got through. A finding that said so but was called minor
+  is now major, and a step said to be too hard holds every one of its rounds, where one finding on one round had been enough.
+  A minor `level` finding must say which way it is wrong.
+- `src/strataagent/roundreview/harness.py`: applies it when a review completes, and tells the reviewer what it does.
+- `src/strataagent/roundreview/cases.py`: the severities that withdraw are kept in one place.
+- `tests/unit/test_round_demand.py`, `tests/unit/test_round_review.py`; `docs/round-review.md`.
+
 ## 2027-01-02: two pictures of one thing are found in template rounds too
 
 Asked: score the round review on rounds the owner had reported. The second model saw both dogs in a round that asked for "dog", and nothing was reported.
