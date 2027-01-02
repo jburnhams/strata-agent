@@ -252,11 +252,14 @@ def test_the_command_and_the_route(
         assert "NOT REVIEWED, handed back as major" in shown
         assert "reviewed=2 could not be reviewed=1" in shown
         assert cli.main(["round-review", "--made", "--flashtap-url", base, "--json"]) == 0
-        assert json.loads(capsys.readouterr().out)["waiting"] == 3
+        printed = json.loads(capsys.readouterr().out)
+        assert printed["waiting"] == 3
+        assert printed["reviews"][0]["not_looked"] == ["The second model could not look at many-L1-s12: busy"]
         monkeypatch.setenv("FLASHTAP_URL", base)
         got = client.post("/api/round-review/made", json={"limit": 1})
         assert got.status_code == 200
         assert got.json()["reviews"][0]["template_id"] == "many"
+        assert got.json()["reviews"][0]["not_looked"] == ["The second model could not look at many-L1-s12: busy"]
     with pytest.raises(SystemExit, match="Could not reach Flashtap"):
         cli.main(["round-review", "--made", "--flashtap-url", "http://127.0.0.1:9"])
     assert client.post("/api/round-review/made", json={}).status_code == 502

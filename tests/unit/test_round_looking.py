@@ -154,7 +154,10 @@ def test_a_review_goes_on_without_the_looker_and_says_so(tmp_path: Path, db_sess
         db_session, tmp_path, model="a", solver_model="b", look_fn=down, llm_client=Silent(), root=tmp_path / "art"  # type: ignore[arg-type]
     )  # fmt: skip
     assert asked == ["b"]  # the next round would have failed the same way
-    assert res.not_looked[0] == "The second model could not look at r1: out of allowance"
+    assert res.not_looked == [
+        "The second model could not look at r1: out of allowance",
+        "So it was not asked about r2.",
+    ]
     assert not any("could not look" in n for n in res.notes)  # a note counts against the round
 
 

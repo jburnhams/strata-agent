@@ -38,7 +38,7 @@ You have never seen this game. Say only what you see, not what it must be meant 
 
 - `pictures`: every separate drawing of a thing on the FIRST screen, in reading order, each with the plain words a child might
   say on seeing it, the likeliest first. Skip printed words, numbers and buttons. [] when there are none.
-- `left_alone`: things that belong in one row (the boxes of a pattern, the items of a line) that have run over on to a second
+- `left_alone`: on the FIRST screen, things that belong in one row (the boxes of a pattern, the items of a line) that have run over on to a second
   line with a single one alone on it: say which. "" when there is no such thing. Not this: the
   answer choices, or a group of things to count inside a box, plate or frame (four drawn as three and one).
 - `doubts`: what would mislead or stop a child, at most {most}, worst first, [] when nothing would. `picture` is the screen it
