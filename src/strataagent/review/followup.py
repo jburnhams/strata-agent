@@ -1131,6 +1131,8 @@ class ThreadExecutionResult:
     left_open: int = 0
     held_standing_firm: int = 0
     rewrites: list[Rewrite] = field(default_factory=_empty_rewrites)
+    # Those of `rewrites` whose reply reached GitHub: what is recorded as changed on the way out.
+    delivered: list[Rewrite] = field(default_factory=_empty_rewrites)
     details: list[dict[str, Any]] = field(default_factory=_empty_details)
 
 
@@ -1218,6 +1220,7 @@ def execute_thread_updates(
         if root_id:
             try:
                 reply_id = gh.reply_to_comment(repo, number, root_id, clean_reply)
+                res.delivered += changes
             except Exception as e:
                 log.warning("could not reply to thread %s on %s#%s: %s", u.thread_id, repo, number, e)
                 res.details.append({"thread_id": u.thread_id, "action": u.action, "error": str(e)})

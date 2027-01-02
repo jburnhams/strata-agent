@@ -445,6 +445,7 @@ def test_the_outcome_is_posted_once_when_the_gate_is_answered_on_the_run_page(
     outcomes = [r.body.decode() for r in http_server.requests if r.method == "POST" and b":outcome" in r.body]
     assert len(outcomes) == 1
     assert "Answered by the owner, on the run page: red. The run continues." in outcomes[0]
+    assert not [e for e in engine.list_events(db_session, run.id) if e.kind == "outbound_rewrite"]  # nothing to change
     assert gate_of(db_session, run).mirror_ref == "100"
 
 
@@ -688,3 +689,17 @@ def test_a_question_posted_under_the_old_marker_is_still_found(
     say(http_server, comment(77, "strata-bot", f"<!-- strata-gate:{gate.id} -->\n**Which colour?**"))
     channels.deliver(db_session, github, CFG)
     assert gate_of(db_session, run).external_ref == "77"
+
+
+def test_a_rewritten_question_and_outcome_are_recorded_on_the_run(
+    db_session: Session, tmp_path: Path, github: LocalGitHub
+):
+    ask = call("AskUser", "a1", question="Ask @someone?", options=["yes, ping @other", "no"])
+    run = asking_run(db_session, tmp_path, ask)
+    channels.sync(db_session, github)
+    [gate] = clarify.list_for_run(db_session, run.id)
+    clarify.reply(db_session, gate.id, clarify.ClarifyReply(bound_digest=gate.bound_digest, option_id="o1"))
+    channels.sync(db_session, github)
+    events = [e.payload for e in engine.list_events(db_session, run.id) if e.kind == "outbound_rewrite"]
+    assert [e["delivery"] for e in events] == ["gate_question", "gate_outcome"]
+    assert all(e["rules"]["mention"] >= 1 for e in events)

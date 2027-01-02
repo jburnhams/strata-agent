@@ -177,11 +177,14 @@ Reviewers (and a mention's question) are sent a thinking effort: `review_effort_
 - **Read-only Q&A:** `@<bot> <question>` runs a short read-only pass (`ReadFile`, `Grep`, `ListFiles`, `FileDiff` only — no `Bash`, no `RunCheck`, no writes, capped at `QA_MAX_TURNS = 6` and `$0.50`) and replies in place (in-thread for inline comments, or in the PR conversation).
 - **Prompt-injection & authorisation guards:** bots and fork PRs are always skipped; only logins in `review.json`'s `tag_allow` (defaulting to the repository owner) may trigger. Untrusted text is sanitized (zero-width/bidi characters, HTML comments, and hidden HTML attributes stripped) and wrapped in per-run nonced `<external>` blocks separate from `<trigger_question>`, and every reply passes `rewrite_outbound`.
 
+## What the outbound check changed
+
+The post result records what the outbound text check changed under `rewrites`, and each delivery it changed (the review, thread replies, check annotations, a comment answer, a question and its outcome) writes an `outbound_rewrite` event on a run, with the rules that fired and a count of each, never the text. A thread reply is recorded once GitHub has it, and a check run's annotations once it is written; a review that ran no reviewer records on the pull request's latest earlier run.
+
 ## Not built
 
 - The **second model** that validates each finding (agent-design `spec/review.md` §5) and the aggregation across specialists: the review is one agent, which the design's matched-spend rule makes the baseline anyway.
 - **Webhook** triggers (polling only); the **fix** stage and `review-fix` pipeline; **delegation** (it posts as whoever owns the token); a sandbox for `RunCheck`; a web screen (the CLI and the run records are the interface).
-- The post result records what the outbound text check changed under `rewrites`; it is not yet a run event.
 
 ## Large pull requests
 
@@ -220,7 +223,7 @@ A cut result says how to read on: `Grep` takes `skip`, `FileDiff` takes `offset`
 
 `review_tool_shares` (`strata-agent set review_tool_shares History=50,run_python=10`; `review bench --tool-shares`) is `name=percent` pairs, e.g. `History=50,run_python=10`. A named tool is offered to that percent of pull requests and withheld from the rest; a tool with no share is always offered, `Complete` is never withheld, and `run_python` is off until given a share. The draw (`review/shares.py`) is a hash of repo, number and the tool's name (not the head): it is made once per pull request, so every pass, group and follow-up review of it agrees, which also keeps a resumed review's saved prompt in step with the tools it is offered; a re-run decides the same way, different tools are drawn independently, and raising a share only adds pull requests. Each run records what was drawn as `tool_draws` in its context (`{"History": false, ...}`), which is how the two groups are compared afterwards (the same comparison as any ReviewBench arm, on live reviews). A name that matches no tool is logged. To test a new tool: add it to the tools list, give it a share, and keep any prompt text about it in a note (`review/toolnotes.py`: tool name to text, added to the system prompt only when that tool is offered; each entry of `NOTES`), so a reviewer without it is not told about it. The tool's own description should say what its parameters do; a note is for what the role needs to know to use it well. Text about the always-offered tools stays in the base prompt (`ReadFile`'s options, `reads`, `patterns`).
 
-**Notes by kind of file (`review/kindnotes.py`).** `TestsNote` and `CiNote` in `review_tool_shares` add a few questions about tests, or CI and deployment files, to the prompt of a share of pull requests that change such files. Off without a share; recorded in `tool_draws`.
+**Notes by kind of file (`review/kindnotes.py`).** `TestsNote` and `CiNote` in `review_tool_shares` add a few questions about tests, or CI and deployment files, to the prompt of a share of pull requests that change such files. Off without a share; recorded in `tool_draws`, with which notes the files could show in `tool_applies`, so `review-data impact` compares a note only across pull requests that could show it. Runs from before that are judged by the files in their opening message, else by the stored files when they are still of the reviewed head.
 
 **Large Markdown (`diff.elide_prose`, experiment only).** The `md-*` replay arms show a Markdown change over 5,000 or 20,000 characters as a note (counts, changed line ranges, or ranges with headings). Live reviews show Markdown in full: on 7 pull requests, one run per arm, on two models, every note form drew fewer findings on those files than the full diff (14 against 6 to 9) without saving tokens reliably (2026-12-27).
 

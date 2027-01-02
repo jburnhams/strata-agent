@@ -97,6 +97,7 @@ def test_settings_roundtrip_and_server_main(client: TestClient, monkeypatch: pyt
         "acp_codex_command": "codex-acp",
         "acp_groups": settings.SETTINGS.get("acp_groups"),
         "acp_reserve_percent": "10",
+        "acp_explore_percent": "2",
         "acp_concurrency": "",
         "service_url": "http://127.0.0.1:8360",
         "worker_parallel": "1",
@@ -171,7 +172,7 @@ def test_settings_roundtrip_and_server_main(client: TestClient, monkeypatch: pyt
         "review_details_url": "",
         "review_since": "",
     }
-    assert client.put("/api/settings", json={"default_priority": "urgent"}).status_code == 400
+    assert client.put("/api/settings", json={"default_priority": "asap"}).status_code == 400
     assert client.put("/api/settings", json={"default_model": "claude-opus", "default_priority": "high"}).json() == {
         "models_url": "http://127.0.0.1:8366",
         "llm_backend": "strata-models",
@@ -184,6 +185,7 @@ def test_settings_roundtrip_and_server_main(client: TestClient, monkeypatch: pyt
         "acp_codex_command": "codex-acp",
         "acp_groups": settings.SETTINGS.get("acp_groups"),
         "acp_reserve_percent": "10",
+        "acp_explore_percent": "2",
         "acp_concurrency": "",
         "service_url": "http://127.0.0.1:8360",
         "worker_parallel": "1",

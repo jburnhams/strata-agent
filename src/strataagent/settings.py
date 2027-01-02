@@ -120,8 +120,8 @@ from strataagent import acp_gate
 from strataagent import acp_groups as acp_groups_spec
 from strataagent.review import policy
 
-Priority = Literal["high", "normal", "low"]
-PRIORITIES: tuple[Priority, ...] = ("high", "normal", "low")
+Priority = Literal["urgent", "high", "normal", "low"]
+PRIORITIES: tuple[Priority, ...] = ("urgent", "high", "normal", "low")  # the order a worker claims queued runs in
 
 
 def _seconds(value: str, *, allow_zero: bool) -> str:
@@ -489,6 +489,7 @@ SETTINGS = Settings(
             normalise=_list_prices,
         ),
         Setting("acp_reserve_percent", default="10", normalise=_percent),
+        Setting("acp_explore_percent", default="2", normalise=_percent),
         Setting("acp_concurrency", default="", normalise=_acp_concurrency),
         Setting("acp_command", default="opencode", normalise=non_empty),
         Setting("acp_agy_command", default="agy", normalise=non_empty),
@@ -534,6 +535,10 @@ def acp_concurrency() -> dict[str, int]:
 
 def acp_reserve_percent() -> float:
     return float(SETTINGS.get("acp_reserve_percent"))
+
+
+def acp_explore_share() -> float:
+    return float(SETTINGS.get("acp_explore_percent")) / 100
 
 
 def acp_claude_command() -> str:

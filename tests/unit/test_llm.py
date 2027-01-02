@@ -1,3 +1,4 @@
+import json
 import re
 from typing import Any
 
@@ -92,7 +93,7 @@ def test_strata_models_client_sync_and_async_over_real_http(http_server: Scripte
     resp = client.complete(
         llm.LlmRequest(
             model="claude-haiku",
-            priority="high",
+            priority="urgent",
             system="You are helpful.",
             messages=[{"role": "user", "content": "hi"}],
             tools=[{"type": "function", "function": {"name": "inspect", "parameters": {}}}],
@@ -108,6 +109,8 @@ def test_strata_models_client_sync_and_async_over_real_http(http_server: Scripte
     assert (resp.usage.tokens_in, resp.usage.cache_read, resp.usage.cost_usd) == (500, 400, 0.002)
     hdrs = {k.lower(): v for k, v in http_server.requests[0].headers.items()}
     assert hdrs["x-strata-run-id"] == "7"
+    # strata-models has no `urgent`: the real client asks for it as `high`.
+    assert hdrs["x-strata-priority"] == "high"
 
     with pytest.raises(llm.ContextOverflowError):
         client.complete(llm.LlmRequest(model="overflow"))
@@ -545,7 +548,6 @@ def _answer() -> dict[str, object]:
 def _timeouts(monkeypatch: pytest.MonkeyPatch, outcomes: list[BaseException | dict[str, object]]) -> list[int]:
     """strata-python's own `_call` with `urlopen` scripted: each call takes the next outcome, an exception to raise or an answer."""
     import io
-    import json
     from contextlib import contextmanager
 
     calls: list[int] = []

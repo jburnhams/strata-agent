@@ -38,6 +38,11 @@ def changed_paths(message: str) -> list[str]:
     return ROW.findall("\n".join(blocks[:1]))
 
 
+def could_show(paths: list[str]) -> dict[str, bool]:
+    """For each note, whether a pull request changing `paths` would be shown it if drawn: `impact` compares only those."""
+    return {name: any(kind.search(p) for p in paths) for name, (kind, _) in NOTES.items()}
+
+
 def text(now: Mapping[str, int], data: Mapping[str, Any], message: str) -> str:
     """The notes this review gets, each after a blank line."""
     paths = changed_paths(message)

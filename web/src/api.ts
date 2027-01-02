@@ -77,6 +77,7 @@ export const keys = {
 } as const
 
 export const priorities: { value: Priority; label: string; detail: string }[] = [
+  { value: 'urgent', label: 'Urgent (first)', detail: 'As high, and claimed by a worker before it.' },
   { value: 'high', label: 'High (sync)', detail: 'Immediate call via strata-models /v1/chat/completions.' },
   { value: 'normal', label: 'Normal (batched)', detail: 'Queued for strata-models Batch API (half price).' },
   { value: 'low', label: 'Low (evals)', detail: 'Background batch waves behind normal work.' },

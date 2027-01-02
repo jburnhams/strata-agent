@@ -1059,7 +1059,7 @@ export interface components {
              * @default high
              * @enum {string}
              */
-            priority: "high" | "normal" | "low";
+            priority: "urgent" | "high" | "normal" | "low";
             /**
              * Require Approval
              * @default false
@@ -2798,7 +2798,7 @@ export interface components {
             /** Model */
             model?: string | null;
             /** Priority */
-            priority?: ("high" | "normal" | "low") | null;
+            priority?: ("urgent" | "high" | "normal" | "low") | null;
             /** Requested By */
             requested_by?: string | null;
             spinoffs?: components["schemas"]["SpinoffPolicy-Input"] | null;
@@ -3322,6 +3322,8 @@ export interface components {
             acp_command: string;
             /** Acp Concurrency */
             acp_concurrency: string;
+            /** Acp Explore Percent */
+            acp_explore_percent: string;
             /** Acp Groups */
             acp_groups: string;
             /** Acp List Prices */
@@ -3352,7 +3354,7 @@ export interface components {
              * Default Priority
              * @enum {string}
              */
-            default_priority: "high" | "normal" | "low";
+            default_priority: "urgent" | "high" | "normal" | "low";
             /** Diagram Font */
             diagram_font: string;
             /** Diagram Judge Model */
@@ -3562,7 +3564,7 @@ export interface components {
              * @default normal
              * @enum {string}
              */
-            priority: "high" | "normal" | "low";
+            priority: "urgent" | "high" | "normal" | "low";
             /** Version */
             version?: string | null;
         };
@@ -3634,7 +3636,7 @@ export interface components {
             /** Name */
             name: string;
             /** Priority */
-            priority?: ("high" | "normal" | "low") | null;
+            priority?: ("urgent" | "high" | "normal" | "low") | null;
             spinoffs?: components["schemas"]["SpinoffPolicy-Input"] | null;
             /**
              * System Prompt
@@ -3684,7 +3686,7 @@ export interface components {
              * @default normal
              * @enum {string}
              */
-            priority: "high" | "normal" | "low";
+            priority: "urgent" | "high" | "normal" | "low";
             spinoffs: components["schemas"]["SpinoffPolicy-Output"] | null;
             /**
              * System Prompt

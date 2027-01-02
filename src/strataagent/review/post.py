@@ -124,7 +124,8 @@ def plan_post(
             plan.rewrites += changes
             plan.posted.append(f)
             if f.file_level:
-                where = rewrite_outbound(f"{f.path}:{f.line}", mention_allow=mention_allow)[0]
+                where, changed = rewrite_outbound(f"{f.path}:{f.line}", mention_allow=mention_allow)
+                plan.rewrites += changed
                 plan.file_level.append(f"**{where}**\n\n{text}")
                 continue
             # GitHub's `line` is the last line of a range and `start_line` the first.
@@ -141,11 +142,18 @@ def plan_post(
     return plan
 
 
-def body_with_findings(plan: PostPlan, *, mention_allow: Iterable[str] = ()) -> str:
+def body_with_findings(
+    plan: PostPlan, *, mention_allow: Iterable[str] = (), rewrites: list[Rewrite] | None = None
+) -> str:
     """The fallback when GitHub refuses the line comments: the same findings, in the review body. File names come from
-    the PR, so they pass the outbound text check too (a file called `@someone.py` would otherwise notify them)."""
-    rows = "\n\n".join(
-        f"**{rewrite_outbound(f'{c.path}:{c.start_line or c.line}', mention_allow=mention_allow)[0]}**\n\n{c.body}"
-        for c in plan.comments
-    )
+    the PR, so they pass the outbound text check too (a file called `@someone.py` would otherwise notify them); what it
+    changed is added to `rewrites`."""
+
+    def where(c: ReviewLineComment) -> str:
+        text, changed = rewrite_outbound(f"{c.path}:{c.start_line or c.line}", mention_allow=mention_allow)
+        if rewrites is not None:
+            rewrites.extend(changed)
+        return text
+
+    rows = "\n\n".join(f"**{where(c)}**\n\n{c.body}" for c in plan.comments)
     return f"{plan.body}\n\n---\n\n{rows}"

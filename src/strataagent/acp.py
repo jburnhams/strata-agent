@@ -454,9 +454,11 @@ class AcpClient:
         places: Places | None = None,
         odds: Callable[[Sequence[Arm]], list[float]] | None = None,
         pricer: Pricer | None = None,
+        explore: float = 0.0,
     ) -> None:
         self.pricer = pricer
         self.odds = odds
+        self.explore = explore  # the share of weighted runs each member is asked first on, whatever its tier
         self.models = dict(models)
         self.groups = dict(groups or {})
         self.reserve = reserve
@@ -547,12 +549,21 @@ class AcpClient:
         return list(weight)[-1]  # a rounding remainder
 
     def _draw(self, members: list[Member], req: llm.LlmRequest) -> list[Member]:
-        """Tier by tier, each ordered as `_draw_tier` says."""
-        return [
+        """Tier by tier, each ordered as `_draw_tier` says. Where the draw is by what each has found, each member is also asked first on
+        `explore` of runs: a later tier, or one behind a member with its own allowance, would otherwise go unasked and its weight go stale.
+        A share too large for the group is cut to an even split, so that no member is left out of it."""
+        order = [
             m
             for t in sorted({m.tier for m in members})
             for m in self._draw_tier([m for m in members if m.tier == t], req)
         ]
+        if not (self.explore and req.effort_choices):
+            return order
+        at = self.random() / min(self.explore, 1.0 / len(members))
+        if at >= len(members):
+            return order
+        chosen = members[int(at)]
+        return [chosen, *(m for m in order if m != chosen)]
 
     def _draw_tier(self, members: list[Member], req: llm.LlmRequest) -> list[Member]:
         """OpenCode's members first, as listed: its plan has an allowance of its own. Then the other agents in a random order, one with

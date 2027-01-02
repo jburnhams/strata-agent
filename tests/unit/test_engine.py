@@ -1231,3 +1231,11 @@ def test_only_restarts_in_a_row_count_against_a_parked_run(db_session: Session, 
             db_session, llm_client=fake, tools_for_run=lambda _r: tools, artifact_root=tmp_path
         )[0]
     assert run.status == "waiting_llm"
+
+
+def test_an_urgent_run_is_answered_at_once_as_high(db_session: Session):
+    run = engine.create_run(db_session, engine.RunSpec(model="m", priority="urgent", initial_user_message="hi"))
+    fake = FakeLlm([llm.LlmResponse(text="done")])
+    run = engine.drive_run(db_session, run.id, llm_client=fake, tools=ToolGroup([]))
+    assert (run.status, run.pending_llm_job_id) == ("done", None)  # answered, not parked on a batch job
+    assert llm._queue(fake.requests[0].priority) == "high"  # pyright: ignore[reportPrivateUsage]

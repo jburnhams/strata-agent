@@ -58,7 +58,7 @@ def test_errors_answer_with_the_sentence(server: str):
     status, body = call(server, "POST", "/api/runs", {"initial_user_message": "  "})
     assert (status, body) == (400, {"detail": "Enter a task prompt for the run.", "payload": None})
     assert call(server, "DELETE", "/api/runs/99")[0] == 404
-    assert call(server, "PUT", "/api/settings", {"default_priority": "urgent"})[0] == 400
+    assert call(server, "PUT", "/api/settings", {"default_priority": "asap"})[0] == 400
 
 
 def test_a_reload_on_any_screen_gets_the_app(server: str):

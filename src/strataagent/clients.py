@@ -23,6 +23,7 @@ def make_client(*args: Any, backend: str | None = None, **kwargs: Any) -> llm.Ll
         codex_command=settings.acp_codex_command(),
         groups=settings.acp_groups(),
         reserve=settings.acp_reserve_percent(),
+        explore=settings.acp_explore_share(),
         places=Places(settings.acp_concurrency()),
         timeout=timeout,
         odds=Odds(db.session),
