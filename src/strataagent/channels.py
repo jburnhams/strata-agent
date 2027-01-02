@@ -168,11 +168,12 @@ def deliver(s: Session, gh: ReviewGitHub, cfg: review_config.ReviewConfig) -> No
             posted = next(
                 (c.id for c in gh.issue_comments(repo, number) if c.body.lstrip().startswith((marker, legacy))), None
             )
+            allowed = resolve(gh, repo, number, clarify.rules_of(gate), cfg, spec.requested_by)
+            question, rules = render_question(gate, allowed)
             if posted is None:
-                allowed = resolve(gh, repo, number, clarify.rules_of(gate), cfg, spec.requested_by)
-                question, rules = render_question(gate, allowed)
                 posted = gh.post_issue_comment(repo, number, question)
-                engine.record_outbound_rewrite(s, gate.run_id, "gate_question", rules)
+            # Also for one found already posted: the stop that lost its ref lost this record with it.
+            engine.record_outbound_rewrite(s, gate.run_id, "gate_question", rules)
             gate.external_ref = str(posted)
         except HttpError as e:
             log.warning("could not post question %s on %s#%s: %s", gate.id, repo, number, e)

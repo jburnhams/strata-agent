@@ -177,11 +177,14 @@ Reviewers (and a mention's question) are sent a thinking effort: `review_effort_
 - **Read-only Q&A:** `@<bot> <question>` runs a short read-only pass (`ReadFile`, `Grep`, `ListFiles`, `FileDiff` only — no `Bash`, no `RunCheck`, no writes, capped at `QA_MAX_TURNS = 6` and `$0.50`) and replies in place (in-thread for inline comments, or in the PR conversation).
 - **Prompt-injection & authorisation guards:** bots and fork PRs are always skipped; only logins in `review.json`'s `tag_allow` (defaulting to the repository owner) may trigger. Untrusted text is sanitized (zero-width/bidi characters, HTML comments, and hidden HTML attributes stripped) and wrapped in per-run nonced `<external>` blocks separate from `<trigger_question>`, and every reply passes `rewrite_outbound`.
 
+## What the outbound check changed
+
+The post result records what the outbound text check changed under `rewrites`, and each delivery it changed (the review, thread replies, check annotations, a comment answer, a question and its outcome) writes an `outbound_rewrite` event on a run, with the rules that fired and a count of each, never the text. A thread reply is recorded once GitHub has it, and a check run's annotations once it is written; a review that ran no reviewer records on the pull request's latest earlier run.
+
 ## Not built
 
 - The **second model** that validates each finding (agent-design `spec/review.md` §5) and the aggregation across specialists: the review is one agent, which the design's matched-spend rule makes the baseline anyway.
 - **Webhook** triggers (polling only); the **fix** stage and `review-fix` pipeline; **delegation** (it posts as whoever owns the token); a sandbox for `RunCheck`; a web screen (the CLI and the run records are the interface).
-- The post result records what the outbound text check changed under `rewrites`, and each delivery it changed (the review, thread replies, check annotations, a comment answer, a question and its outcome) writes an `outbound_rewrite` event on a run, with the rules that fired and a count of each, never the text. A thread reply is recorded once GitHub has it, and a check run's annotations once it is written; a review that ran no reviewer records on the pull request's latest earlier run.
 
 ## Large pull requests
 

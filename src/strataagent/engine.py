@@ -390,7 +390,9 @@ def summarize_run(run: AgentRun) -> RunSummary:
 
 
 def _emit(s: Session, run: AgentRun, state: dict[str, Any], kind: str, payload: dict[str, Any]) -> None:
-    seq = int(state.get("next_seq", 0)) + 1
+    # After whatever the ledger holds too: a delivery may record on a run while its driver is waiting on the model.
+    last = s.scalar(select(func.max(RunEvent.seq)).where(RunEvent.run_id == run.id)) or 0
+    seq = max(int(state.get("next_seq", 0)), int(last)) + 1
     state["next_seq"] = seq
     s.add(
         RunEvent(
@@ -830,11 +832,8 @@ def record_outbound_rewrite(s: Session, run_id: int | None, delivery: str, rules
     run = s.get(AgentRun, run_id) if run_id is not None and rules else None
     if run is None:
         return
-    state: dict[str, Any] = json.loads(run.state_json)
-    last = s.scalar(select(func.max(RunEvent.seq)).where(RunEvent.run_id == run.id)) or 0
-    state["next_seq"] = max(int(state.get("next_seq", 0)), int(last))
-    _emit(s, run, state, "outbound_rewrite", {"delivery": delivery, "rules": dict(Counter(rules))})
-    run.state_json = json.dumps(state)
+    # The run's state is not written: a driver may hold it, and `_emit` numbers from the ledger itself.
+    _emit(s, run, {}, "outbound_rewrite", {"delivery": delivery, "rules": dict(Counter(rules))})
 
 
 def _admit(s: Session, run: AgentRun, state: dict[str, Any], spec: RunSpec, point: str) -> str | None:

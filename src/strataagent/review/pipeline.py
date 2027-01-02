@@ -68,7 +68,7 @@ from strataagent.review.diff import (
 from strataagent.review.envelope import SYSTEM_PROMPT, build_envelope, envelope_head, render_existing
 from strataagent.review.findings import Confidence, ReviewReport, parse_findings
 from strataagent.review.github import ReviewGitHub
-from strataagent.review.outbound import rewrite_outbound
+from strataagent.review.outbound import Rewrite, rewrite_outbound
 from strataagent.review.status import MARKER, ReviewStatus, annotation_level, watch_tools
 from strataagent.review.tools import ReviewWorkspace, make_report_findings, review_tools
 from strataagent.tools import ToolGroup, ToolSpec
@@ -1314,16 +1314,16 @@ def post_stage(rt: ReviewRuntime) -> pipelines.DeterministicStage:
             return {"result": {**result, "state": "clean" if not found else "all_held"}}
         if not rt.post_reviews or pinned:  # an earlier head is history: it is never posted, whatever the setting
             return {"result": {**result, "state": "dry_run"}}
+        fallback: list[Rewrite] = []  # what the check changed only for the body fallback
         try:
             review = post_review_retrying(rt, repo, number, head=head, body=plan.body, comments=plan.comments)
         except HttpError as e:
             if e.status != 422:
                 raise
-            review = post_review_retrying(
-                rt, repo, number, head=head, body=post.body_with_findings(plan, mention_allow=rt.cfg.mention_allow)
-            )
+            body = post.body_with_findings(plan, mention_allow=rt.cfg.mention_allow, rewrites=fallback)
+            review = post_review_retrying(rt, repo, number, head=head, body=body)
             result["fallback"] = "findings placed in the review body: GitHub refused a line comment"
-        engine.record_outbound_rewrite(s, run_id, "review", [r.kind for r in plan.rewrites])
+        engine.record_outbound_rewrite(s, run_id, "review", [r.kind for r in [*plan.rewrites, *fallback]])
         return {"result": {**result, "state": "posted", "review_id": review.id}}
 
     return pipelines.DeterministicStage(name="post", fn=run)

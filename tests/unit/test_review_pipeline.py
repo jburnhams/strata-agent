@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from strata_python.http_server import ScriptedServer
 
 from strataagent import llm
-from strataagent.models import PrReview, RunEvent
+from strataagent.models import AgentRun, PrReview, RunEvent
 from strataagent.review import dispatcher, pipeline, runbox
 from strataagent.review.config import CheckSpec, RepoConfig, ReviewConfig
 from tests.unit.test_engine import FakeLlm
@@ -526,3 +526,20 @@ def test_a_carried_on_conversation_with_nothing_pushed_keeps_what_it_could_have_
     assert pipeline.applies(unsaid, "<scope>\nNo new commits.\n</scope>") is None
     opening = "<changed_files>\nM .github/workflows/ci.yml (+1 -0)\n</changed_files>"
     assert pipeline.applies(data, opening) == {"TestsNote": False, "CiNote": True}
+
+
+def test_a_run_records_what_it_could_be_shown_and_a_review_with_no_run_uses_an_earlier_one(
+    http_server: ScriptedServer, remote: Remote, tmp_path: Path, db_session: Session
+) -> None:
+    script_pr(http_server, remote)
+    rt = runtime(http_server, remote, tmp_path, post_reviews=False)
+    row = dispatcher.review_pr(db_session, rt, REPO, 7, llm_client=FakeLlm(read_then_complete([FINDING])))
+    assert row is not None
+    run = db_session.scalars(select(AgentRun).where(AgentRun.pipeline_run_id == row.pipeline_run_id)).one()
+    assert json.loads(run.spec_json)["context"]["tool_applies"] == {
+        "TestsNote": True,
+        "CiNote": False,
+    }  # the PR adds a test
+    assert pipeline.rewrite_run(db_session, REPO, 7, row.pipeline_run_id) == run.id
+    assert pipeline.rewrite_run(db_session, REPO, 7, None) == run.id  # a pass-through: no run of its own
+    assert pipeline.rewrite_run(db_session, REPO, 8, None) is None
