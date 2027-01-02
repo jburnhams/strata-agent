@@ -182,6 +182,9 @@ class Kind:
     # Enrich the starting brief once before `run_authoring` stores sources or starts the run (never called on replay).
     prepare_brief: Callable[[dict[str, Any]], dict[str, Any]] | None = None
 
+    # What the first message adds from the prepared session (more text, and picture refs), for a source the brief only
+    # names by id. Not used where the caller writes the first message itself.
+    opening: Callable[[Any], tuple[str, list[str]]] | None = None
     # Brief fields that are files: each arrives as an uploaded artifact (`authoring/inputs.py`), never a path.
     file_fields: tuple[str, ...] = ()
     # Whether a passing result is sent to Flashtap as a draft, so a queued run needs to be told whether to.

@@ -1,5 +1,6 @@
 """Briefs that need a file: uploaded, referenced, located for the kind, and refused as a path."""
 
+import datetime
 import io
 import json
 from pathlib import Path
@@ -11,6 +12,7 @@ from PIL import Image
 from strataagent import artifacts, cli, db, engine, service
 from strataagent.authoring import inputs, runner, submit
 from strataagent.authoring.kinds.redraw import REDRAW
+from strataagent.models import VectorItem
 
 MODELS = {"author": "m", "judge": "m", "sanity": "m", "review": "m", "solver": "m", "blind": "m"}
 
@@ -210,3 +212,32 @@ def test_the_command_line_says_a_picture_is_too_big_before_sending_it(
     picture.write_bytes(png())
     with pytest.raises(ValueError, match="is over"):
         inputs.upload_named_files(REDRAW, {"image": str(picture)}, lambda _d, _t: pytest.fail("sent"))
+
+
+@pytest.mark.parametrize("name", ["vectorise_svg", "vectorise_scene"])
+def test_a_queued_vectorisation_is_shown_its_source(client: Any, name: str) -> None:
+    sha = client.post("/api/artifacts", content=png(), headers={"Content-Type": "image/png"}).json()["sha256"]
+    with db.session() as s:
+        item = VectorItem(
+            name="block",
+            stratum="synthetic",
+            description="a red block",
+            source_sha256=sha,
+            ground_truth_svg_sha256=None,
+            width=20,
+            height=10,
+            meta_json="{}",
+            created=datetime.datetime.now(datetime.UTC),
+        )
+        s.add(item)
+        s.commit()
+        item_id = item.id
+    r = client.post("/api/authoring", json={"kind": name, "brief": {"item_id": item_id}, "models": MODELS})
+    assert r.status_code == 200, r.text
+    with db.session() as s:
+        run = s.get_one(engine.AgentRun, r.json()["id"])
+        spec = engine.RunSpec.model_validate_json(run.spec_json)
+        assert spec.initial_image_refs == [sha]
+        assert f"artifact://{sha}" in spec.initial_user_message
+        rebuilt = runner.rebuild_session(run, spec, s)
+        assert (rebuilt.artifact is not None) is (name == "vectorise_scene")

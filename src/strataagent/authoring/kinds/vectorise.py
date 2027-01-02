@@ -71,7 +71,17 @@ def _vector(sess: AuthoringSession, ctx: ToolContext) -> v.VectorSession:
     policy = cast(v.scene.PolicyName, sess.brief.get("policy", "clean"))
     vs = v.start_vector_session(ctx.session, item, policy=policy, root=ctx.artifact_root)
     sess.state["vector_session"] = vs
+    # A scene run starts from the Arm B scene, at the start and again on every rebuild.
+    if sess.kind.name == "vectorise_scene" and sess.artifact is None:
+        sess.set_artifact(_artifact(vs, direct=False), {"name": "arm_b"}, produced_by="starter")
     return vs
+
+
+def _opening(sess: AuthoringSession) -> tuple[str, list[str]]:
+    """The source picture, which the brief names only by its item: a run queued over HTTP has nothing else to see it by."""
+    vs = cast(v.VectorSession, sess.state["vector_session"])
+    text = f"\nSource picture: '{vs.item_name}' ({vs.width}x{vs.height}, policy={vs.policy}), ref artifact://{vs.source_sha256}."
+    return text, [vs.source_sha256]
 
 
 def _artifact(vs: v.VectorSession, *, direct: bool) -> dict[str, Any]:
@@ -209,6 +219,7 @@ def _kind(name: str, prompt: str, criterion: str) -> Kind:
         edit_tool=False,
         record_result=record_result,
         prepare_session=_vector,
+        opening=_opening,
     )
 
 

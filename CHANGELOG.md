@@ -2,6 +2,15 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2027-01-02: a queued vectorisation is shown its source
+
+Found in review of agent-design's record of 2.2: a `vectorise_svg` or `vectorise_scene` run queued over HTTP had no source picture, and a
+scene run no starting scene. Only the arm command gave them.
+
+- `authoring/kind.py`, `runner.py`: `Kind.opening`, what the first message adds from the prepared session.
+- `authoring/kinds/vectorise.py`: the source's reference and picture; the Arm B scene is set up with the session, so a rebuild has it too.
+- `tests/unit/test_authoring_inputs.py`.
+
 ## 2027-01-02: every authoring kind through the queue
 
 Asked: plan item 2.2 (agent-design `tools-and-agents.md` §4k clause 10).
