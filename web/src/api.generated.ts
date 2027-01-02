@@ -2265,6 +2265,8 @@ export interface components {
             flashtap: {
                 [key: string]: unknown;
             };
+            /** Not Looked */
+            not_looked: string[];
             /**
              * Posted
              * @default false

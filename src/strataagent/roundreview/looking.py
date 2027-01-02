@@ -2,9 +2,9 @@
 
 The reviewer knows too much to see. Told that a tile is "dig", it wrote that the picture of a dog digging shows "dig"; told
 that a press draws an arrow, it looked at the result and saw one (the trial on the owner's reported rounds, 2027-01-01).
-So another model says first what is on the board, before and after a browser answered it. Two of its answers are
-settled by code: one picture that could be the answer as much as the right one, and one thing of a row left alone on a
-line. The rest it doubts, and the reviewer must settle each doubt as real or not before it may finish."""
+So another model says first what is on the board, before and after a browser answered it. One of its answers is
+settled by code: a picture that could be the answer as much as the right one. The rest it doubts, and the reviewer must
+settle each doubt as real or not before it may finish."""
 
 import base64
 import json
@@ -38,14 +38,19 @@ You have never seen this game. Say only what you see, not what it must be meant 
 
 - `pictures`: every separate drawing of a thing on the FIRST screen, in reading order, each with the plain words a child might
   say on seeing it, the likeliest first. Skip printed words, numbers and buttons. [] when there are none.
-- `left_alone`: things that belong in one row (the boxes of a pattern, the items of a line) that have run over on to a second
-  line with a single one alone on it: say which. "" when there is no such thing. A last choice button alone is not this.
+- `left_alone`: on the FIRST screen, things that belong in one row (the boxes of a pattern, the items of a line) that have run over on to a second
+  line with a single one alone on it: say which. "" when there is no such thing. Not this: the
+  answer choices, or a group of things to count inside a box, plate or frame (four drawn as three and one).
 - `doubts`: what would mislead or stop a child, at most {most}, worst first, [] when nothing would. `picture` is the screen it
   is on (1 or 2). Ask of each thing drawn: does it look like what the words call it? Could a printed number or letter be taken to
   tell something it does not? Do drawn things cover each other or run off an edge? Is it plain what to press?
   A small lamp with the word Wait or Go is a sign that tells when to start, not a button: leave it out. Do not say how many
   of a thing are drawn unless you can point to each one.
   Do not comment on taste, colour, empty space or how hard the question is."""
+LEFT_ALONE = (
+    "One of a row is left alone on a second line (real only where the row is read as one thing, such as a pattern; never a"
+    " group to count or the answer choices)."
+)
 SECOND = ", and then the same screen after somebody pressed things without knowing the answer"
 
 
@@ -158,7 +163,13 @@ def look(kit: kitlib.Kit, r: Mapping[str, Any], look_fn: LookFn, model: str) -> 
 
 def doubts(looks: Mapping[str, Look]) -> dict[str, tuple[str, Doubt]]:
     """Every doubt by the id the reviewer settles it by, with its round."""
-    each = [(rid, d) for rid, said in looks.items() for d in said.doubts]
+    each: list[tuple[str, Doubt]] = []
+    for rid, said in looks.items():
+        # A doubt and not a finding: in its first night as one, a group of four drawn as three and one was called a
+        # broken row, and good rounds were withdrawn on that alone.
+        if alone := said.left_alone.strip():
+            each.append((rid, Doubt(sees=alone, trouble=LEFT_ALONE)))
+        each += [(rid, d) for d in said.doubts]
     return {f"D{n}": x for n, x in enumerate(each, start=1)}
 
 
@@ -242,15 +253,6 @@ def findings(kit: kitlib.Kit, looks: Mapping[str, Look], settled: object = None)
         r = kit.round(rid)
         if r and (clash := _clash(r, said)):
             out.append(clash)
-        if said.left_alone.strip():
-            out.append(
-                _finding(
-                    rid, "visual", "One of a row is left alone on a second line",
-                    "A row that is read as one thing is broken up, and the one alone looks like something apart.",
-                    f"Seen on the board: {said.left_alone.strip()}",
-                    "Fit the row on one line, or split it so that no line holds a single one.",
-                )
-            )  # fmt: skip
     each = doubts(looks)
     for s in parse(settled)[0]:
         if s.holds != "no" and (had := each.pop(s.doubt.strip().upper(), None)):
