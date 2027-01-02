@@ -714,3 +714,7 @@ def test_the_annotations_a_check_run_was_sent_are_counted(http_server: ScriptedS
     note = {"path": "a.py", "start_line": 1, "end_line": 1, "annotation_level": "notice", "title": "t", "message": "m"}
     st.finish("done", "", 60, 60, result={"annotations": [note] * 60})
     assert st.annotations_sent == 50
+    off = make(http_server, [0.0])  # no Checks permission: nothing is written, so nothing counts as sent
+    off.gh.checks_off = True
+    off.finish("done", "", 1, 1, result={"annotations": [note]})
+    assert off.annotations_sent == 0

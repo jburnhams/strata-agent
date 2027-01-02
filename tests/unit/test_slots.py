@@ -74,7 +74,7 @@ def test_a_run_takes_one_slot_once(tmp_path: Path, monkeypatch: pytest.MonkeyPat
 
 
 def test_the_worker_offers_queued_runs_by_priority(db_session: Session, tmp_path: Path):
-    for priority in ("low", "normal", "high", "normal"):
+    for priority in ("low", "normal", "high", "urgent", "normal"):
         engine.create_run(
             db_session,
             engine.RunSpec(system_prompt="s", model="m", priority=priority, initial_user_message="go"),
@@ -87,4 +87,4 @@ def test_the_worker_offers_queued_runs_by_priority(db_session: Session, tmp_path
             return True
 
     worker.tick(db_session, llm_client=MagicMock(), artifact_root=tmp_path, slots=Pool(1, tmp_path / "slots"))
-    assert offered == ["high", "normal", "normal", "low"]
+    assert offered == ["urgent", "high", "normal", "normal", "low"]

@@ -28,17 +28,26 @@ def _object(text: str | None) -> dict[str, Any]:
     return cast(dict[str, Any], data) if isinstance(data, dict) else {}
 
 
-def drawn(s: Session, since: datetime) -> dict[int, dict[str, bool]]:
-    """`pr_reviews` id -> {name: drawn on} for every name that had a share above 0 when its runs were made."""
-    by_pipeline: dict[int, dict[str, bool]] = defaultdict(dict)
+def _contexts(s: Session, since: datetime) -> list[tuple[int, dict[str, Any], str]]:
+    """Each review run since then: its pipeline run, its spec's context and its opening message."""
     query = select(AgentRun.pipeline_run_id, AgentRun.spec_json).where(
         AgentRun.pipeline_run_id.is_not(None), AgentRun.created >= since
     )
+    out: list[tuple[int, dict[str, Any], str]] = []
     for pid, spec in s.execute(query):
-        context = _object(spec).get("context")
-        if pid is None or not isinstance(context, dict):
-            continue
-        c = cast(dict[str, Any], context)
+        decoded = _object(spec)
+        context = decoded.get("context")
+        if pid is not None and isinstance(context, dict):
+            out.append((pid, cast(dict[str, Any], context), str(decoded.get("initial_user_message") or "")))
+    return out
+
+
+def drawn(
+    s: Session, since: datetime, contexts: list[tuple[int, dict[str, Any], str]] | None = None
+) -> dict[int, dict[str, bool]]:
+    """`pr_reviews` id -> {name: drawn on} for every name that had a share above 0 when its runs were made."""
+    by_pipeline: dict[int, dict[str, bool]] = defaultdict(dict)
+    for pid, c, _ in _contexts(s, since) if contexts is None else contexts:
         shares = cast(dict[str, Any], c.get("tool_shares") or {})
         draws = cast(dict[str, Any], c.get("tool_draws") or {})
         for name, share in shares.items():
@@ -48,22 +57,16 @@ def drawn(s: Session, since: datetime) -> dict[int, dict[str, bool]]:
     return {rid: by_pipeline[pid] for rid, pid in s.execute(reviews) if pid in by_pipeline}
 
 
-def could_not_show(s: Session, since: datetime) -> dict[int, set[str]]:
+def could_not_show(
+    s: Session, since: datetime, contexts: list[tuple[int, dict[str, Any], str]] | None = None
+) -> dict[int, set[str]]:
     """`pr_reviews` id -> the names (as the setting spells them) that could have changed nothing there: a note for a kind of file the
     pull request does not have. Runs record it; for older ones the files listed in their opening message say, else the stored files
     while they are still those of the head reviewed, and with none of these the review is left out too."""
     notes = {shares.key(n): n for n in kindnotes.NOTES}
     recorded: dict[int, dict[str, bool]] = defaultdict(dict)
-    query = select(AgentRun.pipeline_run_id, AgentRun.spec_json).where(
-        AgentRun.pipeline_run_id.is_not(None), AgentRun.created >= since
-    )
     shared: dict[int, set[str]] = defaultdict(set)
-    for pid, spec in s.execute(query):
-        context = _object(spec).get("context")
-        if pid is None or not isinstance(context, dict):
-            continue
-        c = cast(dict[str, Any], context)
-        opening = str(_object(spec).get("initial_user_message") or "")
+    for pid, c, opening in _contexts(s, since) if contexts is None else contexts:
         if "tool_applies" not in c and "<changed_files>" in opening:  # what it was shown, from before that was recorded
             c = {**c, "tool_applies": kindnotes.could_show(kindnotes.changed_paths(opening))}
         shared[pid] |= {n for n in cast(dict[str, Any], c.get("tool_shares") or {}) if shares.key(n) in notes}
@@ -125,8 +128,9 @@ def _events(s: Session, pipelines: set[int]) -> dict[int, Counter[tuple[str, str
 
 def rows(s: Session, *, since: datetime, by_size: bool = False, only: str = "") -> list[dict[str, Any]]:
     """One row per (name, on/off[, size]): `compare.rows`' measures, then tokens and what the events say."""
-    draws = drawn(s, since)
-    inapplicable = could_not_show(s, since)
+    contexts = _contexts(s, since)
+    draws = drawn(s, since, contexts)
+    inapplicable = could_not_show(s, since, contexts)
 
     def keys(r: RdReviewRun) -> list[tuple[str, str, str]]:
         return [
