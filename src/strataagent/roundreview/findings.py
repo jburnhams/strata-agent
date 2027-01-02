@@ -53,6 +53,7 @@ class Finding(ApiModel):
     confidence: Confidence = "medium"
     suggestion: str = ""
     too_hard: bool | None = None  # asks more than a learner of its step or school year manages; None: not said
+    steps: list[int] | None = None  # for the kind: the steps it is about; None or empty: all of them
     word_change: WordChange | None = None
 
 
@@ -229,6 +230,12 @@ FINDINGS_SCHEMA: dict[str, Any] = {
                 "school year, manages. Needed on every `level` finding. Such a finding is major whatever you call it, and its "
                 "rounds are withdrawn.",
             },
+            "steps": {
+                "type": "array",
+                "items": {"type": "integer"},
+                "description": "For a finding on 'kind': the steps it is about, so that only their rounds are withdrawn for it. "
+                "Needed on a `level` finding on 'kind', even when it is every step; any other may leave it out when it is.",
+            },
             "word_change": {
                 "type": "object",
                 "description": "For a fault in the word list (category 'words'): the change you propose to one word.",
@@ -401,6 +408,11 @@ def gate(
                 f"finding {n}: say `too_hard`: true when it asks more than the learner manages, false when it is too easy or "
                 "too like its neighbour."
             )
+        if f.category == "level" and f.round == KIND and not f.steps:
+            problems.append(
+                f"finding {n}: say in `steps` which steps it is about (each one, if it is all): a major finding on 'kind' "
+                "withdraws tonight's rounds of those steps, and only those."
+            )
     return problems
 
 
@@ -425,9 +437,11 @@ def withdraw_too_hard(
     if year is not None and (not year.fits or year.unfit_steps):
         for step in year.unfit_steps or sorted(set(steps.values())):
             why.setdefault(step, year.why)
-    held = {f.round for f in [*out, *(counted or [])] if f.severity in HOLDS}
-    if KIND in held:
-        return out
+    holding = [f for f in [*out, *(counted or [])] if f.severity in HOLDS]
+    held = {f.round for f in holding}
+    for f in holding:  # a finding on the kind holds the rounds of the steps it is about
+        if f.round == KIND:
+            held |= {rid for rid, step in steps.items() if not f.steps or step in f.steps}
     return [
         *out,
         *(

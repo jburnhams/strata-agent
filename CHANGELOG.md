@@ -2,6 +2,18 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2027-01-02: a complaint about step 4 no longer takes out a round of step 0
+
+Found while scoring the review on sound rounds: findings about later steps, put on the kind, would have withdrawn the round
+of step 0 that was being reviewed.
+
+- `src/strataagent/roundreview/findings.py`: a finding's **new** `steps`, the steps one on the kind is about, needed when it
+  is in `level`. `withdraw_too_hard` lets such a finding answer for those steps only. Flashtap withdraws by it; an older
+  Flashtap ignores the field and withdraws them all, as before.
+- `src/strataagent/roundreview/harness.py`: tells the reviewer.
+- `web/openapi.json`, `web/src/api.generated.ts`, `web/src/mocks/fixtures.ts`; `tests/unit/test_round_demand.py`;
+  `docs/round-review.md`.
+
 ## 2027-01-02: every round the review calls too hard comes out of play
 
 Asked: whether the nightly review should withdraw rounds it finds too hard for their school year. The owner: "Withdraw all of

@@ -168,6 +168,8 @@ How to work:
    just reached the step manages, is major. Minor in `level` is for a step too easy, or too like its neighbour. Say which with
    `too_hard` on the finding: every round you call too hard, there or in `level_check` or `year_check`, is withdrawn before play.
    So say it of each round that is, and never of one that is not.
+   A fault of some steps goes on the rounds at those steps, or on 'kind' with `steps`: a kit of tonight's rounds may hold only
+   step 0, and a finding that step 4 is too hard must not take them out.
 12. Say what each picture shows, not what it is for. Asked for the picture of "hat", a learner may fairly pick the one for "man"
    if the man wears a hat. When you finish, `picture_check` lists each different picture with every word a learner
    might say on seeing it, from the Screenshot; leave none out because the tile is meant for another word. Code compares them

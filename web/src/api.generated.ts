@@ -1893,6 +1893,8 @@ export interface components {
              * @enum {string}
              */
             severity: "blocker" | "major" | "minor" | "nit";
+            /** Steps */
+            steps: number[] | null;
             /**
              * Suggestion
              * @default

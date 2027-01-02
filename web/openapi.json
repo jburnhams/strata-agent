@@ -2490,6 +2490,20 @@
       "title": "Severity",
       "type": "string"
      },
+     "steps": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "integer"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Steps"
+     },
      "suggestion": {
       "default": "",
       "title": "Suggestion",
@@ -2533,6 +2547,7 @@
      "confidence",
      "suggestion",
      "too_hard",
+     "steps",
      "word_change"
     ],
     "title": "Finding",

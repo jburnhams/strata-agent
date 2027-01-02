@@ -199,6 +199,10 @@ def test_every_round_a_review_calls_too_hard_is_withdrawn() -> None:
     hard = _level(1, manages=False)
     assert major([_hard("b", "major")], _level(), hard) == ["b", "c"]  # one finding had left `c` to be played
     assert major([], _level(), hard, counted=[_hard("kind", "major")]) == []  # the whole kind is held already
+    later = _hard("kind", "major").model_copy(update={"steps": [4]})
+    assert major([later], _level(), hard) == ["b", "c", "kind"]  # step 4's fault does not answer for step 1
+    both = later.model_copy(update={"steps": [1, 4]})
+    assert major([both], _level(), hard) == ["kind"]
     names = _level(1, must_read="Hal, Ann")
     assert major([], _level(), names) == ["b", "c"]
     assert major([], _level(), names, reading=True) == []
@@ -218,3 +222,5 @@ def test_a_level_finding_that_does_not_hold_a_round_says_which_way_it_is_wrong()
     assert "say `too_hard`" in why(_hard("a", too_hard=None))
     assert not why(_hard("a", too_hard=False))
     assert not why(_hard("a", "major", too_hard=None))
+    assert "which steps it is about" in why(_hard("kind", "major"))
+    assert not why(_hard("kind", "major").model_copy(update={"steps": [4]}))
