@@ -724,12 +724,13 @@ def _pages(rt: ReviewRuntime, data: dict[str, Any], paths: list[str]) -> list[st
     return _PAGES[key]
 
 
-def applies(data: dict[str, Any], opening: str) -> dict[str, bool]:
+def applies(data: dict[str, Any], opening: str) -> dict[str, bool] | None:
     """`tool_applies` for a review's run. A conversation carried on with nothing pushed keeps its system prompt and is not sent the files
-    again, so it keeps what the earlier run could have been shown."""
+    again, so it keeps what the earlier run could have been shown; None (not recorded, so `impact` judges by the stored files) when that
+    run does not say either."""
     fu = cast(dict[str, Any] | None, data.get("followup"))
-    if fu is not None and fu.get("resume_applies") is not None and "<changed_files>" not in opening:
-        return cast(dict[str, bool], fu["resume_applies"])
+    if fu is not None and fu.get("resume_run_id") and "<changed_files>" not in opening:
+        return cast(dict[str, bool] | None, fu.get("resume_applies"))
     return kindnotes.could_show(kindnotes.changed_paths(opening))
 
 
@@ -794,7 +795,7 @@ def review_stage(
                     now, data, sandbox_engine
                 ),  # which tools this review was offered, for the runs to be told apart afterwards
                 "tool_shares": shares_for(rt, data),
-                "tool_applies": applies(data, opening),
+                **({"tool_applies": could} if (could := applies(data, opening)) is not None else {}),
                 "tool_reveal": reveal_for(rt, data),
                 "context_restarts": restarts_for(rt, data),
                 # only when it serves this review's `run_python`, so a comparison never counts a review that had no tool

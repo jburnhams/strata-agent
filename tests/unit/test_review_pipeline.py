@@ -520,7 +520,9 @@ def rewrites(db_session: Session) -> dict[str, dict[str, int]]:
 
 def test_a_carried_on_conversation_with_nothing_pushed_keeps_what_it_could_have_been_shown() -> None:
     before = {"TestsNote": True, "CiNote": False}
-    data = {"followup": {"resume_applies": before}}
+    data = {"followup": {"resume_run_id": 1, "resume_applies": before}}
     assert pipeline.applies(data, "<scope>\nNo new commits.\n</scope>") == before
+    unsaid = {"followup": {"resume_run_id": 1, "resume_applies": None}}  # an earlier run that recorded nothing
+    assert pipeline.applies(unsaid, "<scope>\nNo new commits.\n</scope>") is None
     opening = "<changed_files>\nM .github/workflows/ci.yml (+1 -0)\n</changed_files>"
     assert pipeline.applies(data, opening) == {"TestsNote": False, "CiNote": True}
