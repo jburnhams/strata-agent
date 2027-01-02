@@ -12,6 +12,7 @@ from typing import Any, Literal, cast
 from pydantic import Field, ValidationError, field_validator
 from strata_python.contracts import ApiModel
 
+from strataagent import streaks
 from strataagent.review.diff import ReviewDiff
 
 Severity = Literal["blocker", "major", "minor"]
@@ -98,6 +99,7 @@ def parse_findings(raw: object) -> tuple[list[Finding], list[str]]:
     if raw is None:
         return [], []
     if not isinstance(raw, list):
+        streaks.note_shape("findings")
         return [], ["`findings` must be a list (an empty list when there is nothing to report)."]
     found: list[Finding] = []
     problems: list[str] = []
@@ -105,6 +107,7 @@ def parse_findings(raw: object) -> tuple[list[Finding], list[str]]:
         try:
             found.append(Finding.model_validate(item))
         except ValidationError as e:
+            streaks.note_invalid(e, "findings", "*")
             wrong = "; ".join(f"{'.'.join(str(p) for p in x['loc'])}: {x['msg']}" for x in e.errors())
             problems.append(f"finding {n}: {wrong}. Send the finding again with this put right; do not drop it.")
     return found, problems

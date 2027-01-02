@@ -7,6 +7,8 @@ from typing import Any, Literal, cast
 from pydantic import Field, ValidationError
 from strata_python.contracts import ApiModel
 
+from strataagent import streaks
+
 Severity = Literal["blocker", "major", "minor", "nit"]
 Category = Literal[
     "wrong_answer",  # the keyed answer is not right, or a wrong tile is right
@@ -158,6 +160,7 @@ def parse_year(raw: object) -> tuple[YearCheck | None, list[str]]:
     try:
         return YearCheck.model_validate(raw), []
     except ValidationError as e:
+        streaks.note_invalid(e, "year_check")
         return None, [f"year_check: {w}" for w in wrongs(e)]
 
 
@@ -238,6 +241,7 @@ def parse(raw: object) -> tuple[list[Finding], list[str]]:
     if raw is None:
         return [], []
     if not isinstance(raw, list):
+        streaks.note_shape("findings")
         return [], ["`findings` must be a list (an empty list when there is nothing to report)."]
     found: list[Finding] = []
     problems: list[str] = []
@@ -245,6 +249,7 @@ def parse(raw: object) -> tuple[list[Finding], list[str]]:
         try:
             found.append(Finding.model_validate(item))
         except ValidationError as e:
+            streaks.note_invalid(e, "findings", "*")
             problems += [f"finding {n}: {w}" for w in wrongs(e)]
     return found, problems
 
@@ -256,6 +261,7 @@ def parse_negative(raw: object) -> tuple[list[int] | None, list[str]]:
     if not isinstance(raw, list) or not all(
         isinstance(x, int) and not isinstance(x, bool) for x in cast(list[Any], raw)
     ):
+        streaks.note_shape("negative_steps")
         return None, [f"`negative_steps` is a list of step numbers, such as [2, 3] or [], not {raw!r}."]
     return sorted(set(cast(list[int], raw))), []
 
@@ -293,6 +299,7 @@ def wrongs(e: ValidationError) -> list[str]:
 def parse_level(raw: object) -> tuple[list[StepLevel], list[str]]:
     """What a review says of each step, and what is wrong with how it says it."""
     if not isinstance(raw, list):
+        streaks.note_shape("level_check")
         return [], [
             "`level_check` is required: one entry for each step, on whether a learner who just reached it manages."
         ]
@@ -302,6 +309,7 @@ def parse_level(raw: object) -> tuple[list[StepLevel], list[str]]:
         try:
             out.append(StepLevel.model_validate(item))
         except ValidationError as e:
+            streaks.note_invalid(e, "level_check", "*")
             problems += [f"level_check {n}: {w}" for w in wrongs(e)]
     return out, problems
 

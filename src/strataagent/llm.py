@@ -136,6 +136,8 @@ class LlmResponse(ApiModel):
     resolved_model: str = ""
     # The strata-models registry key that served the call (`strata.model` of a chat answer): what a later call of the same run prefers.
     served_by: str = ""
+    # The vendor a routing provider (OpenRouter) sent the call to: each keeps its own prompt cache.
+    vendor: str = ""
     usage: LlmUsage = Field(default_factory=LlmUsage)
     batch_id: str | None = None
     # The thinking behind this answer, as strata-models gives it: opaque, for the next request to send back as it is (`thinking.py`).
@@ -200,37 +202,61 @@ class LlmClient(Protocol):
 
 @dataclass
 class CacheCollapse:
-    """Recorded when a provider's reported cache-read drops unexpectedly below the established prefix."""
+    """A response that read back less of the prompt cache than was established (agent-design `triggers-and-runs.md` §10)."""
 
     established_tokens: int
     cache_read_tokens: int
     missed_tokens: int
-    reason: str = "unexpected"
+    reason: str  # unexpected, unknown, ttl_expired or compacted
+
+
+# Only these two are events: the others say why a cold read is no surprise.
+REPORTED_COLLAPSES = frozenset({"unexpected", "unknown"})
 
 
 class CacheTracker:
-    """Tracks the established prompt-cache prefix across turns (proposal 2 in agent-design `spec/`)."""
+    """The established prompt-cache prefix of one model within one conversation. A provider that reports no cache counts at all
+    establishes nothing, so has nothing to collapse from (the design's `unreported`)."""
 
     def __init__(self, *, min_drop_ratio: float = 0.05, min_missed_tokens: int = 2000) -> None:
         self.min_drop_ratio = min_drop_ratio
         self.min_missed_tokens = min_missed_tokens
         self.established_tokens = 0
+        self.quiet = False  # reported, and no healthy read-back since: a prefix that moves every request reports once
+        self.at = 0.0  # when the previous request of this model was counted
 
-    def observe(self, usage: LlmUsage) -> CacheCollapse | None:
-        """Update the high-water cached prefix and return a `CacheCollapse` if cache reads dropped sharply."""
-        collapse: CacheCollapse | None = None
-        if self.established_tokens > 0 and usage.cache_read < self.established_tokens:
-            missed = self.established_tokens - usage.cache_read
-            ratio = missed / self.established_tokens
-            if missed >= self.min_missed_tokens and ratio > self.min_drop_ratio:
-                collapse = CacheCollapse(
-                    established_tokens=self.established_tokens,
-                    cache_read_tokens=usage.cache_read,
-                    missed_tokens=missed,
-                )
+    def observe(
+        self, usage: LlmUsage, *, now: float = 0.0, retention: float | None = None, compacted: bool = False
+    ) -> CacheCollapse | None:
+        """The collapse `usage` shows, if any. `retention` is the provider's window in seconds, None when it publishes none."""
         confirmed = usage.cache_read + usage.cache_write
-        if confirmed > self.established_tokens:
-            self.established_tokens = confirmed
+        missed = self.established_tokens - usage.cache_read
+        since, self.at = now - self.at, now
+        if not (
+            self.established_tokens > 0
+            and missed >= self.min_missed_tokens
+            and missed / self.established_tokens > self.min_drop_ratio
+        ):
+            if usage.cache_read > 0:
+                self.quiet = False
+            self.established_tokens = max(self.established_tokens, confirmed)
+            return None
+        if compacted:
+            reason = "compacted"
+        elif retention is None:
+            reason = "unknown"
+        else:
+            reason = "ttl_expired" if since > retention else "unexpected"
+        collapse = CacheCollapse(
+            established_tokens=self.established_tokens,
+            cache_read_tokens=usage.cache_read,
+            missed_tokens=missed,
+            reason=reason,
+        )
+        self.established_tokens = confirmed
+        if reason not in REPORTED_COLLAPSES or self.quiet:
+            return None
+        self.quiet = True
         return collapse
 
 
@@ -288,6 +314,13 @@ def _run_s(raw: object) -> float | None:
     return float(value) if isinstance(value, int | float) else None
 
 
+def _vendor(raw: object) -> str:
+    """`strata.served_by` of a chat answer, or `served_by` of a job's result: who a routing provider sent the call to."""
+    at: Any = cast(dict[str, Any], raw) if isinstance(raw, dict) else {}
+    value = (at.get("strata") or at).get("served_by")
+    return value if isinstance(value, str) else ""
+
+
 def _reasoning_state(raw: object) -> dict[str, Any] | None:
     """The thinking in an answer (strata_python's ChatAnswer does not carry it): on the message of a chat answer, beside the text in a job's result
     (a batch, or a call that was followed)."""
@@ -308,6 +341,7 @@ def _from_chat_answer(ans: sm.ChatAnswer, raw: object = None) -> LlmResponse:
         stop_reason=ans.stop_reason,
         resolved_model=ans.model or "",
         served_by=_served_by(raw),
+        vendor=_vendor(raw),
         usage=LlmUsage(
             tokens_in=ans.usage.tokens_in,
             tokens_out=ans.usage.tokens_out,

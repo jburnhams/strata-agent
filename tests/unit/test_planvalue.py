@@ -141,6 +141,8 @@ def test_a_run_with_any_call_of_unknown_value_has_no_total() -> None:
                 list_cost_usd=None,
                 effective_cost_usd=None,
                 peak_context=0,
+                model="m",
+                resolved_model=None,
             ),
         )
 

@@ -5016,10 +5016,28 @@
    "RunDigest": {
     "description": "Deterministic run-level friction telemetry computed from the event ledger (`memory.md` §3d).",
     "properties": {
+     "cache_collapse_reasons": {
+      "additionalProperties": {
+       "type": "integer"
+      },
+      "title": "Cache Collapse Reasons",
+      "type": "object"
+     },
      "cache_collapses": {
       "default": 0,
       "title": "Cache Collapses",
       "type": "integer"
+     },
+     "cache_read_ratio": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Cache Read Ratio"
      },
      "context_overflows": {
       "default": 0,
@@ -5106,6 +5124,8 @@
      "normalisations",
      "rollbacks",
      "cache_collapses",
+     "cache_collapse_reasons",
+     "cache_read_ratio",
      "context_overflows",
      "unread_count",
      "problems_reported",
@@ -6357,6 +6377,10 @@
       "title": "Authoring Report Problem Share",
       "type": "string"
      },
+     "cache_retention": {
+      "title": "Cache Retention",
+      "type": "string"
+     },
      "cluster_merge_similarity": {
       "title": "Cluster Merge Similarity",
       "type": "string"
@@ -6744,6 +6768,7 @@
      "acp_google_plan",
      "acp_reserve_percent",
      "acp_explore_percent",
+     "cache_retention",
      "acp_concurrency",
      "acp_command",
      "acp_agy_command",

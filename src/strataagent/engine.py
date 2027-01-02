@@ -29,7 +29,7 @@ from sqlalchemy import func, or_, select, text, update
 from sqlalchemy.orm import Session
 from strata_python.contracts import ApiModel
 
-from strataagent import artifacts, llm, thinking
+from strataagent import artifacts, llm, settings, streaks, thinking
 from strataagent.continuations import (
     Continuation,
     SpinoffPolicy,
@@ -49,6 +49,14 @@ RunStatus = Literal[
     "queued", "running", "waiting_llm", "waiting_tool", "waiting_human", "done", "failed", "blocked", "budget_exhausted"
 ]
 TERMINAL_STATUSES: frozenset[str] = frozenset({"done", "failed", "blocked", "budget_exhausted"})
+
+# Which status a final turn should give depends on why the work stopped, which only the model knows: a retry with a larger
+# budget can help with a lack of room but not with a lack of access or of a decision.
+FINAL_STATUS = (
+    "If your ending has a status: budget_exhausted if more room could get the work further; blocked only if something more "
+    "room cannot fix stops it, such as missing access or a decision a person must make, and say what; failed if the work "
+    "failed."
+)
 logger = logging.getLogger(__name__)
 
 DRIVEN_AT = "driven_at"  # run state: when a driver first took the run up (`max_seconds` counts from then)
@@ -174,6 +182,10 @@ class RunDigest(ApiModel):
     normalisations: int = 0
     rollbacks: int = 0
     cache_collapses: int = 0
+    cache_collapse_reasons: dict[str, int] = Field(default_factory=dict[str, int])  # collapses by their classification
+    cache_read_ratio: float | None = (
+        None  # prompt tokens read from the cache, over all prompt tokens; None with no usage
+    )
     context_overflows: int = 0
     unread_count: int = 0
     problems_reported: int = 0
@@ -226,6 +238,15 @@ class EventRecord(ApiModel):
     created: datetime.datetime
 
 
+def _cache_read_ratio(run: AgentRun | None) -> float | None:
+    if run is None:
+        return None
+    prompt = max(
+        run.tokens_in, run.cache_read + run.cache_write
+    )  # some providers count the cache apart, as `context_of`
+    return round(run.cache_read / prompt, 4) if prompt else None
+
+
 def compute_run_digest(s: Session, run_id: int, *, unread_count: int = 0) -> RunDigest:
     """Compute a deterministic `RunDigest` for `run_id` from its persisted `RunEvent`s and `ProblemReport`s."""
     rows = s.scalars(select(RunEvent).where(RunEvent.run_id == run_id).order_by(RunEvent.seq)).all()
@@ -238,6 +259,7 @@ def compute_run_digest(s: Session, run_id: int, *, unread_count: int = 0) -> Run
     normalisations = 0
     rollbacks = 0
     cache_collapses = 0
+    collapse_reasons: Counter[str] = Counter()
     context_overflows = 0
     monitor_notes = 0
     max_tool_result_chars = 0
@@ -260,6 +282,7 @@ def compute_run_digest(s: Session, run_id: int, *, unread_count: int = 0) -> Run
                 max_tool_result_chars = tc
         elif row.kind == "cache_collapse":
             cache_collapses += 1
+            collapse_reasons[str(p.get("reason") or "unexpected")] += 1
         elif row.kind == "context_overflow":
             context_overflows += 1
             llm_errors += 1
@@ -296,6 +319,8 @@ def compute_run_digest(s: Session, run_id: int, *, unread_count: int = 0) -> Run
         normalisations=normalisations,
         rollbacks=rollbacks,
         cache_collapses=cache_collapses,
+        cache_collapse_reasons=dict(collapse_reasons),
+        cache_read_ratio=_cache_read_ratio(s.get(AgentRun, run_id)),
         context_overflows=context_overflows,
         unread_count=unread_count,
         problems_reported=problems,
@@ -452,9 +477,10 @@ def _stub_trailing_tool_batch(
     *,
     floor: int,
     artifact_root: Path | None,
-) -> int:
-    """Offload trailing unseen tool results above `floor` chars into `<artifact>` stubs (Proposal 3)."""
+) -> tuple[int, int]:
+    """Offload trailing unseen tool results above `floor` chars into `<artifact>` stubs (Proposal 3); how many, and the bytes moved."""
     stubbed = 0
+    moved = 0
     seen_tool = False
     for msg in reversed(messages):
         if msg.get("role") != "tool":
@@ -475,7 +501,8 @@ def _stub_trailing_tool_batch(
             )
             msg["content"] = artifacts.format_stub(ref, artifacts.preview_text(content))
             stubbed += 1
-    return stubbed
+            moved += len(content.encode())
+    return stubbed, moved
 
 
 # What a run's context policy keeps in its state; a continued run (after an infrastructure failure) keeps it too, so it carries on with the model it had.
@@ -676,7 +703,7 @@ def _restart_from_summary(
     ]
     state["restarts"] = int(state.get("restarts") or 0) + 1
     state["ctx_last"] = 0
-    state["cache_established"] = 0  # the new conversation has nothing cached yet: its first reads are no collapse
+    state["caches"] = {}  # the new conversation has nothing cached yet: its first reads are no collapse
     state["described_tools"] = []  # a description given with a tool's first result went with the old conversation
     state["restarted"] = {"tokens_before": before, "transcript": f"artifact://{transcript.sha256}"}
 
@@ -881,7 +908,6 @@ def create_run(
     state: dict[str, Any] = {
         "messages": messages,
         "effective_system_prompt": resolved_system_prompt,
-        "cache_established": 0,
         "final_turn_steered": False,
         "overflow_retried": False,
         "unread": [],
@@ -1000,7 +1026,7 @@ def spawn_subagent(
     return create_run(s, child_spec, parent_run_id=parent.id)
 
 
-def _count_usage(s: Session, run: AgentRun, state: dict[str, Any], usage: llm.LlmUsage) -> None:
+def _count_usage(s: Session, run: AgentRun, state: dict[str, Any], usage: llm.LlmUsage, vendor: str = "") -> None:
     """Add one model request's usage to the run's totals and its context and cache measures."""
     # A total that leaves a call out would read as what was paid: one call of unknown value leaves the run's unknown.
     used = usage.tokens_in or usage.tokens_out
@@ -1036,10 +1062,22 @@ def _count_usage(s: Session, run: AgentRun, state: dict[str, Any], usage: llm.Ll
     state["ctx_last"] = seen
     state["ctx_peak"] = max(int(state.get("ctx_peak") or 0), seen)
 
+    # One established prefix for each model, and vendor behind it, of this conversation: a move to another starts its own.
+    model = run.resolved_model or run.model
+    key = f"{model}@{vendor}" if vendor else model
+    caches = cast(dict[str, dict[str, Any]], state.setdefault("caches", {}))
     tracker = llm.CacheTracker()
-    tracker.established_tokens = int(state.get("cache_established", 0))
-    collapse = tracker.observe(usage)
-    state["cache_established"] = tracker.established_tokens
+    held = caches.get(key) or {}
+    tracker.established_tokens = int(held.get("established", 0))
+    tracker.quiet = bool(held.get("quiet"))
+    tracker.at = float(held.get("at", 0.0))
+    collapse = tracker.observe(
+        usage,
+        now=float(state.pop("requested_at", None) or time.time()),
+        retention=settings.cache_retention_seconds(model),
+        compacted=bool(state.pop("compacted", False)),
+    )
+    caches[key] = {"established": tracker.established_tokens, "quiet": tracker.quiet, "at": tracker.at}
     if collapse is not None:
         _emit(
             s,
@@ -1105,7 +1143,7 @@ def _apply_response(
         state["served_by"] = (
             resp.served_by
         )  # the first answer's model: later calls prefer it while its group still has it (llm.preferring)
-    _count_usage(s, run, state, resp.usage)
+    _count_usage(s, run, state, resp.usage, resp.vendor)
     _record_restart(s, run, state, spec.context_policy)
 
     keep_thinking = bool(resp.reasoning_state and state.get("request_prefix"))
@@ -1154,7 +1192,7 @@ def _apply_response(
                     s,
                     run,
                     state,
-                    status="failed",
+                    status="budget_exhausted",  # the final turn's run is out of room, not unable to do the work
                     outcome={"error": "stopped_without_ending_tool", "text": resp.text},
                     reason="stopped_without_ending_tool",
                 )
@@ -1169,7 +1207,9 @@ def _apply_response(
                     }
                 )
             return
-        _finish_run(s, run, state, status="done", outcome={"status": "done", "summary": resp.text})
+        # A run with no ending tool answers in text; on a final turn that answer is what there was room for, not a finish.
+        status = "budget_exhausted" if state.get("final_turn_steered") else "done"
+        _finish_run(s, run, state, status=status, outcome={"status": status, "summary": resp.text})
         return
 
     _apply_tool_calls(
@@ -1351,9 +1391,9 @@ def _apply_tool_calls(
     ending_rejected = (
         False  # an ending tool was called and refused (its verification failed): the model may fix and call it again
     )
-    streaks: dict[str, int] = cast(dict[str, int], state.setdefault("tool_error_streaks", {}))
     note_threshold = spec.budgets.consecutive_error_note_threshold
-    triggered_monitors: list[tuple[str, int]] = continuation.get("monitors", [])
+    # Every call of this response that ran, for the streaks (`streaks.step`): carried over a park, counted once at the end.
+    answered: list[tuple[str, list[str] | None, str]] = [tuple(a) for a in continuation.get("answered", [])]
 
     def park(remaining: list[llm.LlmToolCall], task: dict[str, Any] | None, waits_for: int | None = None) -> None:
         state["mcp_turn"] = {
@@ -1364,7 +1404,7 @@ def _apply_tool_calls(
             "pinned": pinned_images,
             "not_exclusive": not_exclusive,
             "bookkeeping": bookkeeping_recorded,
-            "monitors": triggered_monitors,
+            "answered": answered,
         }
         run.status = "waiting_tool"
 
@@ -1433,11 +1473,12 @@ def _apply_tool_calls(
                 {"id": tc.id, "server": pending.server, "tool": pending.tool, "task_id": pending.task_id}
             )
         if res.is_error:
-            streaks[tc.name] = int(streaks.get(tc.name, 0)) + 1
-            if note_threshold > 0 and streaks[tc.name] == note_threshold:
-                triggered_monitors.append((tc.name, streaks[tc.name]))
+            ignored = "summary" if tc.name in tools.ending_names() else "description" if tc.name == "Bash" else None
+            asked = tc.arguments if res.args is None else res.args  # as it ran: an alias is the same call
+            keys = streaks.failure(res.text, asked, invalid=res.invalid, ignored=ignored)
+            answered.append((tc.name, keys, res.text[:600]))
         elif res.outcome is None:
-            streaks[tc.name] = 0
+            answered.append((tc.name, None, ""))
         if res.is_error and tc.name in tools.ending_names() and res.ending_status is None:
             ending_rejected = True
         if not res.is_error and tools.is_final_turn_bookkeeping(tc.name):
@@ -1510,8 +1551,9 @@ def _apply_tool_calls(
                 }
             )
         if res.ending_status is not None:
-            outcome: dict[str, Any] = dict(res.ending_payload or {"status": res.ending_status})
-            _finish_run(s, run, state, status=res.ending_status, outcome=outcome)
+            status = res.ending_status
+            outcome: dict[str, Any] = dict(res.ending_payload or {"status": status})
+            _finish_run(s, run, state, status=status, outcome=outcome)
             return
         if res.waiting_gate_id is not None and not res.is_error:
             # The tool opened a clarify gate in this same transaction: park the run until it is answered, with no model call.
@@ -1522,7 +1564,11 @@ def _apply_tool_calls(
             park(calls[index + 1 :], None)
             return
 
-    for tool_name, streak in triggered_monitors:
+    latest = {name: text for name, keys, text in answered if keys is not None}
+    held: dict[str, Any] = state.setdefault("error_streaks", {})
+    for tool_name, streak, failing in streaks.step(held, [(name, keys) for name, keys, _ in answered]):
+        if note_threshold <= 0 or streak != note_threshold:
+            continue
         _emit(
             s,
             run,
@@ -1534,12 +1580,7 @@ def _apply_tool_calls(
             {
                 "role": "user",
                 "monitor_note": True,
-                "content": (
-                    f"<system-reminder>Monitor note (consecutive_tool_errors): `{tool_name}` has failed "
-                    f"{streak} consecutive times. Re-read the error message carefully, fix the failing arguments "
-                    f"using the values it suggested, or choose a different approach rather than repeating the same call."
-                    f"</system-reminder>"
-                ),
+                "content": streaks.note(tool_name, streak, failing, latest[tool_name]),
             }
         )
 
@@ -1595,27 +1636,48 @@ def _apply_tool_calls(
 
 
 def _handle_overflow(
-    s: Session, run: AgentRun, spec: RunSpec, state: dict[str, Any], *, artifact_root: Path | None
+    s: Session,
+    run: AgentRun,
+    spec: RunSpec,
+    state: dict[str, Any],
+    *,
+    endings: list[str],
+    artifact_root: Path | None,
 ) -> bool:
-    """Stub trailing tool results once on ContextOverflowError; return True if caller should retry."""
+    """A provider refused a request for its length (agent-design `spec/formats.md`, the overflow ladder): stub the trailing results and
+    send it once more, then the final-turn steer with `budget_exhausted`, and an infrastructure failure when even that does not fit.
+    True if the caller should send again."""
     if "summarising" in state:  # the request itself did not fit: take it back, so the results behind it can be stubbed
         cancel_summary(state)
         state["restart_spent"] = True
     if not state.get("overflow_retried"):
-        stubbed = _stub_trailing_tool_batch(
+        stubbed, moved = _stub_trailing_tool_batch(
             s, run.id, state["messages"], floor=spec.budgets.overflow_stub_floor, artifact_root=artifact_root
         )
         state["overflow_retried"] = True
-        _emit(s, run, state, "context_overflow", {"stubbed_results": stubbed})
+        if stubbed:
+            state["compacted"] = True  # what follows was shortened here, so a cold cache next is no surprise
+        _emit(s, run, state, "context_overflow", {"stubbed_results": stubbed, "moved_bytes": moved})
         if stubbed > 0:
             return True
     if not state.get("final_turn_steered"):
         state["final_turn_steered"] = True
+        named = f"one of {', '.join(endings)}" if endings else "an ending tool"
         state["messages"].append(
-            {"role": "user", "content": "Context limit reached. Call an ending tool now with your best status."}
+            {
+                "role": "user",
+                "content": (f"Context limit reached. This is your final turn: call {named} now. {FINAL_STATUS}"),
+            }
         )
         return True
-    _finish_run(s, run, state, status="failed", outcome={"error": "context_overflow"}, reason="context_overflow")
+    _finish_run(
+        s,
+        run,
+        state,
+        status="failed",
+        outcome={"error": "context_overflow", "failure_kind": "infra_failure"},
+        reason="context_overflow",
+    )
     return False
 
 
@@ -1962,7 +2024,7 @@ def step_run(
         except llm.ContextOverflowError:
             _job_ended(run, state)
             run.status = "running"
-            _handle_overflow(s, run, spec, state, artifact_root=artifact_root)
+            _handle_overflow(s, run, spec, state, endings=sorted(tools.ending_names()), artifact_root=artifact_root)
             _end_step(s, run, state)
             return run
         except llm.LlmError as e:
@@ -2031,7 +2093,7 @@ def step_run(
                     "role": "user",
                     "content": (
                         f"Budget exhausted ({exhausted}). This is your final turn: call one of "
-                        f"{', '.join(sorted(tools.ending_names()))} now."
+                        f"{', '.join(sorted(tools.ending_names()))} now. {FINAL_STATUS}"
                     ),
                 }
             )
@@ -2087,6 +2149,7 @@ def step_run(
     ):
         try:
             request = build_request()
+            state["requested_at"] = time.time()
             job_id = llm_client.submit_async(request.model_copy(update={"submit_key": _submit_key(run, state)}))
         except llm.LlmError as e:
             _emit(s, run, state, "llm_error", {"error": str(e)[:500], "kind": type(e).__name__, "retries": e.retries})
@@ -2102,6 +2165,7 @@ def step_run(
     # request is built (it reads the history), the checkpoint is committed with a lease, and the lease is checked on the way back.
     for _attempt in range(2):
         request = build_request()
+        state["requested_at"] = time.time()
         token = _begin_lease(s, run, state)
 
         def on_wait(reason: str, seconds: float, token: str = token) -> None:
@@ -2129,7 +2193,7 @@ def step_run(
             return run
         except llm.ContextOverflowError:
             _end_lease(s, run.id, token)
-            if _handle_overflow(s, run, spec, state, artifact_root=artifact_root):
+            if _handle_overflow(s, run, spec, state, endings=sorted(tools.ending_names()), artifact_root=artifact_root):
                 endings_only = bool(state.get("final_turn_steered"))
                 continue
             _end_step(s, run, state)
@@ -2449,6 +2513,7 @@ def resume_from_human(s: Session, run: AgentRun, answer: str, *, gate_id: int) -
         raise ValueError(f"Run {run.id} is {run.status}, not waiting for a person.")
     state: dict[str, Any] = json.loads(run.state_json)
     state["messages"].append({"role": "user", "content": answer, "human_answer": True})
+    state.pop("error_streaks", None)  # a principal's message ends every streak
     _emit(s, run, state, "gate_resolved", {"gate_id": gate_id, "kind": "clarify"})
     run.state_json = json.dumps(state)
     run.status = "queued"
