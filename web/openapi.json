@@ -8223,9 +8223,7 @@
      "content": {
       "image/*": {
        "schema": {
-        "contentMediaType": "application/octet-stream",
-        "title": "Data",
-        "type": "string"
+        "format": "binary"
        }
       }
      },
@@ -8241,16 +8239,6 @@
        }
       },
       "description": "Successful Response"
-     },
-     "422": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/HTTPValidationError"
-        }
-       }
-      },
-      "description": "Validation Error"
      }
     },
     "summary": "Post Artifact"

@@ -4145,7 +4145,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "image/*": string;
+                "image/*": unknown;
             };
         };
         responses: {
@@ -4156,15 +4156,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ArtifactRef"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

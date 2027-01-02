@@ -2,14 +2,11 @@
 
 The same task as `strataagent.redraw` in its plainest profile (shapes added, edited and removed by the author, the picture
 seen after each change, the task's own pairwise judge asked in both orders) as a kind of the authoring engine in keep-revert
-mode. The brief is `{"image": "artifact://<sha256>", "brief": text, "criteria": [...], "background": "#fff"}`; the picture is read from the
-path when a run starts and again by the judge (the path, not the picture, is what the run records, so a private still stays
-out of the repository). The artifact is `{"shapes": [...]}` (the shapes of `strata_python.svg.Drawing`, bottom to top, sized
+mode. The brief is `{"image": "artifact://<sha256>", "brief": text, "criteria": [...], "background": "#fff"}`; the picture is
+read from the upload's place in the artifact store (`_files`, located at each start and rebuild) for the author and the
+judge, and the run records the reference, never the picture, so a private still stays out of the repository. The artifact is `{"shapes": [...]}` (the shapes of `strata_python.svg.Drawing`, bottom to top, sized
 as the picture); a patch is `{"add": [...], "edit": [{"id", ...changes}], "remove": [ids]}`.
-
-Not carried over, so a result here is the author's own drawing: the pixel tools (`trace_parts`, `trace_pattern`,
-`check_positions`, colour sampling, `compare`) and the retrospective. They are what made the redraw task cheap in turns, and they
-are the next thing to port if this kind is to replace it."""
+The pixel tools of the old redraw task are the kind's own tools (`redraw/pixeltools.py`)."""
 
 import io
 import json

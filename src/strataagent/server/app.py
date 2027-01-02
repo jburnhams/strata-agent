@@ -48,7 +48,8 @@ import os
 from collections.abc import Sequence
 from typing import Annotated
 
-from fastapi import Body, FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import PlainTextResponse, Response
 from sqlalchemy.orm import Session
 from strata_python import web
@@ -216,10 +217,21 @@ def create_app() -> FastAPI:
     def get_run_trace(run_id: int, s: DbSession) -> PlainTextResponse:
         return PlainTextResponse(engine.export_trace_jsonl(s, run_id), media_type="application/x-ndjson")
 
-    @app.post("/api/artifacts")
-    def post_artifact(s: DbSession, data: Annotated[bytes, Body(media_type="image/*")]) -> artifacts.ArtifactRef:
+    picture_body = {"requestBody": {"required": True, "content": {"image/*": {"schema": {"format": "binary"}}}}}
+
+    @app.post("/api/artifacts", openapi_extra=picture_body)
+    async def post_artifact(s: DbSession, request: Request) -> artifacts.ArtifactRef:
         """Upload a file for a brief to name (a picture; the type is read from the bytes)."""
-        return authoring_inputs.store_upload(s, data)
+        # Only an image type: a browser preflights it, so another site's page cannot post here.
+        if not request.headers.get("content-type", "").startswith("image/"):
+            raise HTTPException(415, "Send the picture's bytes as the body, with an image/* content type.")
+        # Counted as it arrives, so the limit bounds the memory a sender can make us use.
+        data = bytearray()
+        async for chunk in request.stream():
+            data += chunk
+            if len(data) > authoring_inputs.MAX_UPLOAD_BYTES:
+                raise HTTPException(413, f"The upload is over {authoring_inputs.MAX_UPLOAD_BYTES} bytes.")
+        return await run_in_threadpool(authoring_inputs.store_upload, s, bytes(data))
 
     @app.get("/api/artifacts/{sha256}")
     def get_artifact(sha256: str, s: DbSession) -> artifacts.ArtifactRef:

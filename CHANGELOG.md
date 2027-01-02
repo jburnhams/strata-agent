@@ -8,7 +8,7 @@ Asked: plan item 2.2 (agent-design `tools-and-agents.md` §4k clause 10).
 
 - `src/strataagent/authoring/inputs.py`: **new**. A brief's files are uploaded artifacts: a kind declares them (`Kind.file_fields`), the
   command line uploads them, the service refuses a path, and the engine finds the stored file at each start and rebuild.
-- `src/strataagent/server/app.py`: **new** `POST /api/artifacts` (pictures only, read from the bytes, 25 MB).
+- `src/strataagent/server/app.py`: **new** `POST /api/artifacts` (pictures only, read from the bytes, refused past 25 MB while still arriving).
 - `src/strataagent/authoring/submit.py`, `cli.py`: `submit` takes every kind and gains `--code-mode`; `author` goes through the same upload and
   intake, and still runs in its own process. `author` now drops a brief's `_` keys and `flashtap_url`, as `submit` did (`--flashtap-url` stays).
 - `authoring/kind.py`, `kinds/`: `file_fields` and `drafts`. Only drafting kinds need `FLASHTAP_URL` to be queued, so `round_spec` no longer does.

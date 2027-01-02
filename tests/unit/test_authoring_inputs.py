@@ -104,17 +104,45 @@ def test_only_drafting_kinds_need_a_flashtap_server(client: Any, monkeypatch: py
     )
     assert r.status_code == 200, json.dumps(r.json())
 
+    r = client.post("/api/authoring", json={"kind": "story", "brief": {}, "models": MODELS})
+    assert r.status_code == 400, r.text
+    assert "FLASHTAP_URL" in r.text
 
-def test_every_registered_kind_is_taken_over_http(client: Any) -> None:
-    """Item 2.2's test: none is refused for being the kind it is. A `{}` brief is prepared as far as the kind gets it."""
-    submit.kind_named("story")  # registers them
-    for name in sorted(submit.KINDS):
+
+def test_every_registered_kind_is_taken_over_http(client: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Item 2.2's test: the route takes each kind as far as the queue. Only a kind with files refuses an empty brief."""
+    queued: list[str] = []
+
+    class Run:
+        id = 1
+
+    def queue(_s: Any, kind: Any, _brief: dict[str, Any], **_kw: Any) -> tuple[Any, None]:
+        queued.append(kind.name)
+        return Run(), None
+
+    summary = client.post(
+        "/api/authoring", json={"kind": "diagram_solo", "brief": {}, "draft": False, "models": MODELS}
+    ).json()
+    monkeypatch.setattr(submit.runner, "queue_authoring", queue)
+    monkeypatch.setattr(submit.store, "get_run", lambda _s, _id: summary)
+    for name, kind in sorted(submit.KINDS.items()):
         r = client.post("/api/authoring", json={"kind": name, "brief": {}, "draft": False, "models": MODELS})
-        assert "No such kind" not in r.text
-        assert r.status_code != 422
+        if kind.file_fields:
+            assert r.status_code == 400, (name, r.text)
+            assert "artifact://" in r.text
+        else:
+            assert r.status_code == 200, (name, r.text)
+    assert queued == sorted(n for n, k in submit.KINDS.items() if not k.file_fields)
     r = client.post("/api/authoring", json={"kind": "sculpture", "brief": {}})
     assert r.status_code == 400
     assert "No such kind" in r.text
+
+
+def test_upload_refuses_other_content_types_and_an_over_long_body(client: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    assert client.post("/api/artifacts", content=png(), headers={"Content-Type": "text/plain"}).status_code == 415
+    monkeypatch.setattr(inputs, "MAX_UPLOAD_BYTES", 10)
+    r = client.post("/api/artifacts", content=png(), headers={"Content-Type": "image/png"})
+    assert r.status_code == 413, r.text
 
 
 def test_author_goes_through_the_same_intake(
