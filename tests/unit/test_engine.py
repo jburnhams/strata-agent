@@ -1329,10 +1329,26 @@ def test_a_success_ends_the_failures_before_it_in_the_same_response(db_session: 
 
 
 def test_an_overflow_with_nothing_to_stub_does_not_excuse_the_next_cold_read(db_session: Session, tmp_path: Path):
-    fake = FakeLlm([llm.ContextOverflowError("too long"), llm.LlmResponse(text="done")])
+    noop = ToolSpec(
+        name="noop",
+        description="Nothing",
+        parameters={"type": "object", "properties": {}},
+        handler=lambda _c, _a: ToolResult(text="ok"),
+    )
+    fake = FakeLlm(
+        [
+            llm.LlmResponse(
+                tool_calls=[llm.LlmToolCall(id="c1", name="noop", arguments={})],
+                usage=llm.LlmUsage(tokens_in=10_000, cache_write=10_000),
+            ),
+            llm.ContextOverflowError("too long"),
+            llm.LlmResponse(text="done", usage=llm.LlmUsage(tokens_in=10_000, cache_write=10_000)),
+        ]
+    )
     run = engine.create_run(db_session, engine.RunSpec(model="m", priority="high", initial_user_message="go"))
-    engine.drive_run(db_session, run.id, llm_client=fake, tools=ToolGroup([]), artifact_root=tmp_path)
-    assert "compacted" not in json.loads(db_session.scalars(select(AgentRun.state_json)).one())
+    engine.drive_run(db_session, run.id, llm_client=fake, tools=ToolGroup([noop]), artifact_root=tmp_path)
+    collapses = [e.payload["reason"] for e in engine.list_events(db_session, run.id) if e.kind == "cache_collapse"]
+    assert collapses == ["unknown"]  # model "m" has no published window, and nothing here was shortened
 
 
 def test_a_run_with_no_ending_tool_that_ran_out_of_room_is_not_done(db_session: Session, tmp_path: Path):
