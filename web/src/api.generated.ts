@@ -1913,6 +1913,8 @@ export interface components {
              * @enum {string}
              */
             severity: "blocker" | "major" | "minor" | "nit";
+            /** Steps */
+            steps: number[] | null;
             /**
              * Suggestion
              * @default
@@ -1920,6 +1922,8 @@ export interface components {
             suggestion: string;
             /** Title */
             title: string;
+            /** Too Hard */
+            too_hard: boolean | null;
             word_change: components["schemas"]["WordChange"] | null;
         };
         /**

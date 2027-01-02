@@ -32,6 +32,7 @@ AnswersBy = Literal["choice", "placing", "one_entry", "several_entries"]
 Confidence = Literal["low", "medium", "high"]
 KIND = "kind"  # a finding about the kind as a whole, not one round
 MAX_FINDINGS = 30
+HOLDS = ("blocker", "major")  # the severities Flashtap withdraws a round for
 
 
 class WordChange(ApiModel):
@@ -51,6 +52,8 @@ class Finding(ApiModel):
     evidence: str = Field(min_length=5)
     confidence: Confidence = "medium"
     suggestion: str = ""
+    too_hard: bool | None = None  # asks more than a learner of its step or school year manages; None: not said
+    steps: list[int] | None = None  # for the kind: the steps it is about; None or empty: all of them
     word_change: WordChange | None = None
 
 
@@ -221,6 +224,18 @@ FINDINGS_SCHEMA: dict[str, Any] = {
             },
             "confidence": {"type": "string", "enum": ["low", "medium", "high"]},
             "suggestion": {"type": "string", "description": "The fix, in a sentence (optional)."},
+            "too_hard": {
+                "type": "boolean",
+                "description": "Whether this says the round asks more than a learner who has just reached the step, or of its "
+                "school year, manages. Needed on every `level` finding. Such a finding is major whatever you call it, and its "
+                "rounds are withdrawn.",
+            },
+            "steps": {
+                "type": "array",
+                "items": {"type": "integer"},
+                "description": "For a finding on 'kind': the steps it is about, so that only their rounds are withdrawn for it. "
+                "Needed on a `level` finding on 'kind', even when it is every step; any other may leave it out when it is.",
+            },
             "word_change": {
                 "type": "object",
                 "description": "For a fault in the word list (category 'words'): the change you propose to one word.",
@@ -388,4 +403,59 @@ def gate(
         if key in seen:
             problems.append(f"finding {n}: repeats an earlier finding on {f.round}.")
         seen.add(key)
+        if f.category == "level" and f.severity not in HOLDS and f.too_hard is None:
+            problems.append(
+                f"finding {n}: say `too_hard`: true when it asks more than the learner manages, false when it is too easy or "
+                "too like its neighbour."
+            )
+        if f.category == "level" and f.round == KIND and not f.steps:
+            problems.append(
+                f"finding {n}: say in `steps` which steps it is about (each one, if it is all): a major finding on 'kind' "
+                "withdraws tonight's rounds of those steps, and only those."
+            )
     return problems
+
+
+def withdraw_too_hard(
+    found: list[Finding],
+    levels: list[StepLevel],
+    year: YearCheck | None,
+    *,
+    steps: Mapping[str, int],
+    reading: bool = False,
+    counted: list[Finding] | None = None,
+) -> list[Finding]:
+    """`found`, with every round the review calls too hard held by a major finding, so that Flashtap withdraws it.
+
+    The owner, 2027-01-02, asked whether such rounds should come out of play: all of them, opinion or not. Two ways
+    were left for one to be played: a finding that said so and was called minor, and a step said to be too hard whose
+    other rounds had no finding, since one major on one round satisfied the gates. `steps` is each round's step."""
+    out = [f.model_copy(update={"severity": "major"}) if f.too_hard and f.severity not in HOLDS else f for f in found]
+    why = {
+        c.step: f"{c.does}: {c.why}" for c in levels if not c.manages or (c.must_read.strip() and not reading)
+    }  # a step's own reason is closer to the round than the year's
+    if year is not None and (not year.fits or year.unfit_steps):
+        for step in year.unfit_steps or sorted(set(steps.values())):
+            why.setdefault(step, year.why)
+    holding = [f for f in [*out, *(counted or [])] if f.severity in HOLDS]
+    held = {f.round for f in holding}
+    for f in holding:  # a finding on the kind holds the rounds of the steps it is about
+        if f.round == KIND:
+            held |= {rid for rid, step in steps.items() if not f.steps or step in f.steps}
+    return [
+        *out,
+        *(
+            Finding(
+                round=rid,
+                severity="major",
+                category="level",
+                title=f"Step {step} is too hard for its learner",
+                body=f"The review says this step asks too much. {why[step]}",
+                evidence="The review's own answer for this step (`level_check` or `year_check`).",
+                suggestion=year.instead if year else "",
+                too_hard=True,
+            )
+            for rid, step in steps.items()
+            if step in why and rid not in held
+        ),
+    ]

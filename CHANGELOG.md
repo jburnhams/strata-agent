@@ -2,6 +2,43 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2027-01-02: a complaint about step 4 no longer takes out a round of step 0
+
+Found while scoring the review on sound rounds: findings about later steps, put on the kind, would have withdrawn the round
+of step 0 that was being reviewed.
+
+- `src/strataagent/roundreview/findings.py`: a finding's **new** `steps`, the steps one on the kind is about, needed when it
+  is in `level`. `withdraw_too_hard` lets such a finding answer for those steps only. Flashtap withdraws by it; an older
+  Flashtap ignores the field and withdraws them all, as before.
+- `src/strataagent/roundreview/harness.py`: tells the reviewer.
+- `web/openapi.json`, `web/src/api.generated.ts`, `web/src/mocks/fixtures.ts`; `tests/unit/test_round_demand.py`;
+  `docs/round-review.md`.
+
+## 2027-01-02: every round the review calls too hard comes out of play
+
+Asked: whether the nightly review should withdraw rounds it finds too hard for their school year. The owner: "Withdraw all of
+them".
+
+- `src/strataagent/roundreview/findings.py`: **new** `withdraw_too_hard` and a finding's `too_hard`. Most such rounds were
+  withdrawn already, since "too hard is never minor"; two kinds still got through. A finding that said so but was called minor
+  is now major, and a step said to be too hard holds every one of its rounds, where one finding on one round had been enough.
+  A minor `level` finding must say which way it is wrong.
+- `src/strataagent/roundreview/harness.py`: applies it when a review completes, and tells the reviewer what it does.
+- `src/strataagent/roundreview/cases.py`: the severities that withdraw are kept in one place.
+- `web/openapi.json`, `web/src/api.generated.ts`, `web/src/mocks/fixtures.ts`: a finding's `too_hard`.
+- `tests/unit/test_round_demand.py`, `tests/unit/test_round_review.py`; `docs/round-review.md`.
+
+## 2027-01-02: two pictures of one thing are found in template rounds too
+
+Asked: score the round review on rounds the owner had reported. The second model saw both dogs in a round that asked for "dog", and nothing was reported.
+
+- `src/strataagent/roundreview/kit.py`: a template's kit names its pictures without their set (`dog`, not `noto:dog`), which
+  read as a word printed on the tile, so neither check for two pictures of one thing had ever run on a template round. They
+  get their set as the kit is read. **New** `above`: what is shown over the tiles, which a template keeps under `stimulus`; a
+  speaker there is no picture, and a word printed there is one to read, so two pictures of it are still a clash. `drawn` moves here from `pictures.py`. An answer may name a picture with or without its set.
+- `src/strataagent/roundreview/pictures.py`, `src/strataagent/roundreview/looking.py`: use both.
+- `tests/unit/test_round_pictures.py`; `docs/round-review.md`.
+
 ## 2027-01-02: every authoring kind through the queue
 
 Asked: plan item 2.2 (agent-design `tools-and-agents.md` §4k clause 10).
