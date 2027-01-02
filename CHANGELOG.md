@@ -2,6 +2,15 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2027-01-02: a piece named by its picture is that piece
+
+The blind solver put every picture on the right letter in a matching round and was counted as disagreeing with the key on five
+boards of eight: it named the pieces by their pictures, as the round shows them, and the key has their ids (problem report 2926).
+
+- `roundreview/kit.py`: `judge` takes a piece of a place round by its picture's name, with or without its
+  set, when no id or word fits. The speaker drawn on tiles with no picture names none.
+- `tests/unit/test_round_review.py`.
+
 ## 2027-01-02: a queued vectorisation is shown its source
 
 Found in review of agent-design's record of 2.2: a `vectorise_svg` or `vectorise_scene` run queued over HTTP had no source picture, and a

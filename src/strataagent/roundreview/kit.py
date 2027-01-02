@@ -353,6 +353,12 @@ def _says(answer: Any, keyed: Any) -> bool:
     return isinstance(keyed, str | int) and _parts(answer) == _parts(keyed)
 
 
+def _picture_name(picture: Any) -> str:
+    """A picture's name without its set, or nothing for the speaker that stands on every tile with no picture."""
+    name = str(picture or "").strip().casefold()
+    return "" if name in SPEAKERS else name.removeprefix("noto:")
+
+
 def judge(r: Mapping[str, Any], answer: Any, mark: Marker | None = None) -> tuple[bool, str]:
     """Whether `answer` is right for the round, and what a learner would hear: an option id for a choose round, a mapping
     of place id to piece ids for a place round, and for any other round the answer as a string (parts joined by `+`,
@@ -414,25 +420,28 @@ def judge(r: Mapping[str, Any], answer: Any, mark: Marker | None = None) -> tupl
     placed = cast(dict[str, Any], answer)
     used: set[str] = set()  # a piece is one thing: it sits in one place, once
     blind = cast(Json, r.get("blind") or {})
-    words = {
-        str(t["id"]): str(t.get("word") or "").casefold()
-        for t in cast(list[Json], [*(blind.get("options") or []), *(blind.get("pieces") or [])])
-    }
+    # What a piece may be called beside its id: its word, then its picture's name, which the round as shown also gives
+    # (the solver put "noto:police-car" on p, was right, and was counted as disagreeing on five boards of eight).
+    shown = cast(list[Json], [*(blind.get("options") or []), *(blind.get("pieces") or [])])
+    words = {str(t["id"]): str(t.get("word") or "").strip().casefold() for t in shown}
+    drawn_as = {str(t["id"]): _picture_name(t.get("picture")) for t in shown}
     wanted: dict[str, list[Any]] = {}
     for p in cast(list[Json], k["places"]):
         want: Any = placed.get(p["id"]) or []
         # One piece named by itself ("n0"), not in a list: the intent is clear.
         wanted[p["id"]] = cast(list[Any], [want] if isinstance(want, str) else want)
-    by_id = {str(v) for vs in wanted.values() for v in vs}  # pieces named outright: no word may take one of these
+    by_id = {str(v) for vs in wanted.values() for v in vs}  # pieces named outright: no name may take one of these
     for p in cast(list[Json], k["places"]):
         got: list[str] = []
         for v in wanted[p["id"]]:
             x = str(v)
             if x not in words and x not in p["takes"]:  # an id is never read as a word: it names that piece
-                # Its word: any piece of that word still free, as two "l" tiles are one letter to whoever places them.
+                # Its name: any piece of that name still free, as two "l" tiles are one letter to whoever places them.
                 said = x.strip().casefold()
                 taken = used | set(got) | by_id
-                x = next((i for i in p["takes"] if words.get(i) == said and i not in taken), x)
+                free = [i for i in p["takes"] if i not in taken]
+                by_word = next((i for i in free if words.get(i) == said), None)
+                x = by_word or next((i for i in free if drawn_as.get(i) and drawn_as[i] == _picture_name(x)), x)
             got.append(x)
         if len(got) != p["holds"] or len(set(got)) != len(got) or not set(got) <= set(p["takes"]) or used & set(got):
             return False, "Not yet."
