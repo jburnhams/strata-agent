@@ -704,6 +704,8 @@ def cmd_round_review(a: argparse.Namespace) -> int:
                     + (f" NOT REVIEWED, handed back as major: {r.unreviewed}" if r.unreviewed and r.posted else "")
                     + (f" ERROR {r.error}" if r.error else "")
                 )
+                for n in r.not_looked:
+                    print(f"    {n}")
             withdrawn = sum(bool(r.unreviewed) and r.posted for r in done.reviews)
             print(
                 f"  templates waiting={done.waiting} reviewed={sum(r.posted for r in done.reviews) - withdrawn} "

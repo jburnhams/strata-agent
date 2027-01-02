@@ -72,6 +72,18 @@ answered, so a stop in between lost it. Needs strata-models #434; an older one i
 - `tests/unit/test_acp.py`: the unpriced count is asserted exactly (review comment on #352).
 - `docs/implementation-plan.md`: 1.7 done; `docs/overview.md`: how a parked turn is found again; `AGENTS.md`: the strata-python floor.
 
+## 2027-01-02: a group of four drawn as three and one is no broken row
+
+The second night's review withdrew rounds of More or fewer and Same number for "One of a row is left alone on a second
+line": the model that looks had named a group to count, in its tile, and code made that a major finding with nobody able to
+say no.
+
+- `roundreview/looking.py`: one left alone is now a doubt that the reviewer settles from the board, as the others are; the
+  looker is told that groups to count and answer choices are not it.
+- `roundreview/made.py`, `cli.py`: `round-review --made` prints and returns `not_looked`, the boards the second model
+  could not look at, which nothing recorded for a night's run.
+- `tests/unit/test_round_looking.py`, `test_round_made.py`, `docs/round-review.md`.
+
 ## 2027-01-01: a counted drawing is held to its own number
 
 Found by the review of #360: the count rule of #355 had a drawing reported when it differed from the number in the question, but a

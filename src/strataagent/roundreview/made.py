@@ -66,6 +66,7 @@ class MadeReviewOut(ApiModel):
     flashtap: dict[str, Any] = Field(default_factory=lambda: cast(dict[str, Any], {}))
     unreviewed: str = ""  # why its rounds could not be reviewed; they were handed back as a major finding
     error: str = ""  # a fault of the run: its rounds stay due
+    not_looked: list[str] = Field(default_factory=lambda: cast(list[str], []))  # boards the second model never saw
 
 
 class MadeBatchOut(ApiModel):
@@ -205,6 +206,7 @@ def review_made(
                     ],
                 )
             one.run_id, one.cost_usd = res.run.id, float(res.run.cost_usd)
+            one.not_looked = list(res.not_looked)
             out.spent_usd += one.cost_usd
         except (KeyError, ValueError, RuntimeError, OSError, subprocess.SubprocessError) as e:
             s.rollback()

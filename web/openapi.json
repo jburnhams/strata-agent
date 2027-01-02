@@ -3427,6 +3427,13 @@
       "title": "Flashtap",
       "type": "object"
      },
+     "not_looked": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Not Looked",
+      "type": "array"
+     },
      "posted": {
       "default": false,
       "title": "Posted",
@@ -3471,7 +3478,8 @@
      "posted",
      "flashtap",
      "unreviewed",
-     "error"
+     "error",
+     "not_looked"
     ],
     "title": "MadeReviewOut",
     "type": "object"
