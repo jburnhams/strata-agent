@@ -240,5 +240,11 @@ def test_a_queued_vectorisation_is_shown_its_source(client: Any, name: str) -> N
         assert spec.initial_image_refs == [sha]
         assert f"artifact://{sha}" in spec.initial_user_message
         rebuilt = runner.rebuild_session(run, spec, s)
-        assert (rebuilt.artifact is not None) is (name == "vectorise_scene")
+        if name == "vectorise_svg":
+            assert rebuilt.artifact is None
+        else:
+            assert rebuilt.artifact is not None
+            shown = {k: rebuilt.artifact[k] for k in ("source_sha256", "width", "height")}
+            assert shown == {"source_sha256": sha, "width": 20, "height": 10}
+            assert rebuilt.artifact["scene"] == rebuilt.state["vector_session"].current.model_dump(mode="json")
         assert rebuilt.passed == rebuilt.artifact  # an unchanged starter that passes the gate is already the result
