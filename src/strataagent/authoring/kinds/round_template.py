@@ -56,14 +56,15 @@ from strataagent.models import (
     AuthoringRun,
     ProblemReport,
 )
+from strataagent.roundreview import harness as round_review_harness
 from strataagent.tap_only import WRITER
 from strataagent.tools import ToolContext, ToolResult, ToolSpec
 
 VERIFY_SEEDS = 200
-# The round review, declared as the run it is (`roundreview/harness.py`, TEMPLATE and TEMPLATE_VERSION).
+# The round review, declared as the run it is.
 ROUND_REVIEW = RunReader(
-    template="round-review.review",
-    version=1,
+    template=round_review_harness.TEMPLATE,
+    version=round_review_harness.TEMPLATE_VERSION,
     why="Only a reviewer that plays the sampled rounds blind, sees the screenshots and has a second model solve them finds an ambiguous or wrong round; the code checks cannot.",
     max_cost_usd=2.0,
     max_tokens_in=4_000_000,

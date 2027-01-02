@@ -2,21 +2,25 @@
 read, and replayed from the record."""
 
 import json
+from collections.abc import Generator
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from strataagent import engine
+from strataagent import db, engine
 from strataagent.authoring import runner
-from strataagent.authoring.kind import Reader, RunReader, Verdict, as_child, register
+from strataagent.authoring.kind import Reader, ReaderContext, RunReader, Verdict, as_child, register
+from strataagent.authoring.kinds import round_spec, round_template
 from strataagent.authoring.kinds.round_spec import ROUND_SPEC
 from strataagent.authoring.kinds.round_template import ROUND_REVIEW, ROUND_TEMPLATE
 from strataagent.models import AgentRun, RunEvent
 from strataagent.roundreview import harness
+from strataagent.tools import ToolContext
 from tests.unit.test_authoring import REVERT, Readers, _call, _complete, _run
 
 AS_RUN = RunReader("fake.review", 3, "nothing else can tell", 0.5, 1000)
@@ -27,6 +31,35 @@ def test_the_round_review_is_declared_by_template_on_both_round_kinds() -> None:
     for kind in (ROUND_TEMPLATE, ROUND_SPEC):
         (review,) = [r for r in kind.readers if r.name == "review"]
         assert review.as_run == ROUND_REVIEW
+
+
+@pytest.mark.parametrize("module", [round_template, round_spec])
+def test_a_round_kinds_review_asks_for_the_run_as_the_authors_child(
+    module: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    class Asked(Exception):
+        pass
+
+    seen: dict[str, Any] = {}
+
+    def run_round_review(_s: Any, _kit: Any, **kw: Any) -> Any:
+        seen.update(kw)
+        raise Asked
+
+    @contextmanager
+    def session() -> Generator[object]:
+        yield object()
+
+    monkeypatch.setattr(db, "session", session)
+    monkeypatch.setattr(harness, "run_round_review", run_round_review)
+    monkeypatch.setattr(module, "make_kit", lambda *a, **k: (tmp_path, []))
+    rc = ReaderContext(
+        tool=ToolContext(session=cast(Session, object()), run_id=77), client=None, as_run=ROUND_REVIEW, candidate="abc"
+    )
+    with pytest.raises(Asked):
+        module.review({}, {}, "haiku", None, rc)
+    assert (seen["parent_run_id"], seen["reader_of"]) == (77, "abc")
+    assert (seen["max_cost_usd"], seen["max_tokens_in"]) == (ROUND_REVIEW.max_cost_usd, ROUND_REVIEW.max_tokens_in)
 
 
 def test_a_run_reader_says_why_and_takes_the_run_that_asked() -> None:

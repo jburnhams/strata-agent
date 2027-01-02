@@ -291,4 +291,6 @@ def test_a_reader_is_paid_from_room_of_its_own_in_the_root_ledger_and_its_turns_
     root.cost_usd = 0.5
     reader.cost_usd = 2.5
     db_session.commit()
-    assert engine.ledger_reason(db_session, root, root_spec) == "max_cost_usd (3.0) reached"
+    assert (
+        engine.ledger_reason(db_session, root, root_spec) == "tree max_cost_usd (3.0 = 1.0 + 2.0 for readers) reached"
+    )

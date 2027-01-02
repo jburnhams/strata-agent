@@ -844,6 +844,19 @@ def _tree_usage(s: Session, root: AgentRun) -> tuple[int, int, float]:
     return turns, tokens_in, cost
 
 
+def _with_reader_room(reason: str, budgets: RunBudgets) -> str:
+    """A tree stop on a ceiling the readers' room widened, worded so the sum is not read as the root's own limit."""
+    own, room = (
+        (budgets.max_cost_usd, budgets.reader_cost_usd)
+        if reason.startswith("max_cost_usd")
+        else (budgets.max_tokens_in, budgets.reader_tokens_in)
+    )
+    if reason.startswith("max_turns") or not room:
+        return reason
+    name = reason.split(" ", 1)[0]
+    return f"tree {name} ({own + room} = {own} + {room} for readers) reached"
+
+
 def ledger_reason(s: Session, run: AgentRun, spec: RunSpec, *, count_turns: bool = True) -> str | None:
     """The hard-budget check every admission point uses (`run-spec.md` §3, budget admission points).
 
@@ -865,6 +878,8 @@ def ledger_reason(s: Session, run: AgentRun, spec: RunSpec, *, count_turns: bool
     # A reading asked for on the root's last turn must still run, so the root's turns do not stop a reader.
     turns_stop = count_turns and not spec.context.get(READER_OF)
     reason = _usage_reason(turns, tokens_in, cost, allowed, count_turns=turns_stop)
+    if reason:
+        reason = _with_reader_room(reason, root_spec.budgets)
     return reason or (_time_reason(root, root_spec.budgets) if count_turns else None)
 
 
