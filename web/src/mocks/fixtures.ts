@@ -184,7 +184,7 @@ export const initialRuns: RunSummary[] = [
     cache_write: 1200,
     cost_usd: 0.0042,
     list_cost_usd: 0.0042,
-    effective_cost_usd: 0.0003,
+    effective_cost_usd: null,
     unpriced_requests: 0,
     thinking_returned: 3,
     thinking_sent: 2,
