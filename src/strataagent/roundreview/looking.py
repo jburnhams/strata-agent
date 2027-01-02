@@ -40,6 +40,7 @@ You have never seen this game. Say only what you see, not what it must be meant 
   say on seeing it, the likeliest first. Skip printed words, numbers and buttons. [] when there are none.
 - `left_alone`: things that belong in one row (the boxes of a pattern, the items of a line) that have run over on to a second
   line with a single one alone on it: say which. "" when there is no such thing. A last choice button alone is not this.
+  Nor are two amounts put one above the other to compare, or a last row that is shorter because some are left over.
 - `doubts`: what would mislead or stop a child, at most {most}, worst first, [] when nothing would. `picture` is the screen it
   is on (1 or 2). Ask of each thing drawn: does it look like what the words call it? Could a printed number or letter be taken to
   tell something it does not? Do drawn things cover each other or run off an edge? Is it plain what to press?
@@ -235,6 +236,15 @@ def _clash(r: Mapping[str, Any], said: Look) -> Finding | None:
     )  # fmt: skip
 
 
+def _rows(r: Mapping[str, Any]) -> bool:
+    """Whether the board was asked for in rows: two amounts to compare, or what is left over when rows are filled. Such a row
+    never wraps, so a short one is the question. Nine of thirteen rounds the looker called broken were these (2027-01-02)."""
+    blind = cast(Mapping[str, Any], r["blind"])
+    stimulus = cast(Mapping[str, Any], blind.get("stimulus") or {})
+    display = cast(Mapping[str, Any], blind.get("display") or stimulus.get("display") or {})
+    return display.get("kind") == "rows"
+
+
 def findings(kit: kitlib.Kit, looks: Mapping[str, Look], settled: object = None) -> list[Finding]:
     """What the looks found: by code alone, and the doubts the reviewer held to be real."""
     out: list[Finding] = []
@@ -242,7 +252,7 @@ def findings(kit: kitlib.Kit, looks: Mapping[str, Look], settled: object = None)
         r = kit.round(rid)
         if r and (clash := _clash(r, said)):
             out.append(clash)
-        if said.left_alone.strip():
+        if said.left_alone.strip() and not (r and _rows(r)):
             out.append(
                 _finding(
                     rid, "visual", "One of a row is left alone on a second line",

@@ -65,6 +65,16 @@ def test_one_of_a_row_left_alone_is_a_finding(tmp_path: Path) -> None:
     assert (found.severity, found.category, found.evidence) == ("major", "visual", "Seen on the board: the third box")
 
 
+@pytest.mark.parametrize("where", ["display", "stimulus"])
+def test_two_amounts_one_above_the_other_are_not_a_broken_row(tmp_path: Path, where: str) -> None:
+    def found(kind: str) -> int:
+        r, display = _round("r1"), {"kind": kind, "rows": [["etch:dog"] * 4, ["etch:dog"] * 3]}
+        r["blind"][where] = display if where == "display" else {"display": display}
+        return len(looking.findings(_kit(tmp_path, r), {"r1": _look(left_alone="the third dog")}))
+
+    assert (found("rows"), found("groups")) == (0, 1)
+
+
 def test_every_doubt_is_settled_and_only_a_real_one_is_a_finding(tmp_path: Path) -> None:
     kit = _kit(tmp_path, _round("r1"))
     looks = {"r1": _look(doubts=[DOUBT, {"trouble": "The sun is small."}])}

@@ -2,6 +2,14 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2027-01-02: two amounts, one above the other, are not a broken row
+
+Asked: the owner's maths rounds are brought back once they pass a review, and rounds that compare two rows kept failing on this.
+
+- `src/strataagent/roundreview/looking.py`: a board whose display is `rows` gets no "left alone on a second line" finding, and the looker
+  is told what is not one.
+- `tests/unit/test_round_looking.py`, `docs/round-review.md`.
+
 ## 2027-01-02: four small gaps closed
 
 Asked: plan item 1.9.
