@@ -9,8 +9,8 @@ Asked: plan item 1.10.
 - `src/strataagent/streaks.py`: **new**. Tool error streaks count model responses, not calls, and continue only on the same failure
   (agent-design `spec/keel/run-spec.md` §3): a validator's `(error type, path)` pairs, or the error code with a digest of the arguments.
 - `src/strataagent/engine.py`: streaks use it and end on a person's answer; a final turn that calls no ending tool now ends
-  `budget_exhausted`, not `failed`, as does one that ends `blocked`; a request still too long after the final turn's steer is an `infra_failure`; the steer asks for
-  `budget_exhausted`; `context_overflow` records the bytes moved; cache state is kept for each model; the run digest has
+  `budget_exhausted`, not `failed`; a request still too long after the final turn's steer is an `infra_failure`; each final-turn steer says to give
+  `budget_exhausted` if more room could help and `blocked` only if it could not; `context_overflow` records the bytes moved; cache state is kept for each model; the run digest has
   `cache_collapse_reasons` and `cache_read_ratio`.
 - `src/strataagent/llm.py`: a cache collapse is `unexpected`, `unknown`, `ttl_expired` or `compacted`, only the first two are events,
   and a prefix that stays cold reports once.
@@ -23,6 +23,18 @@ Asked: plan item 1.10.
   the digest's new fields and the new setting.
 - `tests/unit/`: a test for each clause.
 - `docs/engine-guards.md`: **new**.
+
+## 2027-01-02: the review draw is by findings per effective dollar
+
+The owner asked for findings per cost in place of findings per token, which models count and price so differently, with a review on a free
+model or of unknown cost taken to cost the average of its size of pull request.
+
+- **new** `planvalue.py`, `plan-value refresh|show`, `deploy/strata-agent-plan-value.{service,timer}`: each CLI's plan (Google's is the
+  `acp_google_plan` setting, default Google AI Pro, as neither CLI says) and what mypriors.com measures a dollar of it to buy. What cannot
+  be read keeps what was read before, and the unit fails once, so it alerts.
+- `acp.py`, `llm.py`, `engine.py`: each ACP call records `effective_cost_usd` (list price over that figure); **new** column
+  `runs.effective_cost_usd`, shown on the run page, the reviews list and a review's usage line.
+- `armodds.py`: an arm's worth is its score per effective dollar; `review odds` shows it.
 
 ## 2027-01-02: the review draw allows for pull request size and date
 
@@ -81,6 +93,18 @@ answered, so a stop in between lost it. Needs strata-models #434; an older one i
 - `tests/unit/test_engine.py`: a worker stopped between submit and commit; a job lost repeatedly.
 - `tests/unit/test_acp.py`: the unpriced count is asserted exactly (review comment on #352).
 - `docs/implementation-plan.md`: 1.7 done; `docs/overview.md`: how a parked turn is found again; `AGENTS.md`: the strata-python floor.
+
+## 2027-01-02: a group of four drawn as three and one is no broken row
+
+The second night's review withdrew rounds of More or fewer and Same number for "One of a row is left alone on a second
+line": the model that looks had named a group to count, in its tile, and code made that a major finding with nobody able to
+say no.
+
+- `roundreview/looking.py`: one left alone is now a doubt that the reviewer settles from the board, as the others are; the
+  looker is told that groups to count and answer choices are not it.
+- `roundreview/made.py`, `cli.py`: `round-review --made` prints and returns `not_looked`, the boards the second model
+  could not look at, which nothing recorded for a night's run.
+- `tests/unit/test_round_looking.py`, `test_round_made.py`, `docs/round-review.md`.
 
 ## 2027-01-01: a counted drawing is held to its own number
 

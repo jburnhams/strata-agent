@@ -88,6 +88,13 @@ describe('Runs and Run Detail', () => {
     await waitFor(() => expect(screen.getByText(/claude-opus/)).toBeInTheDocument())
   })
 
+  it('says about what was paid for a run where that is known', async () => {
+    mock.runs = mock.runs.map(r => (r.id === 1 ? { ...r, effective_cost_usd: 0.0123 } : r))
+    openApp('/runs/1')
+    expect(await screen.findByText('Paid (estimated)')).toBeInTheDocument()
+    expect(screen.getByText('$0.0123')).toBeInTheDocument()
+  })
+
   it('shows spawned subagents table and parent link when navigating into a child run', async () => {
     const childRun = {
       ...mock.runs[1],

@@ -3427,6 +3427,13 @@
       "title": "Flashtap",
       "type": "object"
      },
+     "not_looked": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Not Looked",
+      "type": "array"
+     },
      "posted": {
       "default": false,
       "title": "Posted",
@@ -3471,7 +3478,8 @@
      "posted",
      "flashtap",
      "unreviewed",
-     "error"
+     "error",
+     "not_looked"
     ],
     "title": "MadeReviewOut",
     "type": "object"
@@ -4294,6 +4302,17 @@
       "title": "Detail",
       "type": "string"
      },
+     "effective_cost_usd": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Effective Cost Usd"
+     },
      "findings_posted": {
       "title": "Findings Posted",
       "type": "integer"
@@ -4406,6 +4425,7 @@
      "turns",
      "cost_usd",
      "list_cost_usd",
+     "effective_cost_usd",
      "friction",
      "created",
      "updated",
@@ -5148,6 +5168,17 @@
        }
       ]
      },
+     "effective_cost_usd": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Effective Cost Usd"
+     },
      "id": {
       "title": "Id",
       "type": "integer"
@@ -5307,6 +5338,7 @@
      "cost_usd",
      "list_cost_usd",
      "unpriced_requests",
+     "effective_cost_usd",
      "thinking_returned",
      "thinking_sent",
      "outcome",
@@ -5409,6 +5441,17 @@
         "type": "null"
        }
       ]
+     },
+     "effective_cost_usd": {
+      "anyOf": [
+       {
+        "type": "number"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Effective Cost Usd"
      },
      "id": {
       "title": "Id",
@@ -5559,6 +5602,7 @@
      "cost_usd",
      "list_cost_usd",
      "unpriced_requests",
+     "effective_cost_usd",
      "thinking_returned",
      "thinking_sent",
      "outcome",
@@ -6297,6 +6341,10 @@
       "title": "Acp Explore Percent",
       "type": "string"
      },
+     "acp_google_plan": {
+      "title": "Acp Google Plan",
+      "type": "string"
+     },
      "acp_groups": {
       "title": "Acp Groups",
       "type": "string"
@@ -6717,6 +6765,7 @@
      "acp_models",
      "acp_groups",
      "acp_list_prices",
+     "acp_google_plan",
      "acp_reserve_percent",
      "acp_explore_percent",
      "cache_retention",

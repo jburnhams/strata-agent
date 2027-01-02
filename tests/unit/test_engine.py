@@ -259,14 +259,15 @@ def test_patch_dangling_tool_calls_budget_steer_and_subagents(db_session: Sessio
             llm.LlmResponse(
                 tool_calls=[
                     llm.LlmToolCall(
-                        id="end1", name="Complete", arguments={"status": "blocked", "summary": "ran out of turns"}
+                        id="end1", name="Complete", arguments={"status": "blocked", "summary": "no access to the repo"}
                     )
                 ]
             ),
         ]
     )
     finished = engine.drive_run(db_session, run.id, llm_client=fake, tools=tools, artifact_root=tmp_path)
-    assert finished.status == "budget_exhausted"  # the final turn: out of room outranks blocked
+    assert finished.status == "blocked"  # more room would not help, so the final turn's answer stands
+    assert engine.FINAL_STATUS in str(fake.requests[1].messages[-1]["content"])
     # Dangling tool call was patched before the first LLM request.
     assert any(m.get("role") == "tool" and m.get("tool_call_id") == "lost_1" for m in fake.requests[0].messages)
 
@@ -386,9 +387,9 @@ def test_double_overflow_after_stubbing_persists_recovery_state(db_session: Sess
         ),
     )
     finished = engine.drive_run(db_session, run.id, llm_client=fake, tools=tools, artifact_root=tmp_path)
-    assert finished.status == "budget_exhausted"  # out of room outranks blocked on a final turn
+    assert finished.status == "blocked"  # the model says which: its reason decides
     assert len(fake.requests) == 4
-    assert "budget_exhausted" in str(fake.requests[3].messages[-1]["content"])  # the final turn asks for that status
+    assert engine.FINAL_STATUS in str(fake.requests[3].messages[-1]["content"])  # the final turn says which status when
     overflow = next(e.payload for e in engine.list_events(db_session, run.id) if e.kind == "context_overflow")
     assert overflow == {"stubbed_results": 1, "moved_bytes": 500}
 

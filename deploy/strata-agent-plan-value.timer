@@ -1,0 +1,9 @@
+[Unit]
+Description=strata-agent: refresh plan values daily
+
+[Timer]
+OnCalendar=*-*-* 06:20:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

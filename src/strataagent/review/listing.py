@@ -7,7 +7,7 @@ import datetime
 from typing import Any, Literal
 
 from pydantic import Field
-from sqlalchemy import ColumnElement, and_, func, or_, select
+from sqlalchemy import ColumnElement, and_, case, func, or_, select
 from sqlalchemy.orm import Session
 from strata_python.contracts import ApiModel, Page
 from strata_python.db import keyset
@@ -40,6 +40,7 @@ class ReviewItem(ApiModel):
     turns: int = 0
     cost_usd: float = 0.0
     list_cost_usd: float = 0.0
+    effective_cost_usd: float | None = None  # what was paid, plans counted at their value; None while not known
     friction: Friction = Field(default_factory=Friction)  # errors and retries of the review's runs (review/friction.py)
     created: datetime.datetime
     updated: datetime.datetime
@@ -64,6 +65,12 @@ class ReviewSummary(ApiModel):
     repos: list[RepoCount]
 
 
+def total_effective_cost() -> Any:
+    """What agent runs were worth in money paid, summed; null where any run that used a model has no figure."""
+    unknown = and_(AgentRun.tokens_in + AgentRun.tokens_out > 0, AgentRun.effective_cost_usd.is_(None))
+    return case((func.sum(case((unknown, 1), else_=0)) == 0, func.sum(AgentRun.effective_cost_usd)))
+
+
 def _costs() -> Any:
     """Per pipeline run: the review's agent runs summed (a subquery the list joins on)."""
     return (
@@ -73,6 +80,7 @@ def _costs() -> Any:
             func.sum(AgentRun.turns).label("turns"),
             func.sum(AgentRun.cost_usd).label("cost"),
             func.sum(func.coalesce(AgentRun.list_cost_usd, AgentRun.cost_usd)).label("list_cost"),
+            total_effective_cost().label("effective_cost"),
         )
         .where(AgentRun.pipeline_run_id.is_not(None))
         .group_by(AgentRun.pipeline_run_id)
@@ -135,6 +143,7 @@ def _item(row: Any) -> ReviewItem:
         turns=int(row.turns or 0),
         cost_usd=round(float(row.cost or 0.0), 6),
         list_cost_usd=round(float(row.list_cost or 0.0), 6),
+        effective_cost_usd=None if row.effective_cost is None else round(float(row.effective_cost), 6),
         created=_utc(r.created) or r.created,
         updated=_utc(r.updated) or r.updated,
         noted_at=_utc(r.noted_at),
@@ -169,7 +178,7 @@ def list_reviews(
     }
     where = _filters(repo=repo, status=status, number=number, q=q, ids=ids)
     base = (
-        select(PrReview, costs.c.run_id, costs.c.turns, costs.c.cost, costs.c.list_cost)
+        select(PrReview, costs.c.run_id, costs.c.turns, costs.c.cost, costs.c.list_cost, costs.c.effective_cost)
         .outerjoin(costs, costs.c.pipeline_run_id == PrReview.pipeline_run_id)
         .where(and_(*where))
     )

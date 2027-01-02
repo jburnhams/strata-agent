@@ -770,13 +770,16 @@ def run_round_review(
     client = llm_client or clients.make_client(base_url=settings.models_url())
     notes: list[str] = []
     not_looked: list[str] = []
-    for r in looking.chosen(kit):
+    boards = looking.chosen(kit)
+    for n, r in enumerate(boards):
         s.commit()  # no transaction is held open while another model looks (see `_release`)
         try:
             sess.looks[str(r["id"])] = looking.look(kit, r, look_fn or looking.models_look, solver)
         except MODEL_TROUBLE as e:  # a second pair of eyes, not the review: it goes on, and says what it went without
             not_looked.append(f"The second model could not look at {r['id']}: {e}")
             if not isinstance(e, ValueError):  # the service, not this answer: the next would fail the same way
+                if rest := [str(x["id"]) for x in boards[n + 1 :]]:
+                    not_looked.append(f"So it was not asked about {', '.join(rest)}.")
                 break
     tools = build_tool_group(sess)
     user = (

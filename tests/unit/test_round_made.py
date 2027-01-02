@@ -105,6 +105,7 @@ def _fakes(
         found = [fnd.Finding.model_validate({**_finding("major", "ambiguous"), "round": "many-L1-s12"})]
         res = _review_res(next(runs), findings=found if kit_dir.name == "many" else [], cost=0.2)
         res.solver_disagreed = ["many-L1-s12"] if kit_dir.name == "many" else []
+        res.not_looked = ["The second model could not look at many-L1-s12: busy"] if kit_dir.name == "many" else []
         return res
 
     return {"kit_fn": kit, "review_fn": review}
@@ -242,17 +243,23 @@ def test_the_command_and_the_route(
         shown = capsys.readouterr().out
         assert "many@1: 2 rounds, 1 findings, $0.2000 (clean 1, minor 0, major 1, unknown 0)" in shown
         assert "templates waiting=3 reviewed=2 could not be reviewed=0" in shown
+        assert (
+            "could not look at many-L1-s12: busy" in shown
+        )  # or a night without the second model looks like any other
         assert cli.main(["round-review", "--made", "--flashtap-url", base]) == 0  # `gone` could not be read
         shown = capsys.readouterr().out
         assert "gone@9: 1 rounds, 1 findings" in shown
         assert "NOT REVIEWED, handed back as major" in shown
         assert "reviewed=2 could not be reviewed=1" in shown
         assert cli.main(["round-review", "--made", "--flashtap-url", base, "--json"]) == 0
-        assert json.loads(capsys.readouterr().out)["waiting"] == 3
+        printed = json.loads(capsys.readouterr().out)
+        assert printed["waiting"] == 3
+        assert printed["reviews"][0]["not_looked"] == ["The second model could not look at many-L1-s12: busy"]
         monkeypatch.setenv("FLASHTAP_URL", base)
         got = client.post("/api/round-review/made", json={"limit": 1})
         assert got.status_code == 200
         assert got.json()["reviews"][0]["template_id"] == "many"
+        assert got.json()["reviews"][0]["not_looked"] == ["The second model could not look at many-L1-s12: busy"]
     with pytest.raises(SystemExit, match="Could not reach Flashtap"):
         cli.main(["round-review", "--made", "--flashtap-url", "http://127.0.0.1:9"])
     assert client.post("/api/round-review/made", json={}).status_code == 502

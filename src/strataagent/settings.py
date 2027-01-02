@@ -499,6 +499,7 @@ SETTINGS = Settings(
             "gemini-3.8-flash=gemini-3.8-flash-api,gemini-4-hydrogen=gemini-4-hydrogen-api,gemini-4-neon=gemini-4-neon-api",
             normalise=_list_prices,
         ),
+        Setting("acp_google_plan", default="Google AI Pro", normalise=non_empty),
         Setting("acp_reserve_percent", default="10", normalise=_percent),
         Setting("acp_explore_percent", default="2", normalise=_percent),
         Setting("cache_retention", default="claude-*=300", normalise=_retention),
@@ -530,6 +531,10 @@ def acp_list_price_name(model: str) -> str:
     """The name strata-models prices an agent's model under: `acp_list_prices`, else the model's own name without its provider."""
     name = model.rsplit("/", 1)[-1]
     return dict(_pairs(SETTINGS.get("acp_list_prices"))).get(name, name)
+
+
+def acp_google_plan() -> str:
+    return SETTINGS.get("acp_google_plan")
 
 
 def acp_command() -> str:

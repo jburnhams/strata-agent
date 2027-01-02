@@ -48,6 +48,14 @@ RunStatus = Literal[
     "queued", "running", "waiting_llm", "waiting_tool", "waiting_human", "done", "failed", "blocked", "budget_exhausted"
 ]
 TERMINAL_STATUSES: frozenset[str] = frozenset({"done", "failed", "blocked", "budget_exhausted"})
+
+# Which status a final turn should give depends on why the work stopped, which only the model knows: a retry with a larger
+# budget can help with a lack of room but not with a lack of access or of a decision.
+FINAL_STATUS = (
+    "If your ending has a status: budget_exhausted if more room could get the work further; blocked only if something more "
+    "room cannot fix stops it, such as missing access or a decision a person must make, and say what; failed if the work "
+    "failed."
+)
 logger = logging.getLogger(__name__)
 
 DRIVEN_AT = "driven_at"  # run state: when a driver first took the run up (`max_seconds` counts from then)
@@ -209,6 +217,7 @@ class RunSummary(ApiModel):
     cost_usd: float
     list_cost_usd: float = 0.0  # calculated from tokens and list prices; budgets do not read it
     unpriced_requests: int = 0  # model requests `list_cost_usd` leaves out for want of a price
+    effective_cost_usd: float | None = None  # what was paid, plans counted at their value; None while not known
     thinking_returned: int = 0
     thinking_sent: int = 0
     outcome: dict[str, Any] | None
@@ -397,6 +406,7 @@ def summarize_run(run: AgentRun) -> RunSummary:
         cost_usd=run.cost_usd,
         list_cost_usd=run.cost_usd if run.list_cost_usd is None else run.list_cost_usd,
         unpriced_requests=int(json.loads(run.state_json).get("unpriced_requests") or 0),
+        effective_cost_usd=run.effective_cost_usd,
         thinking_returned=run.thinking_returned,
         thinking_sent=run.thinking_sent,
         outcome=outcome,
@@ -1017,6 +1027,14 @@ def spawn_subagent(
 
 def _count_usage(s: Session, run: AgentRun, state: dict[str, Any], usage: llm.LlmUsage, vendor: str = "") -> None:
     """Add one model request's usage to the run's totals and its context and cache measures."""
+    # A total that leaves a call out would read as what was paid: one call of unknown value leaves the run's unknown.
+    used = usage.tokens_in or usage.tokens_out
+    paid = usage.effective_cost_usd if usage.effective_cost_usd is not None else (usage.cost_usd or None)
+    if used:
+        known = not (run.tokens_in or run.tokens_out) or run.effective_cost_usd is not None
+        run.effective_cost_usd = (
+            round((run.effective_cost_usd or 0.0) + paid, 8) if known and paid is not None else None
+        )
     run.tokens_in += usage.tokens_in
     run.tokens_out += usage.tokens_out
     run.cache_read += usage.cache_read
@@ -1531,10 +1549,6 @@ def _apply_tool_calls(
         if res.ending_status is not None:
             status = res.ending_status
             outcome: dict[str, Any] = dict(res.ending_payload or {"status": status})
-            if status == "blocked" and state.get("final_turn_steered"):
-                # Out of room outranks blocked on a final turn (agent-design `formats.md`): the run had no room to establish
-                # the obstacle, and a fresh one with a larger budget is what is wanted.
-                status = outcome["status"] = "budget_exhausted"
             _finish_run(s, run, state, status=status, outcome=outcome)
             return
         if res.waiting_gate_id is not None and not res.is_error:
@@ -1648,10 +1662,7 @@ def _handle_overflow(
         state["messages"].append(
             {
                 "role": "user",
-                "content": (
-                    f"Context limit reached. This is your final turn: call {named} now, with status budget_exhausted "
-                    "unless the work failed."
-                ),
+                "content": (f"Context limit reached. This is your final turn: call {named} now. {FINAL_STATUS}"),
             }
         )
         return True
@@ -2078,7 +2089,7 @@ def step_run(
                     "role": "user",
                     "content": (
                         f"Budget exhausted ({exhausted}). This is your final turn: call one of "
-                        f"{', '.join(sorted(tools.ending_names()))} now."
+                        f"{', '.join(sorted(tools.ending_names()))} now. {FINAL_STATUS}"
                     ),
                 }
             )

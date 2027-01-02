@@ -253,7 +253,7 @@ def test_a_run_over_its_time_gets_a_final_turn_to_write_up(db_session: Session):
             llm.LlmResponse(
                 tool_calls=[
                     llm.LlmToolCall(
-                        id="end", name="Complete", arguments={"status": "blocked", "summary": "out of time"}
+                        id="end", name="Complete", arguments={"status": "blocked", "summary": "no access to the repo"}
                     )
                 ]
             )
@@ -263,5 +263,5 @@ def test_a_run_over_its_time_gets_a_final_turn_to_write_up(db_session: Session):
         db_session, run.id, llm_client=fake, tools=ToolGroup([make_complete_tool()]), artifact_root=None
     )
 
-    assert finished.status == "budget_exhausted"  # out of time outranks blocked on the final turn
+    assert finished.status == "blocked"  # more time would not help, so the final turn's answer stands
     assert [e.kind for e in _events(db_session, run.id)].count("budget_stop") == 1

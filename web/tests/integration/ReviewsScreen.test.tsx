@@ -134,8 +134,11 @@ describe('Reviews', () => {
 
 describe('describeCost', () => {
   it('says what was charged and what it is at list price only when they differ', () => {
-    expect(describeCost({ cost_usd: 0, list_cost_usd: 0 })).toBe('no cost reported')
-    expect(describeCost({ cost_usd: 0.05, list_cost_usd: 0.05 })).toBe('$0.0500')
-    expect(describeCost({ cost_usd: 0, list_cost_usd: 0.0213 })).toBe('$0.0000 charged, $0.0213 at list price')
+    expect(describeCost({ cost_usd: 0, list_cost_usd: 0, effective_cost_usd: null })).toBe('no cost reported')
+    expect(describeCost({ cost_usd: 0.05, list_cost_usd: 0.05, effective_cost_usd: null })).toBe('$0.0500')
+    expect(describeCost({ cost_usd: 0, list_cost_usd: 0.0213, effective_cost_usd: null })).toBe('$0.0000 charged, $0.0213 at list price')
+    expect(describeCost({ cost_usd: 0, list_cost_usd: 0.8, effective_cost_usd: 0.01 })).toBe(
+      '$0.0000 charged, $0.8000 at list price, about $0.0100 paid',
+    )
   })
 })

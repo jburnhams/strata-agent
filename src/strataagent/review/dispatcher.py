@@ -27,7 +27,7 @@ from strata_python.github import PullRequest
 
 from strataagent import engine, llm, pipelines
 from strataagent.models import AgentRun, PipelineRun, PrReview
-from strataagent.review import followup, modelshare, policy, queue
+from strataagent.review import followup, listing, modelshare, policy, queue
 from strataagent.review.diff import counted_size
 from strataagent.review.friction import friction_of
 from strataagent.review.pipeline import (
@@ -910,6 +910,7 @@ def _usage(s: Session, row: PrReview) -> Usage | None:
                 func.coalesce(func.sum(func.coalesce(AgentRun.list_cost_usd, AgentRun.cost_usd)), 0.0),
                 func.coalesce(func.sum(AgentRun.turns), 0),
                 func.count(AgentRun.id),
+                listing.total_effective_cost(),
             ).where(AgentRun.pipeline_run_id == row.pipeline_run_id)
         ).one()
         models = s.scalars(
@@ -922,6 +923,7 @@ def _usage(s: Session, row: PrReview) -> Usage | None:
         return None
     if t[7] == 0:
         return None  # admission is not a zero-token model call; the reservation stays usage-incomplete
+    paid = t[8]
     return Usage(
         int(t[0]),
         int(t[1]),
@@ -932,6 +934,7 @@ def _usage(s: Session, row: PrReview) -> Usage | None:
         int(t[6]),
         ", ".join(sorted(str(m) for m in models)),
         _friction_line(s, row.pipeline_run_id),
+        None if paid is None else float(paid),
     )
 
 

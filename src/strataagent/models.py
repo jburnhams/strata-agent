@@ -104,6 +104,8 @@ class AgentRun(Base):
     cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
     # The cost at the list price (what the run would cost once any freebie ends); None for a run from before the column, which counts as cost_usd.
     list_cost_usd: Mapped[float | None] = mapped_column(Float, nullable=True, default=None)
+    # What was paid for it, plans counted at their value (`planvalue.py`); None while any of its calls has no known figure.
+    effective_cost_usd: Mapped[float | None] = mapped_column(Float, nullable=True, default=None)
     outcome_json: Mapped[str | None] = mapped_column(Text, nullable=True, default=None)
     created: Mapped[datetime.datetime] = mapped_column(
         DateTime(timezone=True), default_factory=lambda: datetime.datetime.now(datetime.UTC)
