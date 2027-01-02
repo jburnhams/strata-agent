@@ -124,6 +124,52 @@ def test_a_run_readers_verdict_is_recorded_with_its_text_and_replayed_without_it
         runner.rebuild_session(run, spec, db_session)
 
 
+def test_two_readings_of_different_texts_under_one_call_id_rebuild(db_session: Session, tmp_path: Path) -> None:
+    texts: list[str] = []
+
+    def keep(_b: Any, _a: Any, _m: str, _approved: Any, rc: Any) -> Verdict:
+        texts.append(rc.candidate)
+        return {"ok": True, "done": "yes" if len(texts) > 1 else "no"}
+
+    reader = Reader(
+        "judge",
+        "judge",
+        keep,
+        lambda v: (bool(v["ok"]), []),
+        model_key="judge",
+        done=lambda v: v.get("done") == "yes",
+        wants_context=True,
+        as_run=AS_RUN,
+    )
+    kind = register(replace(REVERT, name="fake_run_reader_twice", readers=(reader,)))
+    rd = Readers()
+    rd.fns = lambda: {"judge": keep}
+    res, _ = _run(
+        db_session,
+        tmp_path,
+        kind,
+        [
+            [_call(1, "write", artifact={"text": "the cat sat"})],
+            [_call(2, "judge")],
+            [_call(3, "write", artifact={"text": "the dog sat"})],
+            [_call(4, "judge")],
+            [_complete(kind)],
+        ],
+        rd,
+    )
+    assert len(set(texts)) == 2
+    for e in db_session.scalars(select(RunEvent).where(RunEvent.run_id == res.run.id)):
+        body = json.loads(e.payload_json)
+        if e.kind in ("tool_call", "tool_result") and body.get("id") == "a4":
+            body["id"] = "a2"
+            e.payload_json = json.dumps(body)
+    db_session.commit()
+    run = db_session.get_one(AgentRun, res.run.id)
+    spec = engine.RunSpec.model_validate_json(run.spec_json)
+    assert runner.rebuild_session(run, spec, db_session).gate() == []
+    assert len(texts) == 2
+
+
 def test_a_run_queued_before_its_reader_was_a_run_gets_the_readers_room_when_it_resumes(db_session: Session) -> None:
     spec = engine.RunSpec(
         initial_user_message="write",
