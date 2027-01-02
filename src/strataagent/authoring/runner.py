@@ -19,7 +19,7 @@ from sqlalchemy.orm import object_session
 from strata_python.contracts import ApiModel
 
 from strataagent import artifacts, clients, engine, llm, settings, store
-from strataagent.authoring import candidates, endings
+from strataagent.authoring import candidates, endings, inputs
 from strataagent.authoring.diagnostics import listed_complaints
 from strataagent.authoring.kind import KINDS, Kind, ReaderFn
 from strataagent.authoring.session import Reading, Session
@@ -70,7 +70,8 @@ def rebuild_session(
     """Rebuild a run's artifact from its ledger: changes replayed in order, each reading applied from its record."""
     c = spec.context
     kind = KINDS[str(c["kind"])]
-    sess = new_session(kind, cast(dict[str, Any], c["brief"]), cast(dict[str, str], c["models"]))
+    brief = inputs.locate(session, kind, cast(dict[str, Any], c["brief"]), root)
+    sess = new_session(kind, brief, cast(dict[str, str], c["models"]))
     sess.client = client
     sess.code_mode = str(c.get("code_mode") or "off")
     sess.report_problem = bool(c.get("report_problem"))
@@ -346,6 +347,8 @@ def _prepare_authoring(
     check_models(kind, models)
     if artifact_session is None and kind.prepare_brief is not None:
         brief = kind.prepare_brief(dict(brief))
+    if artifact_session is None:
+        brief = inputs.locate(s, kind, brief, root)
     sess = artifact_session or new_session(kind, brief, models, reader_fns)
     if sess.kind is not kind:
         raise ValueError("artifact_session belongs to another kind.")

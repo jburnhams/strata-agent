@@ -881,26 +881,28 @@ def cmd_story(a: argparse.Namespace) -> int:
 
 def cmd_author(a: argparse.Namespace) -> int:
     """Write an artifact of any registered kind to a brief (docs/authoring.md): the author iterates until the kind's checks pass."""
-    import importlib
-
+    from strataagent.authoring import inputs as authoring_inputs
     from strataagent.authoring import runner as authoring_runner
-    from strataagent.authoring.kind import KINDS
 
-    importlib.import_module("strataagent.authoring.kinds")
-    if a.kind not in KINDS:
-        sys.exit(f"No such kind: {a.kind} (one of {', '.join(sorted(KINDS))})")
-    kind = KINDS[a.kind]
+    try:
+        kind = authoring_submit.kind_named(a.kind)
+    except ValueError as e:
+        sys.exit(str(e))
     src = Path(a.brief)
     if not src.is_file():
         sys.exit(f"No such brief: {src}")
     brief = json.loads(src.read_text(encoding="utf-8"))
-    if a.flashtap_url:
-        brief["_flashtap_url"] = a.flashtap_url
-    if a.version:
-        brief["base_version"] = a.version
     models = {**kind.default_models(), **dict(x.split("=", 1) for x in a.models)}
     with db.session() as s:
         try:
+            # The same way in as `submit`: files become artifacts and the brief goes through the service's intake.
+            # Only the stepping differs: this process runs the code in this folder.
+            brief = authoring_inputs.upload_named_files(
+                kind, brief, lambda data, _type: authoring_inputs.store_upload(s, data).sha256
+            )
+            brief = authoring_submit.intake(s, kind, brief, version=a.version)
+            if a.flashtap_url:
+                brief["_flashtap_url"] = a.flashtap_url
             res, artifact = authoring_runner.run_authoring(
                 s,
                 kind,
@@ -933,9 +935,22 @@ def cmd_submit(a: argparse.Namespace) -> int:
     src = Path(a.brief)
     if not src.is_file():
         sys.exit(f"No such brief: {src}")
+    from strataagent.authoring import inputs as authoring_inputs
+
+    base = (a.url or settings.service_url()).rstrip("/")
+
+    def upload(data: bytes, media_type: str) -> str:
+        return str(service.call(f"{base}/api/artifacts", data, content_type=media_type)["sha256"])
+
+    try:
+        brief = authoring_inputs.upload_named_files(
+            authoring_submit.kind_named(a.kind), json.loads(src.read_text(encoding="utf-8")), upload
+        )
+    except (ValueError, service.ServiceError) as e:
+        sys.exit(str(e))
     body: dict[str, object] = {
         "kind": a.kind,
-        "brief": json.loads(src.read_text(encoding="utf-8")),
+        "brief": brief,
         "models": dict(x.split("=", 1) for x in a.models),
         "version": a.version,
         "draft": not a.no_draft,
@@ -944,8 +959,8 @@ def cmd_submit(a: argparse.Namespace) -> int:
         "max_minutes": a.max_minutes,
         "experiment": a.experiment,
         "priority": a.priority,
+        "code_mode": a.code_mode,
     }
-    base = (a.url or settings.service_url()).rstrip("/")
     try:
         run = service.call(f"{base}/api/authoring", body)
         while a.wait and run["status"] not in engine.TERMINAL_STATUSES:
@@ -2075,7 +2090,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     sm = sub.add_parser(
         "submit", help="queue an authoring run on the running service, for its worker to run (docs/authoring.md)"
     )
-    sm.add_argument("kind", choices=get_args(authoring_submit.Submittable))
+    sm.add_argument("kind", help="an authoring kind, such as round_template, story or redraw")
     sm.add_argument("brief", help="the brief (JSON), as the kind takes it")
     sm.add_argument("--url", help="the service's address (default: the service_url setting)")
     sm.add_argument("--version", help="starting revision selector (`live`, `latest`, or integer version)")
@@ -2091,6 +2106,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="low for bulk loads, so other work goes first",
     )
     sm.add_argument("--experiment", help="a tag recorded on the run, to find it again")
+    sm.add_argument("--code-mode", choices=("off", "python"), help="give the author `run_python` (or not)")
     sm.add_argument("--wait", action="store_true", help="wait for the run to end; exit 1 unless it ended `done`")
     sm.add_argument("--poll-s", type=float, default=15.0, help="seconds between checks while waiting")
     sm.add_argument("--json", action="store_true")

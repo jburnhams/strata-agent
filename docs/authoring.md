@@ -158,7 +158,7 @@ Three **generic engine additions** came with it (any kind may use them): `Kind.c
 ## Fifth kind: a redraw
 
 
-`author redraw BRIEF.json`: the redraw task (docs/still-redraw.md) in its plainest profile as a keep-revert kind. The brief is `{image: path, brief, criteria, background}`; the picture is read from the path (the run records the path, never the picture, so a private still stays out of repositories) and is shown to the author at the start (the generic `Kind.reference`, stored as an artifact and passed as the run's first image). The artifact is `{"shapes": [...]}` (the shapes of `strata_python.svg.Drawing`, sized as the picture, labels as `text` shapes drawn in the bundled font: a render draws a label only in a font file it is given, and without one the label was silently blank); a patch is `{add, edit, remove}`; the code check is that the drawing renders; the judge is the task's own pairwise judge in both orders (`redraw.judge.judge_step`, models `author` and `judge`, defaults `redraw_model` and `redraw_judge_model`). The pixel tools of the old redraw task are the kind's own tools (`Kind.extra_tools`, `redraw/pixeltools.py`): `colours`, `sample_colour`, `set_white_point`, `trace_parts`, `trace_pattern`, `fit_lattice`, `list_shapes`, `compare`, `check_positions`; the ones that change the drawing (`set_white_point`, `trace_parts`, `trace_pattern`, `check_positions`) set it on the session like a `write` and are replayed on a rebuild (`Kind.replayed_tools`). The old task (`strata-agent redraw`, `redraw/harness.py`) was removed on 2026-12-20; its after-run retrospective was not ported (`strata-agent retrospective RUN_ID` is generic and still runs on any run).
+`author redraw BRIEF.json`: the redraw task (docs/still-redraw.md) in its plainest profile as a keep-revert kind. The brief is `{image, brief, criteria, background}`; `image` is a file you name, which `author` and `submit` upload (the run records its `artifact://` reference, never the picture, so a private still stays out of repositories) and is shown to the author at the start (the generic `Kind.reference`, stored as an artifact and passed as the run's first image). The artifact is `{"shapes": [...]}` (the shapes of `strata_python.svg.Drawing`, sized as the picture, labels as `text` shapes drawn in the bundled font: a render draws a label only in a font file it is given, and without one the label was silently blank); a patch is `{add, edit, remove}`; the code check is that the drawing renders; the judge is the task's own pairwise judge in both orders (`redraw.judge.judge_step`, models `author` and `judge`, defaults `redraw_model` and `redraw_judge_model`). The pixel tools of the old redraw task are the kind's own tools (`Kind.extra_tools`, `redraw/pixeltools.py`): `colours`, `sample_colour`, `set_white_point`, `trace_parts`, `trace_pattern`, `fit_lattice`, `list_shapes`, `compare`, `check_positions`; the ones that change the drawing (`set_white_point`, `trace_parts`, `trace_pattern`, `check_positions`) set it on the session like a `write` and are replayed on a rebuild (`Kind.replayed_tools`). The old task (`strata-agent redraw`, `redraw/harness.py`) was removed on 2026-12-20; its after-run retrospective was not ported (`strata-agent retrospective RUN_ID` is generic and still runs on any run).
 
 
 ## Code mode (a drawn option)
@@ -176,8 +176,15 @@ An ending that is not `done` carries one reason class (agent-design §4k clause 
 ## Queueing on the running service
 
 `strata-agent submit <kind> <brief.json>` posts to `POST /api/authoring`, which prepares the brief and queues the run; the worker drives it,
-each in a slot of its own, with the same gate, saved candidates and draft submission as `author`. Only `round_template` and `round_spec`
-are accepted, since other kinds' briefs name files. The Flashtap server is the service's `FLASHTAP_URL`; `--no-draft` submits nothing.
+each in a slot of its own, with the same gate, saved candidates and draft submission as `author`. Every registered kind is taken. The Flashtap
+server is the service's `FLASHTAP_URL`, needed only by the kinds that submit a draft there (`round_template`, `story`, `lesson`); `--no-draft`
+submits nothing.
+
+A brief names no path on the caller's machine. A field that is a file (`Kind.file_fields`; today the redraw's `image`) is an uploaded artifact:
+send the bytes to `POST /api/artifacts` (a PNG, JPEG, WEBP or GIF up to 25 MB, its type read from the bytes) and put `artifact://<sha256>` in the
+field. `submit` does this for a brief that names a file, and the service refuses a path. `author` takes the brief the same way (the same upload
+and intake, `authoring/submit.py`) and differs only in running it in its own process, so a change in that folder can be tried. A brief's `_`
+keys are the engine's own and are dropped on both. The upload route has no login of its own, like the rest of the API.
 `--wait` polls until the run ends. A worker restart leaves a run to be taken up from its checkpoint once its lease lapses.
 
 ## Slots
