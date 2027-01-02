@@ -141,12 +141,19 @@ def test_a_note_by_file_kind_is_compared_only_where_it_could_be_shown(db_session
         github_updated=T0,
         collected=T0,
     )
+    pr.files_fetched = True
     db_session.add(pr)
     db_session.flush()
     db_session.add(RdFile(pr_id=pr.id, path="tests/test_x.py", status="modified", additions=1, deletions=0))
     db_session.flush()
     table = impact.rows(db_session, since=T0)
     assert [(r["name"], r["arm"], r["reviews"]) for r in table] == [("TestsNote", "on", 1), ("TestsNote", "off", 2)]
+    # Rows left from the head before, not yet fetched again, say nothing either.
+    pr.files_fetched = False
+    db_session.flush()
+    table = impact.rows(db_session, since=T0)
+    assert [(r["name"], r["arm"], r["reviews"]) for r in table] == [("TestsNote", "on", 1), ("TestsNote", "off", 1)]
+    pr.files_fetched = True
     # Stored files of a later head say nothing about the head that was reviewed.
     pr.head_sha = "b" * 40
     db_session.flush()

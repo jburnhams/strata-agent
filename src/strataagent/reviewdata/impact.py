@@ -84,7 +84,11 @@ def could_not_show(s: Session, since: datetime) -> dict[int, set[str]]:
                 if (repo, number, head) not in stored:
                     paths = select(RdFile.path).join(RdPr, RdPr.id == RdFile.pr_id)
                     found = list(
-                        s.scalars(paths.where(RdPr.repo == repo, RdPr.number == number, RdPr.head_sha == head))
+                        s.scalars(
+                            paths.where(
+                                RdPr.repo == repo, RdPr.number == number, RdPr.head_sha == head, RdPr.files_fetched
+                            )
+                        )
                     )
                     stored[repo, number, head] = {shares.key(n): v for n, v in kindnotes.could_show(found).items()}
                 could = stored[repo, number, head][shares.key(name)]
