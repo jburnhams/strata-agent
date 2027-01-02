@@ -13,7 +13,8 @@ from typing import Any, cast
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from strataagent.models import AgentRun, ProblemReport, PrReview, RdReviewRun, RunEvent
+from strataagent.models import AgentRun, ProblemReport, PrReview, RdFile, RdPr, RdReviewRun, RunEvent
+from strataagent.review import kindnotes, shares
 from strataagent.reviewdata import compare
 
 ON, OFF = "on", "off"
@@ -47,6 +48,45 @@ def drawn(s: Session, since: datetime) -> dict[int, dict[str, bool]]:
     return {rid: by_pipeline[pid] for rid, pid in s.execute(reviews) if pid in by_pipeline}
 
 
+def could_not_show(s: Session, since: datetime) -> dict[int, set[str]]:
+    """`pr_reviews` id -> the names (as the setting spells them) that could have changed nothing there: a note for a kind of file the
+    pull request does not have. Runs record it; for older ones the stored files say, and with neither the review is left out too."""
+    notes = {shares.key(n): n for n in kindnotes.NOTES}
+    recorded: dict[int, dict[str, bool]] = defaultdict(dict)
+    query = select(AgentRun.pipeline_run_id, AgentRun.spec_json).where(
+        AgentRun.pipeline_run_id.is_not(None), AgentRun.created >= since
+    )
+    shared: dict[int, set[str]] = defaultdict(set)
+    for pid, spec in s.execute(query):
+        context = _object(spec).get("context")
+        if pid is None or not isinstance(context, dict):
+            continue
+        c = cast(dict[str, Any], context)
+        shared[pid] |= {n for n in cast(dict[str, Any], c.get("tool_shares") or {}) if shares.key(n) in notes}
+        for name, could in cast(dict[str, Any], c.get("tool_applies") or {}).items():
+            key = shares.key(name)
+            recorded[pid][key] = recorded[pid].get(key, False) or bool(could)
+    out: dict[int, set[str]] = {}
+    stored: dict[tuple[str, int], dict[str, bool]] = {}
+    reviews = select(PrReview.id, PrReview.pipeline_run_id, PrReview.repo, PrReview.number).where(
+        PrReview.pipeline_run_id.is_not(None)
+    )
+    for rid, pid, repo, number in s.execute(reviews):
+        if pid is None:
+            continue
+        for name in shared.get(pid, set()):
+            could = recorded.get(pid, {}).get(shares.key(name))
+            if could is None:
+                if (repo, number) not in stored:
+                    paths = select(RdFile.path).join(RdPr, RdPr.id == RdFile.pr_id)
+                    found = list(s.scalars(paths.where(RdPr.repo == repo, RdPr.number == number)))
+                    stored[repo, number] = {shares.key(n): v for n, v in kindnotes.could_show(found).items()}
+                could = stored[repo, number][shares.key(name)]
+            if not could:
+                out.setdefault(rid, set()).add(name)
+    return out
+
+
 def _events(s: Session, pipelines: set[int]) -> dict[int, Counter[tuple[str, str]]]:
     """pipeline run -> counts of (`call` | `error` | `problem`, tool name or '')."""
     out: dict[int, Counter[tuple[str, str]]] = defaultdict(Counter)
@@ -76,12 +116,13 @@ def _events(s: Session, pipelines: set[int]) -> dict[int, Counter[tuple[str, str
 def rows(s: Session, *, since: datetime, by_size: bool = False, only: str = "") -> list[dict[str, Any]]:
     """One row per (name, on/off[, size]): `compare.rows`' measures, then tokens and what the events say."""
     draws = drawn(s, since)
+    inapplicable = could_not_show(s, since)
 
     def keys(r: RdReviewRun) -> list[tuple[str, str, str]]:
         return [
             (name, ON if got else OFF, "")
             for name, got in draws.get(r.pr_review_id, {}).items()
-            if not only or name == only
+            if (not only or name == only) and name not in inapplicable.get(r.pr_review_id, set())
         ]
 
     arms = compare.build(s, since=since, by_size=by_size, keys=keys)

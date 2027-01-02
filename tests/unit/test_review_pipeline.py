@@ -3,11 +3,12 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 from strata_python.http_server import ScriptedServer
 
 from strataagent import llm
-from strataagent.models import PrReview
+from strataagent.models import PrReview, RunEvent
 from strataagent.review import dispatcher, pipeline, runbox
 from strataagent.review.config import CheckSpec, RepoConfig, ReviewConfig
 from tests.unit.test_engine import FakeLlm
@@ -429,6 +430,12 @@ def test_annotation_text_passes_the_same_outbound_check_as_the_review(
     assert "@outsider" not in note["title"]  # the mention is broken, as in the review comment
     assert "@outsider" not in note["message"]
     assert "Closes #99" not in note["message"]  # and the closing keyword
+    # Each delivery that was rewritten is recorded by rule and count, never by the text.
+    events = rewrites(db_session)
+    assert events["review"]["closing_keyword"] == 1
+    assert events["review"]["disclosure"] == 1
+    assert events["check_run"] == {"mention": 2, "closing_keyword": 1}
+    assert "outsider" not in json.dumps(events)
 
 
 def test_the_details_link_is_the_review_agents_run_page_in_the_check_and_the_comment(
@@ -499,3 +506,9 @@ def test_report_problem_is_offered_with_its_note_to_a_review_its_share_draws(
     assert "ReportProblem" in names
     assert names[-1] == "Complete"
     assert "ReportProblem files a problem" in fake.requests[0].system
+
+
+def rewrites(db_session: Session) -> dict[str, dict[str, int]]:
+    """The `outbound_rewrite` events written, by delivery."""
+    rows = db_session.scalars(select(RunEvent).where(RunEvent.kind == "outbound_rewrite").order_by(RunEvent.id))
+    return {p["delivery"]: p["rules"] for p in (json.loads(r.payload_json) for r in rows)}

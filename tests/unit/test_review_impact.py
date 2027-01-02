@@ -5,13 +5,23 @@ import json
 
 from sqlalchemy.orm import Session
 
-from strataagent.models import AgentRun, PipelineRun, PrReview, RdReviewRun, RunEvent
+from strataagent.models import AgentRun, PipelineRun, PrReview, RdFile, RdPr, RdReviewRun, RunEvent
 from strataagent.reviewdata import impact
 
 T0 = datetime.datetime(2026, 12, 20, tzinfo=datetime.UTC)
 
 
-def review(s: Session, number: int, share: int, drew: bool, *, calls: int = 0, tokens: int = 1000) -> None:
+def review(
+    s: Session,
+    number: int,
+    share: int,
+    drew: bool,
+    *,
+    calls: int = 0,
+    tokens: int = 1000,
+    name: str = "Query",
+    applies: bool | None = None,
+) -> None:
     pipeline = PipelineRun(
         pipeline_name="github.pr-review",
         status="done",
@@ -24,7 +34,9 @@ def review(s: Session, number: int, share: int, drew: bool, *, calls: int = 0, t
     )
     s.add(pipeline)
     s.flush()
-    context = {"tool_shares": {"Query": share}, "tool_draws": {"Query": drew}}
+    context: dict[str, object] = {"tool_shares": {name: share}, "tool_draws": {name: drew}}
+    if applies is not None:
+        context["tool_applies"] = {name: applies}
     run = AgentRun(
         template_name="github.pr-review",
         template_version=1,
@@ -97,3 +109,40 @@ def test_each_share_is_split_by_what_the_pull_request_drew(db_session: Session) 
     assert (table[0]["calls"], table[0]["call_errors"], table[0]["turns"], table[0]["found"]) == (3.0, 1, 4.0, 2.0)
     assert impact.rows(db_session, since=T0, only="other") == []
     assert "Query" in impact.render(table)
+
+
+def test_a_note_by_file_kind_is_compared_only_where_it_could_be_shown(db_session: Session) -> None:
+    review(db_session, 1, 50, True, name="TestsNote", applies=True)
+    review(db_session, 2, 50, False, name="TestsNote", applies=True)
+    review(db_session, 3, 50, True, name="TestsNote", applies=False)
+    # Older runs did not record it: the stored files say, and with none stored the review is left out.
+    for number in (4, 5):
+        review(db_session, number, 50, False, name="TestsNote")
+    pr = RdPr(
+        repo="ada/app",
+        number=4,
+        title="t",
+        author="ada",
+        author_is_bot=False,
+        state="MERGED",
+        draft=False,
+        created=T0,
+        head_sha="a" * 40,
+        base_ref="main",
+        additions=1,
+        deletions=0,
+        changed_files=1,
+        commits=1,
+        body_chars=0,
+        labels_json="[]",
+        features_json="{}",
+        features_version="f",
+        github_updated=T0,
+        collected=T0,
+    )
+    db_session.add(pr)
+    db_session.flush()
+    db_session.add(RdFile(pr_id=pr.id, path="tests/test_x.py", status="modified", additions=1, deletions=0))
+    db_session.flush()
+    table = impact.rows(db_session, since=T0)
+    assert [(r["name"], r["arm"], r["reviews"]) for r in table] == [("TestsNote", "on", 1), ("TestsNote", "off", 2)]

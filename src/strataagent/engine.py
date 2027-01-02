@@ -1,7 +1,7 @@
 """Keel Core resumable Turn Engine.
 
 Each run is an explicit state machine persisted in Postgres/SQLite (`AgentRun` + append-only `RunEvent`s):
-- `priority="high"`: calls `strata-models` synchronously.
+- `priority="urgent" | "high"`: calls `strata-models` synchronously.
 - `priority="normal" | "low"`: submits a `chat` job to `strata-models`, saves `pending_llm_job_id`, and parks
   (`status="waiting_llm"`), so `strata-models`' `Batcher` sweeps waves of turns into Claude Message Batches.
 
@@ -18,7 +18,7 @@ import re
 import time
 import uuid
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal, cast
@@ -821,6 +821,19 @@ def record_budget_stop(s: Session, run: AgentRun, reason: str, point: str) -> No
     last = s.scalar(select(func.max(RunEvent.seq)).where(RunEvent.run_id == run.id)) or 0
     state["next_seq"] = max(int(state.get("next_seq", 0)), int(last))
     _emit(s, run, state, "budget_stop", {"budget": reason, "admission_point": point})
+    run.state_json = json.dumps(state)
+
+
+def record_outbound_rewrite(s: Session, run_id: int | None, delivery: str, rules: Sequence[str]) -> None:
+    """Record that text bound for people was changed (`review/outbound.py`): the delivery, the rules that fired and a count of each,
+    never the text. `rules` has one entry for each rewrite; with none, or no run to hang it on, nothing is written."""
+    run = s.get(AgentRun, run_id) if run_id is not None and rules else None
+    if run is None:
+        return
+    state: dict[str, Any] = json.loads(run.state_json)
+    last = s.scalar(select(func.max(RunEvent.seq)).where(RunEvent.run_id == run.id)) or 0
+    state["next_seq"] = max(int(state.get("next_seq", 0)), int(last))
+    _emit(s, run, state, "outbound_rewrite", {"delivery": delivery, "rules": dict(Counter(rules))})
     run.state_json = json.dumps(state)
 
 

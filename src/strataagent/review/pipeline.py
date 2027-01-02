@@ -24,6 +24,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal, cast
 
+import sqlalchemy
 from sqlalchemy.orm import Session
 from strata_python.gitrepo import Checkout, checkout
 from strata_python.http import HttpError
@@ -770,6 +771,7 @@ def review_stage(
                     now, data, sandbox_engine
                 ),  # which tools this review was offered, for the runs to be told apart afterwards
                 "tool_shares": shares_for(rt, data),
+                "tool_applies": kindnotes.could_show(kindnotes.changed_paths(opening)),
                 "tool_reveal": reveal_for(rt, data),
                 "context_restarts": restarts_for(rt, data),
                 # only when it serves this review's `run_python`, so a comparison never counts a review that had no tool
@@ -1244,6 +1246,13 @@ def post_stage(rt: ReviewRuntime) -> pipelines.DeterministicStage:
                 mention_allow=rt.cfg.mention_allow,
             )
         all_rewrites = [r.kind for r in plan.rewrites] + [r.kind for r in (thread_res.rewrites or [])]
+        annotated: list[str] = []  # the rules that fired on the check run's annotations
+
+        def clean(text: str, limit: int) -> str:
+            out, changes = rewrite_outbound(text, mention_allow=rt.cfg.mention_allow)
+            annotated.extend(r.kind for r in changes)
+            return out[:limit]
+
         result: dict[str, Any] = {
             "findings": len(found),
             "posted": len(plan.posted),
@@ -1261,8 +1270,8 @@ def post_stage(rt: ReviewRuntime) -> pipelines.DeterministicStage:
                     "start_line": f.line,
                     "end_line": max(f.line, f.end_line or f.line),
                     "annotation_level": annotation_level(f.severity),
-                    "title": rewrite_outbound(f.title, mention_allow=rt.cfg.mention_allow)[0][:255],
-                    "message": rewrite_outbound(f.body, mention_allow=rt.cfg.mention_allow)[0][:60000],
+                    "title": clean(f.title, 255),
+                    "message": clean(f.body, 60000),
                 }
                 for f in plan.posted
             ],
@@ -1283,6 +1292,12 @@ def post_stage(rt: ReviewRuntime) -> pipelines.DeterministicStage:
                 rt, repo, number, head=head, body=post.body_with_findings(plan, mention_allow=rt.cfg.mention_allow)
             )
             result["fallback"] = "findings placed in the review body: GitHub refused a line comment"
+        # Any of the review's reviewer runs will do to hang the events on: the latest.
+        runs = sqlalchemy.select(AgentRun.id).where(AgentRun.pipeline_run_id == data.get("pipeline_run_id"))
+        run_id = s.scalar(runs.order_by(AgentRun.id.desc()).limit(1))
+        engine.record_outbound_rewrite(s, run_id, "review", [r.kind for r in plan.rewrites])
+        engine.record_outbound_rewrite(s, run_id, "thread_reply", [r.kind for r in (thread_res.rewrites or [])])
+        engine.record_outbound_rewrite(s, run_id, "check_run", annotated)
         return {"result": {**result, "state": "posted", "review_id": review.id}}
 
     return pipelines.DeterministicStage(name="post", fn=run)

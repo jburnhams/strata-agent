@@ -490,7 +490,7 @@ def advance_pipeline(
             pr.updated = datetime.datetime.now(datetime.UTC)
             s.commit()
             try:
-                updates = stage.fn(s, dict(data), artifact_root)
+                updates = stage.fn(s, {**data, "pipeline_run_id": pr.id}, artifact_root)
             except Exception as e:
                 observation.finish(
                     pr,

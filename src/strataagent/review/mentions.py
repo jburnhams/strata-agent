@@ -301,7 +301,7 @@ def answer_question(
             raise QaBlocked(str(outcome.get("summary") or "blocked"))
         if run.status != "done" or not raw_answer:
             raise RuntimeError(f"Q&A run ended {run.status}: {outcome.get('error') or outcome.get('summary') or ''}")
-        body, _ = rewrite_outbound(
+        body, changes = rewrite_outbound(
             raw_answer,
             mention_allow=rt.cfg.mention_allow,
             disclosure=qa_disclosure_line(reviewer_label(model, [run.resolved_model or ""]), pr.head_sha),
@@ -312,6 +312,7 @@ def answer_question(
                 reply_id = rt.gh.reply_to_comment(pr.repo, pr.number, reply_target_id, body)
             else:
                 reply_id = rt.gh.post_issue_comment(pr.repo, pr.number, body)
+            engine.record_outbound_rewrite(s, run.id, "comment_reply", [r.kind for r in changes])
         return run.id, reply_id, body
     finally:
         remove_tree(workdir)

@@ -27,8 +27,8 @@ def test_runs_live_in_the_fallback_database_in_the_app_home(cli: Cli):
 def test_settings_are_viewed_and_updated_from_the_command_line(cli: Cli):
     assert "default_priority = high" in cli("set", "default_priority", "HIGH").stdout
     assert (
-        cli("set", "default_priority", "urgent", check=False).stderr
-        == "default_priority: must be one of high, normal, low\n"
+        cli("set", "default_priority", "asap", check=False).stderr
+        == "default_priority: must be one of urgent, high, normal, low\n"
     )
     assert "default_priority = normal" in cli("set", "default_priority", "default").stdout
     assert cli("set", "nope", "x", check=False).code != 0

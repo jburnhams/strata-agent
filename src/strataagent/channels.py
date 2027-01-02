@@ -119,7 +119,8 @@ def gate_marker(gate: ClarifyGate) -> str:
     return f"<!-- strata-gate:{gate.id}:{gate.bound_digest[:8]} -->"
 
 
-def render_question(gate: ClarifyGate, allowed: Allowed) -> str:
+def render_question(gate: ClarifyGate, allowed: Allowed) -> tuple[str, list[str]]:
+    # (the comment, the outbound rules that fired on it)
     """The comment that carries the question. It names who may answer, or says nobody can, so a gate is never silently
     unanswerable (`formats.md` §5a rule 1). Logins are written without `@`, so naming them pings nobody."""
     record = clarify.record_of(gate)
@@ -146,8 +147,8 @@ def render_question(gate: ClarifyGate, allowed: Allowed) -> str:
             "A reply on this thread will not resume the run: answer it on the run page.",
         ]
     lines += ["", f"This question expires {record.expires:%Y-%m-%d}."]
-    text, _ = rewrite_outbound("\n".join(lines))
-    return text
+    text, changes = rewrite_outbound("\n".join(lines))
+    return text, [r.kind for r in changes]
 
 
 def _gates(s: Session, *where: Any) -> list[ClarifyGate]:
@@ -169,7 +170,9 @@ def deliver(s: Session, gh: ReviewGitHub, cfg: review_config.ReviewConfig) -> No
             )
             if posted is None:
                 allowed = resolve(gh, repo, number, clarify.rules_of(gate), cfg, spec.requested_by)
-                posted = gh.post_issue_comment(repo, number, render_question(gate, allowed))
+                question, rules = render_question(gate, allowed)
+                posted = gh.post_issue_comment(repo, number, question)
+                engine.record_outbound_rewrite(s, gate.run_id, "gate_question", rules)
             gate.external_ref = str(posted)
         except HttpError as e:
             log.warning("could not post question %s on %s#%s: %s", gate.id, repo, number, e)
@@ -304,9 +307,12 @@ def mirror(s: Session, gh: ReviewGitHub) -> None:
         s, ClarifyGate.state != "open", ClarifyGate.external_ref.is_not(None), ClarifyGate.mirror_ref.is_(None)
     ):
         repo, number = _target(gate)
-        text, _ = rewrite_outbound(f"<!-- strata-gate:{gate.id}:outcome -->\n{outcome_text(clarify.record_of(gate))}")
+        text, changes = rewrite_outbound(
+            f"<!-- strata-gate:{gate.id}:outcome -->\n{outcome_text(clarify.record_of(gate))}"
+        )
         try:
             gate.mirror_ref = str(gh.post_issue_comment(repo, number, text))
+            engine.record_outbound_rewrite(s, gate.run_id, "gate_outcome", [r.kind for r in changes])
         except HttpError as e:
             log.warning("could not record the outcome of question %s on %s#%s: %s", gate.id, repo, number, e)
             continue

@@ -24,9 +24,16 @@ from strata_python.contracts import ApiModel
 
 from strataagent import thinking
 
-Priority = Literal["high", "normal", "low"]
+Priority = Literal["urgent", "high", "normal", "low"]
+# Someone is waiting on these: the turn is answered at once rather than parked on a batch job.
+ANSWERED_NOW: tuple[Priority, ...] = ("urgent", "high")
 
 logger = logging.getLogger(__name__)
+
+
+def _queue(priority: Priority) -> Literal["high", "normal", "low"]:
+    """The priority strata-models knows it by: it has no `urgent`, which differs from `high` only in which run is claimed first here."""
+    return "high" if priority == "urgent" else priority
 
 
 def _empty_dict() -> dict[str, Any]:
@@ -509,7 +516,7 @@ class StrataModelsClient:
                     tool_choice=req.tool_choice,
                     max_tokens=req.max_tokens,
                     reasoning_effort="low" if req.reasoning_effort == "none" else req.reasoning_effort,
-                    priority=req.priority,
+                    priority=_queue(req.priority),
                     run_id=req.run_id,
                     timeout=self.timeout,
                     base_url=self.base_url,
@@ -568,7 +575,7 @@ class StrataModelsClient:
                 tool_choice=req.tool_choice,
                 max_tokens=req.max_tokens,
                 reasoning_effort="low" if req.reasoning_effort == "none" else req.reasoning_effort,
-                priority=req.priority,
+                priority=_queue(req.priority),
                 key=req.submit_key,
                 base_url=self.base_url,
             )

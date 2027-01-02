@@ -301,3 +301,28 @@ def test_antigravity_counts_claude_apart_from_gemini() -> None:
     assert acp_gate.allowance("agy/claude-sonnet-5-5") != acp_gate.allowance("agy/gemini-helium") == "agy"
     assert acp_gate.allowance("claude-code/sonnet") == "claude-code"
     assert acp_gate.allowance("opencode-go/claude-haiku-5-5") != acp_gate.allowance("google-ai-plan/x")
+
+
+def test_every_member_is_asked_first_on_its_share_of_weighted_runs() -> None:
+    members = acp_groups.parse("acp-g=google-ai-plan/x,agy/a>codex/b")["acp-g"]
+    client = acp.AcpClient({}, explore=0.02)
+    client.limits = acp_groups.Limits()
+    client.limits.readers = {}
+    weighted = llm.LlmRequest(model="acp-g", effort_choices=["low"])
+
+    def first(at: float, req: llm.LlmRequest = weighted) -> str:
+        client.random = iter([0.5, 0.5, at]).__next__
+        return client._draw(members, req)[0].model
+
+    # The OpenCode member goes first as a rule; each member, a later tier's too, has its own 2%.
+    assert [first(at) for at in (0.0, 0.019, 0.021, 0.041, 0.061, 0.9)] == [
+        "google-ai-plan/x",
+        "google-ai-plan/x",
+        "agy/a",
+        "codex/b",
+        "google-ai-plan/x",
+        "google-ai-plan/x",
+    ]
+    # A run that is not drawn by findings is not explored: the random number for it is never asked for.
+    client.random = iter([0.5, 0.5]).__next__
+    assert client._draw(members, llm.LlmRequest(model="acp-g"))[0].model == "google-ai-plan/x"

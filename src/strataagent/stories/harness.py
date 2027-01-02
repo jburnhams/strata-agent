@@ -600,7 +600,7 @@ def run_story(
     root: Path | None = None,
 ) -> tuple[StoryResult, dict[str, Any] | None]:
     """Run a story to the end and return the result and the last story that passed the gate (None if none did)."""
-    if priority != "high":
+    if priority not in llm.ANSWERED_NOW:
         # Only a high-priority run is stepped synchronously; normal/low park as waiting_llm and the loop below would
         # stop with the run still pending and its passing text held only in this process.
         raise ValueError("A story run is synchronous, so its priority must be 'high'.")

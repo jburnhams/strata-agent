@@ -2,6 +2,23 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2027-01-02: four small gaps closed
+
+Asked: plan item 1.9.
+
+- `engine.py`: **new** `record_outbound_rewrite`, an `outbound_rewrite` event naming the delivery, the rules and a count of each
+  (agent-design `spec/keel/tools-and-agents.md` §4d). `review/pipeline.py`, `review/mentions.py` and `channels.py` call it for the
+  review, thread replies, check annotations, comment answers, and gate questions and outcomes; `pipelines.py` gives a deterministic stage its pipeline run's id.
+- `review/kindnotes.py`, `review/pipeline.py`, `reviewdata/impact.py`: `review-data impact` compares a note by file kind only across
+  pull requests that could have been shown it. Runs record `tool_applies`; older ones are judged by the stored files, and left out with none.
+- `acp.py`, `clients.py`, `settings.py`: **new** `acp_explore_percent` (2): the share of weighted review runs on which each group member is
+  asked first, whatever its tier, so its findings weight does not go stale. It changes which member some live reviews use once deployed.
+- `settings.py`, `llm.py`, the authoring, story and lesson harnesses, `web/`: **new** run priority `urgent`, answered at once like `high`
+  (which is what strata-models is told) and claimed by a worker first. Settings, CLI and API tests that used `urgent` as a bad value use another.
+- `web/`: API schema and types, the priority choice, mocks, and the six settings screenshots.
+- Tests in `tests/unit/` (`test_review_pipeline.py`, `test_review_mentions.py`, `test_channels.py`, `test_review_impact.py`, `test_acp_groups.py`,
+  `test_engine.py`, `test_server.py`) and `tests/integration/`; `docs/acp.md`, `docs/review.md`, `docs/implementation-plan.md`, `docs/agent-design-gaps.md`.
+
 ## 2027-01-01: a parked turn is not submitted twice
 
 Asked: plan item 1.7 (agent-design `spec/keel/triggers-and-runs.md` §10b). The job id was stored only after strata-models

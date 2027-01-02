@@ -509,7 +509,7 @@ def run_authoring(
 ) -> tuple[AuthoringResult, Any | None]:
     """Run one authoring task to the end (or its next parked model result), returning the output of the chosen
     acceptance policy. Synchronous runs finish here; worker-resumable runs return pending and keep their candidates."""
-    if priority != "high" and not allow_parked:
+    if priority not in llm.ANSWERED_NOW and not allow_parked:
         raise ValueError("Only a high-priority authoring run is synchronous unless allow_parked=True.")
     client = llm_client or clients.make_client(base_url=settings.models_url())
     run, sess, tools = _prepare_authoring(
