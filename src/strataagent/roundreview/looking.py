@@ -229,14 +229,11 @@ def _finding(
 
 def _clash(r: Mapping[str, Any], said: Look) -> Finding | None:
     """Two drawings a child would call by the one word asked for. Only where the choices are drawn and nothing is drawn
-    above them: a round that shows a dog and asks for the same one is meant to have two."""
+    above them: a round that shows a dog and asks for the same one is meant to have two. A word printed there to be read
+    means one picture, like a word said."""
     tiles, right = pictures.choices(r)
-    if (
-        r["blind"].get("show")
-        or len(right) != 1
-        or not tiles
-        or not all(pictures.drawn(t.get("picture")) for t in tiles)
-    ):
+    shown = kitlib.drawn(kitlib.above(r))
+    if shown or len(right) != 1 or not tiles or not all(kitlib.drawn(t.get("picture")) for t in tiles):
         return None
     word = next(str(t.get("word") or "") for t in tiles if str(t["id"]) in right)
     them = [p for p in said.pictures if any(pictures.same(word, s) for s in p.shows)]

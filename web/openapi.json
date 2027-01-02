@@ -2490,6 +2490,20 @@
       "title": "Severity",
       "type": "string"
      },
+     "steps": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "integer"
+        },
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Steps"
+     },
      "suggestion": {
       "default": "",
       "title": "Suggestion",
@@ -2500,6 +2514,17 @@
       "minLength": 3,
       "title": "Title",
       "type": "string"
+     },
+     "too_hard": {
+      "anyOf": [
+       {
+        "type": "boolean"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Too Hard"
      },
      "word_change": {
       "anyOf": [
@@ -2521,6 +2546,8 @@
      "evidence",
      "confidence",
      "suggestion",
+     "too_hard",
+     "steps",
      "word_change"
     ],
     "title": "Finding",

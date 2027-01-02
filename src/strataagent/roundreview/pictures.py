@@ -13,9 +13,8 @@ from strata_python.contracts import ApiModel
 
 from strataagent import streaks
 from strataagent.roundreview.findings import Finding, wrongs
-from strataagent.roundreview.kit import Kit
+from strataagent.roundreview.kit import Kit, above, drawn
 
-ART = 0x2190  # from the arrows on: where a tile's picture is an emoji. Below it, it is letters or digits to read
 ARTICLES = ("a ", "an ", "the ")
 MAX_NAMED = 12  # the pictures named in one refusal: the rest follow once these are there
 
@@ -43,11 +42,6 @@ SCHEMA: dict[str, Any] = {
 }
 
 
-def drawn(picture: object) -> bool:
-    """Whether a tile's `picture` is a drawing, not a word, letter or number printed on it."""
-    return isinstance(picture, str) and (":" in picture.strip(": ") or any(ord(c) >= ART for c in picture))
-
-
 def _plain(word: str) -> str:
     w = " ".join(word.lower().replace(".", " ").split())
     return next((w.removeprefix(a) for a in ARTICLES if w.startswith(a)), w)
@@ -69,10 +63,10 @@ def choices(r: Mapping[str, Any]) -> tuple[list[dict[str, Any]], set[str]]:
 
 def _above(r: Mapping[str, Any]) -> str | None:
     """The one picture a word is chosen for. Several are a set to count, and a number is not a name for what is shown."""
-    show = r["blind"].get("show")
-    one = drawn(show) and len(str(show).split()) == 1
+    show = above(r)
+    one = drawn(show) and len(show.split()) == 1
     words = (str(t.get("word") or "") for t in cast(list[dict[str, Any]], r["blind"].get("options") or []))
-    return str(show) if one and any(w.isalpha() for w in words) else None
+    return show if one and any(w.isalpha() for w in words) else None
 
 
 def to_say(kit: Kit) -> list[str]:
@@ -83,8 +77,8 @@ def to_say(kit: Kit) -> list[str]:
         if len(tiles) < 2:
             continue
         out.update(dict.fromkeys(str(t["picture"]) for t in tiles if drawn(t.get("picture"))))
-        if above := _above(r):
-            out[above] = None
+        if shown := _above(r):
+            out[shown] = None
     return list(out)
 
 
@@ -141,14 +135,14 @@ def findings(raw: object, kit: Kit) -> list[Finding]:
         tiles, right = choices(r)
         if len(tiles) < 2:
             continue
-        above = _above(r)
+        shown = _above(r)
         for t in tiles:
             word, picture = str(t.get("word") or ""), str(t.get("picture") or "")
             if str(t["id"]) in right:
                 continue
-            if above and not drawn(picture) and any(same(word, s) for s in seen.get(above, [])):
+            if shown and not drawn(picture) and any(same(word, s) for s in seen.get(shown, [])):
                 clash(
-                    r, word, above, f"The picture also shows the wrong answer “{word}”",
+                    r, word, shown, f"The picture also shows the wrong answer “{word}”",
                     f"A learner who sees “{word}” in the picture and picks it is told they are wrong.",
                 )  # fmt: skip
             for a in (a for a in tiles if str(a["id"]) in right and a.get("word")):

@@ -274,7 +274,7 @@ def test_a_review_is_refused_until_the_gate_passes_then_ends_with_its_findings(
 ) -> None:
     ids = ["counting-L0-s11", "counting-L1-s11", "order-x-s1"]
     answers = {"counting-L0-s11": "n3", "counting-L1-s11": "n4", "order-x-s1": {"a": ["p1"], "b": ["p2"]}}
-    finding = {"round": "counting-L1-s11", "severity": "minor", "category": "level", "title": "Step 1 barely harder",
+    finding = {"round": "counting-L1-s11", "severity": "minor", "category": "level", "title": "Step 1 barely harder", "too_hard": False,
                "body": "Step 1 adds one number and a tile, so it asks little more than step 0.", "evidence": "L0 to 5, L1 to 10"}  # fmt: skip
     done = _c(9, "Complete", status="done", summary="Sound, one small level point.", findings=[finding], negative_steps=[1], level_check=LEVELS,
               criteria=[{"criterion": c, "status": "met", "evidence": "tools"} for c in harness.CRITERIA])  # fmt: skip
