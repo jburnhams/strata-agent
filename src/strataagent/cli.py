@@ -297,9 +297,11 @@ def cmd_review_odds(a: argparse.Namespace) -> int:
     with db.session() as s:
         seen = armodds.history(s)
     print(f"{group}: first reviews of the last {armodds.WINDOW_DAYS} days, plans taken as equally unused")
-    print(f"{'model':32} {'effort':7} {'reviews':>7} {'findings':>8} {'chance':>7}")
-    for model, effort, runs, mean, chance in armodds.table([(m.model, m.effort) for m in members], efforts, seen):
-        print(f"{model:32} {effort:7} {runs:7d} {mean:8.2f} {chance:7.1%}")
+    print(f"{'model':32} {'effort':7} {'reviews':>7} {'score':>6} {'per Mtok':>8} {'chance':>7}")
+    for model, effort, runs, score, per_mtok, chance in armodds.table(
+        [(m.model, m.effort) for m in members], efforts, seen
+    ):
+        print(f"{model:32} {effort:7} {runs:7d} {score:6.2f} {per_mtok:8.2f} {chance:7.1%}")
     return 0
 
 

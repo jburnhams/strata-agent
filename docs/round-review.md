@@ -110,7 +110,7 @@ How a learner answers climbs with the steps (the owner, 2027-01-01): multiple ch
 
 It does not know the learner: a round that is right for its skill and given too early (bridge or bride, for a learner on first letters) is Flashtap's choosing rule to stop.
 
-**What is not a fault.** The prompt also names what reviews of the early English drafts reported wrongly (2026-12-24 to 31): the notation for recorded sounds (`/m.ʌ.d@60/`), a held-out form taken for a level fault, and a lean read from a few seeds.
+**What is not a fault.** The prompt also names what reviews of the early English drafts reported wrongly (2026-12-24 to 31): the notation for recorded sounds (`/m.ʌ.d@60/`), a held-out form taken for a level fault, a lean read from a few seeds, and (2027-01-01, the owner) pictures that say their own names beside a printed word that is never said. That such a word can be picked out from a few letters is a fault of the wrong tiles, if any, and is reported as that.
 
 ## Cases: rounds known to be broken
 

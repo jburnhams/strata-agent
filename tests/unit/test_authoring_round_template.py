@@ -1417,19 +1417,20 @@ def test_a_template_that_draws_from_overlays_gets_them_in_its_throwaway_home(
     assert not rt._uses_overlays(TEMPLATE)
     assert rt._uses_overlays({**TEMPLATE, "inputs": {"lesson": {"source": "overlay:spoken_lesson"}}})
     calls: list[tuple[str, ...]] = []
+    code = 0
 
-    def run(*args: str, **kw: Any) -> Any:
+    def run(*args: str, **_kw: Any) -> Any:
         calls.append(args)
-        if args[1] == "export":
-            Path(args[-1]).write_text(json.dumps({"templates": [{"id": "x"}], "overlays": [{"id": "o"}]}))
-        else:
-            assert json.loads(Path(args[2]).read_text()) == {"templates": [], "overlays": [{"id": "o"}]}
-            assert kw["env"]["FLASHTAP_HOME"] == str(tmp_path / "home")
-        return type("Done", (), {"returncode": 0, "stdout": "", "stderr": ""})()
+        return type("Done", (), {"returncode": code, "stdout": "", "stderr": "has overlays already"})()
 
     monkeypatch.setattr(rt, "flashtap_cli", run)
     rt._copy_overlays(tmp_path / "home")
-    assert [c[1] for c in calls] == ["export", "import"]
+    assert calls == [
+        ("templates", "copy-overlays", str(tmp_path / "home"))
+    ]  # never an export, which numbers them again
+    code = 1
+    with pytest.raises(RuntimeError, match="has overlays already"):
+        rt._copy_overlays(tmp_path / "home")
 
 
 def test_a_generator_change_request_names_the_generator_and_is_not_filed_twice(db_session: Session) -> None:
