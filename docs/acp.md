@@ -86,6 +86,8 @@ waiting on a tool result holds no place, so an author waiting on its own review 
 
 ## What is recorded
 
+Each turn's event also has `model_seconds`: from the agent having its tools' results (or its prompt) to the last thing it says. Our tools run between turns, so the machine's load on them is not in it; a tool's own time is `seconds` on its `tool_result` event. The agent's own overhead and the network are in it.
+
 Money charged is always zero: a plan bills nothing (the list cost is below). Each turn's `llm_response` event holds the model, the reasoning effort the agent
 was set to, and its tokens: in, out, cache read and write, the thinking part of the output, and how many model requests they cover.
 

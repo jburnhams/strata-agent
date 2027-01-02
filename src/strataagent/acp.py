@@ -718,6 +718,9 @@ class AcpClient:
         calls: list[_Call] = []
         stop = ""
         deadline = time.monotonic() + self.timeout
+        # The agent has its tools' results, or its prompt: from here to the last thing it says is the model's and its own time. Our
+        # tools run between turns, so this machine's load on them is left out.
+        started = last = time.monotonic()
         while not stop:
             try:
                 kind, value = agent.events.get(
@@ -728,6 +731,7 @@ class AcpClient:
                     break
                 agent.cancel()
                 raise llm.LlmInfrastructureError(f"the ACP agent said nothing in {int(self.timeout)} s") from None
+            last = time.monotonic()  # not the quiet waited out after the last call
             if kind == "call":
                 if self._serve_early(conversation, value):
                     deadline = time.monotonic() + self.timeout
@@ -764,6 +768,7 @@ class AcpClient:
             resolved_model=model,
             reasoning_effort=agent.effort,
             usage=usage,
+            model_seconds=round(last - started, 3),
         )
 
     def _serve_early(self, conversation: _Conversation, call: _Call) -> bool:

@@ -724,3 +724,10 @@ def test_a_broken_provider_stream_is_asked_again_twice(monkeypatch: pytest.Monke
     with pytest.raises(llm.LlmError):
         client.complete(request)
     assert len(calls) == 1
+
+
+def test_a_chat_answer_carries_the_models_own_time() -> None:
+    assert llm._run_s({"strata": {"run_s": 1.5}}) == 1.5
+    assert llm._run_s({"run_s": 2}) == 2.0  # a followed job's result
+    assert llm._run_s({"strata": {}}) is None
+    assert llm._run_s(None) is None

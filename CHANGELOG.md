@@ -2,6 +2,14 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2027-01-02: model time is recorded apart from tool time
+
+The owner asked for latency that this machine's load does not move.
+
+- `acp.py`, `llm.py`: a response carries `model_seconds`: over ACP, from the agent having its tools' results to the last thing it says; from
+  strata-models, the job's run time (no queue wait or load; needs strata-models #436). A batch turn has none.
+- `engine.py`: `llm_response` events record `model_seconds`, and `tool_result` events the tool's `seconds`.
+
 ## 2027-01-02: the review draw is by findings per effective dollar
 
 The owner asked for findings per cost in place of findings per token, which models count and price so differently, with a review on a free
