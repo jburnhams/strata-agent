@@ -521,6 +521,7 @@ def parse_thread_updates(raw: object) -> tuple[list[ThreadUpdate], list[str]]:
     if raw is None:
         return [], []
     if not isinstance(raw, list):
+        streaks.note_shape("thread_updates")
         return [], ["`thread_updates` must be a list."]
     updates: list[ThreadUpdate] = []
     problems: list[str] = []
@@ -624,6 +625,7 @@ def carried_problems(full_diff: ReviewDiff, carried: Mapping[int, dict[str, Any]
     if not carried:
         return []
     if raw is not None and not isinstance(raw, list):
+        streaks.note_shape("carried_updates")
         return ["`carried_updates` must be a list."]
     _place_carried(full_diff, carried, cast(object, raw))
     updates = _carried_updates(cast(object, raw))

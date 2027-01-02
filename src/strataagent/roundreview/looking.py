@@ -183,6 +183,7 @@ def text(looks: Mapping[str, Look]) -> str:
 
 def parse(raw: object) -> tuple[list[Settled], list[str]]:
     if not isinstance(raw, list):
+        streaks.note_shape("look_check")
         return [], ["`look_check` is required: one entry for each doubt (D1, D2, ...) in the first message."]
     out: list[Settled] = []
     problems: list[str] = []

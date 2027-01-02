@@ -90,6 +90,7 @@ def to_say(kit: Kit) -> list[str]:
 
 def parse(raw: object) -> tuple[list[Seen], list[str]]:
     if not isinstance(raw, list):
+        streaks.note_shape("picture_check")
         return [], ["`picture_check` is required: one entry for each different picture, with every thing it shows."]
     out: list[Seen] = []
     problems: list[str] = []

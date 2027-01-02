@@ -241,6 +241,7 @@ def parse(raw: object) -> tuple[list[Finding], list[str]]:
     if raw is None:
         return [], []
     if not isinstance(raw, list):
+        streaks.note_shape("findings")
         return [], ["`findings` must be a list (an empty list when there is nothing to report)."]
     found: list[Finding] = []
     problems: list[str] = []
@@ -260,6 +261,7 @@ def parse_negative(raw: object) -> tuple[list[int] | None, list[str]]:
     if not isinstance(raw, list) or not all(
         isinstance(x, int) and not isinstance(x, bool) for x in cast(list[Any], raw)
     ):
+        streaks.note_shape("negative_steps")
         return None, [f"`negative_steps` is a list of step numbers, such as [2, 3] or [], not {raw!r}."]
     return sorted(set(cast(list[int], raw))), []
 
@@ -297,6 +299,7 @@ def wrongs(e: ValidationError) -> list[str]:
 def parse_level(raw: object) -> tuple[list[StepLevel], list[str]]:
     """What a review says of each step, and what is wrong with how it says it."""
     if not isinstance(raw, list):
+        streaks.note_shape("level_check")
         return [], [
             "`level_check` is required: one entry for each step, on whether a learner who just reached it manages."
         ]

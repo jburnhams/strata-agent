@@ -134,6 +134,8 @@ class LlmResponse(ApiModel):
     resolved_model: str = ""
     # The strata-models registry key that served the call (`strata.model` of a chat answer): what a later call of the same run prefers.
     served_by: str = ""
+    # The vendor a routing provider (OpenRouter) sent the call to: each keeps its own prompt cache.
+    vendor: str = ""
     usage: LlmUsage = Field(default_factory=LlmUsage)
     batch_id: str | None = None
     # The thinking behind this answer, as strata-models gives it: opaque, for the next request to send back as it is (`thinking.py`).
@@ -300,6 +302,13 @@ def _served_by(raw: object) -> str:
     return value if isinstance(value, str) else ""
 
 
+def _vendor(raw: object) -> str:
+    """`strata.served_by` of a chat answer, or `served_by` of a job's result: who a routing provider sent the call to."""
+    at: Any = cast(dict[str, Any], raw) if isinstance(raw, dict) else {}
+    value = (at.get("strata") or at).get("served_by")
+    return value if isinstance(value, str) else ""
+
+
 def _reasoning_state(raw: object) -> dict[str, Any] | None:
     """The thinking in an answer (strata_python's ChatAnswer does not carry it): on the message of a chat answer, beside the text in a job's result
     (a batch, or a call that was followed)."""
@@ -320,6 +329,7 @@ def _from_chat_answer(ans: sm.ChatAnswer, raw: object = None) -> LlmResponse:
         stop_reason=ans.stop_reason,
         resolved_model=ans.model or "",
         served_by=_served_by(raw),
+        vendor=_vendor(raw),
         usage=LlmUsage(
             tokens_in=ans.usage.tokens_in,
             tokens_out=ans.usage.tokens_out,

@@ -99,6 +99,7 @@ def parse_findings(raw: object) -> tuple[list[Finding], list[str]]:
     if raw is None:
         return [], []
     if not isinstance(raw, list):
+        streaks.note_shape("findings")
         return [], ["`findings` must be a list (an empty list when there is nothing to report)."]
     found: list[Finding] = []
     problems: list[str] = []

@@ -1015,7 +1015,7 @@ def spawn_subagent(
     return create_run(s, child_spec, parent_run_id=parent.id)
 
 
-def _count_usage(s: Session, run: AgentRun, state: dict[str, Any], usage: llm.LlmUsage) -> None:
+def _count_usage(s: Session, run: AgentRun, state: dict[str, Any], usage: llm.LlmUsage, vendor: str = "") -> None:
     """Add one model request's usage to the run's totals and its context and cache measures."""
     run.tokens_in += usage.tokens_in
     run.tokens_out += usage.tokens_out
@@ -1043,11 +1043,12 @@ def _count_usage(s: Session, run: AgentRun, state: dict[str, Any], usage: llm.Ll
     state["ctx_last"] = seen
     state["ctx_peak"] = max(int(state.get("ctx_peak") or 0), seen)
 
-    # One established prefix for each model of this conversation, so a move to another model starts its own and reports nothing.
+    # One established prefix for each model, and vendor behind it, of this conversation: a move to another starts its own.
     model = run.resolved_model or run.model
+    key = f"{model}@{vendor}" if vendor else model
     caches = cast(dict[str, dict[str, Any]], state.setdefault("caches", {}))
     tracker = llm.CacheTracker()
-    held = caches.get(model) or {}
+    held = caches.get(key) or {}
     tracker.established_tokens = int(held.get("established", 0))
     tracker.quiet = bool(held.get("quiet"))
     tracker.at = float(held.get("at", 0.0))
@@ -1057,7 +1058,7 @@ def _count_usage(s: Session, run: AgentRun, state: dict[str, Any], usage: llm.Ll
         retention=settings.cache_retention_seconds(model),
         compacted=bool(state.pop("compacted", False)),
     )
-    caches[model] = {"established": tracker.established_tokens, "quiet": tracker.quiet, "at": tracker.at}
+    caches[key] = {"established": tracker.established_tokens, "quiet": tracker.quiet, "at": tracker.at}
     if collapse is not None:
         _emit(
             s,
@@ -1123,7 +1124,7 @@ def _apply_response(
         state["served_by"] = (
             resp.served_by
         )  # the first answer's model: later calls prefer it while its group still has it (llm.preferring)
-    _count_usage(s, run, state, resp.usage)
+    _count_usage(s, run, state, resp.usage, resp.vendor)
     _record_restart(s, run, state, spec.context_policy)
 
     keep_thinking = bool(resp.reasoning_state and state.get("request_prefix"))
@@ -1186,7 +1187,9 @@ def _apply_response(
                     }
                 )
             return
-        _finish_run(s, run, state, status="done", outcome={"status": "done", "summary": resp.text})
+        # A run with no ending tool answers in text; on a final turn that answer is what there was room for, not a finish.
+        status = "budget_exhausted" if state.get("final_turn_steered") else "done"
+        _finish_run(s, run, state, status=status, outcome={"status": status, "summary": resp.text})
         return
 
     _apply_tool_calls(
@@ -1526,8 +1529,13 @@ def _apply_tool_calls(
                 }
             )
         if res.ending_status is not None:
-            outcome: dict[str, Any] = dict(res.ending_payload or {"status": res.ending_status})
-            _finish_run(s, run, state, status=res.ending_status, outcome=outcome)
+            status = res.ending_status
+            outcome: dict[str, Any] = dict(res.ending_payload or {"status": status})
+            if status == "blocked" and state.get("final_turn_steered"):
+                # Out of room outranks blocked on a final turn (agent-design `formats.md`): the run had no room to establish
+                # the obstacle, and a fresh one with a larger budget is what is wanted.
+                status = outcome["status"] = "budget_exhausted"
+            _finish_run(s, run, state, status=status, outcome=outcome)
             return
         if res.waiting_gate_id is not None and not res.is_error:
             # The tool opened a clarify gate in this same transaction: park the run until it is answered, with no model call.
