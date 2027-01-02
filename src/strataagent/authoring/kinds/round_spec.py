@@ -24,8 +24,19 @@ from typing import Any, cast
 
 from strataagent import clients, settings
 from strataagent.authoring.diagnostics import complaints_of
-from strataagent.authoring.kind import REPORT_FAULTS, Kind, Reader, Source, Verdict, earlier_note, no_hiding, register
-from strataagent.authoring.kinds.round_template import throwaway_env
+from strataagent.authoring.kind import (
+    REPORT_FAULTS,
+    Kind,
+    Reader,
+    ReaderContext,
+    Source,
+    Verdict,
+    as_child,
+    earlier_note,
+    no_hiding,
+    register,
+)
+from strataagent.authoring.kinds.round_template import ROUND_REVIEW, throwaway_env
 from strataagent.tap_only import WRITER
 
 SWEEP_SEEDS = 300
@@ -226,7 +237,9 @@ def _source_text(brief: Mapping[str, Any]) -> str:
     return "\n\n".join(f"SOURCE {n}:\n{t}" for n, t in src.items())
 
 
-def review(brief: Mapping[str, Any], artifact: Any, model: str, _approved: Any) -> Verdict:
+def review(
+    brief: Mapping[str, Any], artifact: Any, model: str, _approved: Any, reader_ctx: ReaderContext | None = None
+) -> Verdict:
     """The round review of the candidate on a model that is not the author (a nested agent run, minutes)."""
     from strataagent import db
     from strataagent.roundreview import harness as rr
@@ -239,6 +252,7 @@ def review(brief: Mapping[str, Any], artifact: Any, model: str, _approved: Any) 
             kit,
             model=model,
             solver_model=settings.round_spec_review_solver_model(),
+            **as_child(reader_ctx),
             extra_notes=[
                 *([author_brief_note(str(brief["request"]))] if brief.get("request") else []),
                 *([earlier] if (earlier := earlier_note(brief)) else []),
@@ -251,6 +265,7 @@ def review(brief: Mapping[str, Any], artifact: Any, model: str, _approved: Any) 
     findings = [f.model_dump() for f in res.findings]
     return {
         "completed": bool(res.summary),
+        "reader_run": res.run.id,
         "summary": res.summary,
         "findings": findings,
         "solver_disagreed": res.solver_disagreed,
@@ -399,6 +414,8 @@ ROUND_SPEC = register(
                 max_calls=4,
                 sources=("word-table",),
                 complaints=complaints_of(review_passes),
+                wants_context=True,
+                as_run=ROUND_REVIEW,
             ),
             Reader(
                 "sanity",

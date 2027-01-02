@@ -2,6 +2,20 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2027-01-02: the round review runs as the author's child (plan item 2.4)
+
+A reader may be a template at a version, run as a child, its verdict bound to the candidate's digest (agent-design §4k clause 3).
+The round review is the first.
+
+- `authoring/kind.py`: **new** `RunReader`, `Reader.as_run`, `as_child`.
+- `authoring/tools.py`, `runner.py`: the reading records its run, template and text; a rebuild refuses another text's; room for
+  readings is added to the run's budgets.
+- `engine.py`: `RunBudgets.reader_cost_usd`, `reader_tokens_in`; a reader's turns are not counted against the root's.
+- `roundreview/harness.py`: `TEMPLATE_VERSION`, `parent_run_id`, `reader_of`.
+- `authoring/kinds/round_template.py`, `round_spec.py`: declare `ROUND_REVIEW`.
+- `web/openapi.json`, `web/src/api.generated.ts`, `docs/authoring.md`; **new** `tests/unit/test_authoring_run_readers.py`.
+- Not covered: the review's second-model looks and solves are still outside the ledger.
+
 ## 2027-01-02: a queued vectorisation is shown its source
 
 Found in review of agent-design's record of 2.2: a `vectorise_svg` or `vectorise_scene` run queued over HTTP had no source picture, and a

@@ -4802,12 +4802,26 @@
       "default": 200,
       "title": "Overflow Stub Floor",
       "type": "integer"
+     },
+     "reader_cost_usd": {
+      "default": 0.0,
+      "minimum": 0.0,
+      "title": "Reader Cost Usd",
+      "type": "number"
+     },
+     "reader_tokens_in": {
+      "default": 0,
+      "minimum": 0.0,
+      "title": "Reader Tokens In",
+      "type": "integer"
      }
     },
     "required": [
      "max_turns",
      "max_tokens_in",
      "max_cost_usd",
+     "reader_cost_usd",
+     "reader_tokens_in",
      "max_seconds",
      "overflow_stub_floor",
      "context_restarts",

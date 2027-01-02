@@ -64,6 +64,33 @@ def new_session(
     return sess
 
 
+def _results_by_call(events: list[RunEvent]) -> dict[int, dict[str, Any]]:
+    """Each tool call's result, by the call's event sequence number. A provider may reuse a call id in a later turn, so a
+    result belongs to the nearest call before it that has that id and no result yet."""
+    waiting: dict[str, list[int]] = {}
+    out: dict[int, dict[str, Any]] = {}
+    for ev in events:
+        if ev.kind not in ("tool_call", "tool_result"):
+            continue
+        payload = cast(dict[str, Any], json.loads(ev.payload_json))
+        call_id = str(payload.get("id"))
+        if ev.kind == "tool_call":
+            waiting.setdefault(call_id, []).append(ev.seq)
+        elif waiting.get(call_id):
+            out[waiting[call_id].pop()] = payload
+    return out
+
+
+def _allow_for_readers(run: AgentRun, spec: engine.RunSpec, kind: Kind) -> None:
+    """A run queued before its kind's readers were runs has no room for them in its ledger: give it that room, in its
+    stored spec (the ledger reads it there), before its next reading is charged to the author's own limits."""
+    if run.status in engine.TERMINAL_STATUSES or spec.budgets.reader_cost_usd:
+        return
+    budgets = with_reader_allowance(kind, spec.budgets)
+    if budgets != spec.budgets:
+        run.spec_json = spec.model_copy(update={"budgets": budgets}).model_dump_json()
+
+
 def rebuild_session(
     run: AgentRun, spec: engine.RunSpec, session: DbSession, client: Any = None, root: Path | None = None
 ) -> Session:
@@ -80,14 +107,11 @@ def rebuild_session(
     ):  # the readers' sources, from the artifacts stored at the start
         _, data = artifacts.read_bytes(session, src["sha256"], root=root)
         sess.sources[src["name"]] = data.decode("utf-8")
+    _allow_for_readers(run, spec, kind)
     tctx = ToolContext(session=session, run_id=run.id, artifact_root=root)
     tools = build_tool_group(sess, tctx)
     events = list(session.scalars(select(RunEvent).where(RunEvent.run_id == run.id).order_by(RunEvent.seq.asc())))
-    results: dict[str, dict[str, Any]] = {}
-    for ev in events:
-        if ev.kind == "tool_result":
-            payload = cast(dict[str, Any], json.loads(ev.payload_json))
-            results[str(payload.get("id"))] = payload
+    results = _results_by_call(events)
     recorded_groups = c.get("tool_groups")
     if recorded_groups is not None and list(recorded_groups) != sess.selected_groups:
         raise RuntimeError(
@@ -99,7 +123,7 @@ def rebuild_session(
             continue
         call = cast(dict[str, Any], json.loads(ev.payload_json))
         name = str(call.get("name"))
-        res = results.get(str(call.get("id")))
+        res = results.get(ev.seq)
         if (
             name in readers and res is not None
         ):  # a reader that could not run is counted, so a blocked ending rebuilds too
@@ -131,6 +155,10 @@ def rebuild_session(
             ok, done = (m.group(1) == "true", m.group(2) == "true") if m else (False, False)
             detail = _recorded_detail(str(res.get("text") or ""))
             record = cast(dict[str, Any], res.get("record") or {})  # runs started before it was kept have only the text
+            if record.get("candidate") not in (None, sess.current_hash()):
+                raise RuntimeError(
+                    f"Could not rebuild the {kind.name} run: {name}'s stored verdict is of another text."
+                )
             ok, done = bool(record.get("passed", ok)), bool(record.get("done", done))
             if record.get("verdict") is not None:
                 detail = {**detail, "verdict": record["verdict"]}
@@ -317,6 +345,18 @@ def draw_code_mode() -> str:
     return secrets.choice(settings.authoring_code_mode().split("|"))
 
 
+def with_reader_allowance(kind: Kind, budgets: engine.RunBudgets) -> engine.RunBudgets:
+    """The run's budgets plus room in its tree's ledger for every reading its run readers may make, so the author's own
+    limits are what they were and a reading is still charged to the run that asked for it."""
+    readers = [(r.max_calls + 1, r.as_run) for r in kind.readers if r.as_run]  # +1: the confirming read
+    return budgets.model_copy(
+        update={
+            "reader_cost_usd": sum(n * a.max_cost_usd for n, a in readers),
+            "reader_tokens_in": sum(n * a.max_tokens_in for n, a in readers),
+        }
+    )
+
+
 def _prepare_authoring(
     s: DbSession,
     kind: Kind,
@@ -384,9 +424,12 @@ def _prepare_authoring(
         initial_image_refs=images,
         inject_promoted_learnings=inject_promoted_learnings,
         max_tokens=16_000,
-        budgets=budgets
-        or engine.RunBudgets(
-            max_turns=max_turns, max_cost_usd=max_cost_usd, max_tokens_in=2_000_000, max_seconds=max_seconds
+        budgets=with_reader_allowance(
+            kind,
+            budgets
+            or engine.RunBudgets(
+                max_turns=max_turns, max_cost_usd=max_cost_usd, max_tokens_in=2_000_000, max_seconds=max_seconds
+            ),
         ),
         criteria=kind.criteria_of(sess.brief),
         context={

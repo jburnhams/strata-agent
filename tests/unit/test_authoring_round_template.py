@@ -8,6 +8,7 @@ from collections.abc import Generator
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, ClassVar, cast
 
 import numpy as np
@@ -483,6 +484,7 @@ def test_review_and_sanity_readers_and_render_issue_gating(monkeypatch: pytest.M
         solver_disagreed: ClassVar[list[str]] = ["r1"]
         notes: ClassVar[list[str]] = []
         not_looked: ClassVar[list[str]] = ["r2: no answer"]
+        run: ClassVar[Any] = SimpleNamespace(id=41)
 
     @contextmanager
     def fake_session() -> Generator[object]:

@@ -39,9 +39,11 @@ from strataagent.authoring.kind import (
     Kind,
     Reader,
     ReaderContext,
+    RunReader,
     Source,
     ToolBinding,
     Verdict,
+    as_child,
     earlier_note,
     register,
 )
@@ -54,10 +56,19 @@ from strataagent.models import (
     AuthoringRun,
     ProblemReport,
 )
+from strataagent.roundreview import harness as round_review_harness
 from strataagent.tap_only import WRITER
 from strataagent.tools import ToolContext, ToolResult, ToolSpec
 
 VERIFY_SEEDS = 200
+# The round review, declared as the run it is.
+ROUND_REVIEW = RunReader(
+    template=round_review_harness.TEMPLATE,
+    version=round_review_harness.TEMPLATE_VERSION,
+    why="Only a reviewer that plays the sampled rounds blind, sees the screenshots and has a second model solve them finds an ambiguous or wrong round; the code checks cannot.",
+    max_cost_usd=2.0,
+    max_tokens_in=4_000_000,
+)
 REVIEW_SEEDS = 2
 SUBMISSION_ARTIFACT_KIND = "round_template_submission"
 MAX_NOTE_LEN = 300
@@ -1170,6 +1181,7 @@ def review(
             kit_dir,
             model=model,
             solver_model=settings.round_spec_review_solver_model(),
+            **as_child(reader_ctx),
             extra_notes=[
                 *([author_brief_note(str(brief["request"]))] if brief.get("request") else []),
                 *([earlier] if (earlier := earlier_note(brief)) else []),
@@ -1182,6 +1194,7 @@ def review(
         )
     return {
         "completed": bool(res.summary),
+        "reader_run": res.run.id,
         "summary": res.summary,
         "findings": [f.model_dump() for f in res.findings],
         "solver_disagreed": res.solver_disagreed,
@@ -1736,6 +1749,7 @@ ROUND_TEMPLATE = register(
                 sources=("word-table",),
                 complaints=complaints_of(review_passes),
                 wants_context=True,
+                as_run=ROUND_REVIEW,
             ),
             Reader(
                 "sanity",

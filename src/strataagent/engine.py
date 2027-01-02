@@ -75,6 +75,10 @@ class RunBudgets(ApiModel):
     max_turns: int = 20
     max_tokens_in: int = 500_000
     max_cost_usd: float = 5.0
+    # Room the run's tree has beyond the two limits above for readers that are runs (Keel `tools-and-agents.md` §4k clause 3):
+    # the run's own spend is still held to those, and the whole tree to the sum.
+    reader_cost_usd: float = Field(default=0.0, ge=0)
+    reader_tokens_in: int = Field(default=0, ge=0)
     # Wall-clock limit from when a driver first takes the run up. Like turns it is checked before a model request, so the run gets its final turn to write up.
     max_seconds: float | None = Field(default=None, gt=0)
     overflow_stub_floor: int = 200
@@ -810,8 +814,16 @@ def _run_root(s: Session, run: AgentRun) -> AgentRun:
     return cur
 
 
+READER_OF = "reader_of"  # the context key of a run that reads a candidate for the run above it: the candidate's digest
+
+
+def _reads_for(spec_json: str) -> bool:
+    return bool(json.loads(spec_json).get("context", {}).get(READER_OF))
+
+
 def _tree_usage(s: Session, root: AgentRun) -> tuple[int, int, float]:
-    """Turns, input tokens and USD of `root` and every run below it, walked breadth-first."""
+    """Turns, input tokens and USD of `root` and every run below it, walked breadth-first. A reader's turns are left out:
+    it is a judge with its own turn limit, and what the root pays for is its tokens and spend."""
     turns = 0
     tokens_in = 0
     cost = 0.0
@@ -819,14 +831,30 @@ def _tree_usage(s: Session, root: AgentRun) -> tuple[int, int, float]:
     while frontier:
         # Column selects, not entities: a loaded entity can be a stale identity-map copy of a row another run just
         # changed. The running sum is rounded so float addition does not drift across a deep tree.
-        for row_turns, row_tokens, row_cost in s.execute(
-            select(AgentRun.turns, AgentRun.tokens_in, AgentRun.cost_usd).where(AgentRun.id.in_(frontier))
+        for row_id, row_turns, row_tokens, row_cost, row_spec in s.execute(
+            select(AgentRun.id, AgentRun.turns, AgentRun.tokens_in, AgentRun.cost_usd, AgentRun.spec_json).where(
+                AgentRun.id.in_(frontier)
+            )
         ).all():
-            turns += row_turns
+            if row_id == root.id or not _reads_for(row_spec):
+                turns += row_turns
             tokens_in += row_tokens
             cost = round(cost + row_cost, 6)
         frontier = list(s.scalars(select(AgentRun.id).where(AgentRun.parent_run_id.in_(frontier))).all())
     return turns, tokens_in, cost
+
+
+def _with_reader_room(reason: str, budgets: RunBudgets) -> str:
+    """A tree stop on a ceiling the readers' room widened, worded so the sum is not read as the root's own limit."""
+    own, room = (
+        (budgets.max_cost_usd, budgets.reader_cost_usd)
+        if reason.startswith("max_cost_usd")
+        else (budgets.max_tokens_in, budgets.reader_tokens_in)
+    )
+    if reason.startswith("max_turns") or not room:
+        return reason
+    name = reason.split(" ", 1)[0]
+    return f"tree {name} ({own + room} = {own} + {room} for readers) reached"
 
 
 def ledger_reason(s: Session, run: AgentRun, spec: RunSpec, *, count_turns: bool = True) -> str | None:
@@ -841,7 +869,17 @@ def ledger_reason(s: Session, run: AgentRun, spec: RunSpec, *, count_turns: bool
     root = _run_root(s, run)
     root_spec = RunSpec.model_validate_json(root.spec_json)
     turns, tokens_in, cost = _tree_usage(s, root)
-    reason = _usage_reason(turns, tokens_in, cost, root_spec.budgets, count_turns=count_turns)
+    allowed = root_spec.budgets.model_copy(
+        update={
+            "max_cost_usd": root_spec.budgets.max_cost_usd + root_spec.budgets.reader_cost_usd,
+            "max_tokens_in": root_spec.budgets.max_tokens_in + root_spec.budgets.reader_tokens_in,
+        }
+    )
+    # A reading asked for on the root's last turn must still run, so the root's turns do not stop a reader.
+    turns_stop = count_turns and not spec.context.get(READER_OF)
+    reason = _usage_reason(turns, tokens_in, cost, allowed, count_turns=turns_stop)
+    if reason:
+        reason = _with_reader_room(reason, root_spec.budgets)
     return reason or (_time_reason(root, root_spec.budgets) if count_turns else None)
 
 

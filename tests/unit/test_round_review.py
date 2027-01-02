@@ -10,7 +10,9 @@ import pytest
 from sqlalchemy.orm import Session
 from strata_python.clients import models as sm
 
-from strataagent import artifacts, llm
+from strataagent import artifacts, engine, llm
+from strataagent.authoring.kinds.round_template import ROUND_REVIEW
+from strataagent.models import AgentRun
 from strataagent.roundreview import findings, harness, saved, shapes
 from strataagent.roundreview import kit as kitlib
 
@@ -301,8 +303,6 @@ def test_a_review_is_refused_until_the_gate_passes_then_ends_with_its_findings(
     assert "Steps that ask a negative question: 1." in harness.to_markdown(res)
 
     # what the reviewer heard is in the ledger to play, as what it saw is
-    from strataagent import engine
-
     heard = [e.payload["audio_refs"] for e in engine.list_events(db_session, res.run.id) if e.payload.get("audio_refs")]
     assert len(heard) == 2
     assert all(len(refs) == 1 for refs in heard)
@@ -1054,3 +1054,24 @@ def test_a_count_is_held_to_the_number_its_own_drawing_is_meant_to_show() -> Non
     assert "compare them with the number that this drawing is meant to show" in rule
     assert "a wrong tile of six is right to show six" in rule
     assert "the number the round says" not in rule
+
+
+def test_a_review_asked_for_by_a_run_is_its_child_and_is_bound_to_the_text_it_reads(
+    kit_dir: Path, db_session: Session, tmp_path: Path
+) -> None:
+    author = engine.create_run(db_session, engine.RunSpec(initial_user_message="author"))
+    blocked = _c(1, "Complete", status="blocked", summary="No round loads.", findings=[],
+                 criteria=[{"criterion": c, "status": "unmet", "evidence": "nothing loads"} for c in harness.CRITERIA])  # fmt: skip
+    res = harness.run_round_review(
+        db_session, kit_dir, model="reviewer", solver_model="solver", llm_client=Reviewer([[blocked]]),
+        look_fn=lambda prompt, shots, model: {}, root=tmp_path, max_turns=2, parent_run_id=author.id, reader_of="d1",
+    )  # fmt: skip
+    child = db_session.get_one(AgentRun, res.run.id)
+    spec = engine.RunSpec.model_validate_json(child.spec_json)
+    assert child.parent_run_id == author.id
+    assert (spec.template_name, spec.template_version) == (ROUND_REVIEW.template, ROUND_REVIEW.version)
+    assert spec.context[engine.READER_OF] == "d1"
+    tools = harness.build_tool_group(_session(kit_dir))
+    for name in ("write", "edit"):  # a reader never holds a tool that can write what it reads
+        with pytest.raises(KeyError):
+            tools.get_spec(name)
