@@ -35,6 +35,7 @@ describe('Settings', () => {
       acp_groups: 'acp-small=small-fast',
       acp_reserve_percent: '10',
       acp_explore_percent: '2',
+      cache_retention: 'claude-*=300',
       acp_concurrency: '',
       service_url: 'http://127.0.0.1:8360',
       worker_parallel: '1',

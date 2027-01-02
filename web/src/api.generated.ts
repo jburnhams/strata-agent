@@ -2820,11 +2820,17 @@ export interface components {
          * @description Deterministic run-level friction telemetry computed from the event ledger (`memory.md` §3d).
          */
         RunDigest: {
+            /** Cache Collapse Reasons */
+            cache_collapse_reasons: {
+                [key: string]: number;
+            };
             /**
              * Cache Collapses
              * @default 0
              */
             cache_collapses: number;
+            /** Cache Read Ratio */
+            cache_read_ratio: number | null;
             /**
              * Context Overflows
              * @default 0
@@ -3350,6 +3356,8 @@ export interface components {
             authoring_model: string;
             /** Authoring Report Problem Share */
             authoring_report_problem_share: string;
+            /** Cache Retention */
+            cache_retention: string;
             /** Cluster Merge Similarity */
             cluster_merge_similarity: string;
             /** Cluster Reports */

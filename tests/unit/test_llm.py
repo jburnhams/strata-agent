@@ -22,6 +22,32 @@ def test_cache_tracker_flags_unexpected_drop_and_ignores_small_fluctuations():
     assert t.established_tokens == 12_000
 
 
+def _cold_after(
+    tracker: llm.CacheTracker, *, now: float = 10.0, retention: float | None = 300.0, compacted: bool = False
+) -> str | None:
+    tracker.observe(llm.LlmUsage(tokens_in=10_000, cache_write=10_000), now=0.0)
+    c = tracker.observe(
+        llm.LlmUsage(tokens_in=10_000, cache_write=10_000), now=now, retention=retention, compacted=compacted
+    )
+    return c.reason if c else None
+
+
+def test_a_cache_collapse_is_classified_and_only_unexpected_and_unknown_are_reported():
+    assert _cold_after(llm.CacheTracker()) == "unexpected"
+    assert _cold_after(llm.CacheTracker(), retention=None) == "unknown"  # the provider publishes no window
+    assert _cold_after(llm.CacheTracker(), now=301.0) is None  # ttl_expired
+    assert _cold_after(llm.CacheTracker(), compacted=True) is None
+
+
+def test_a_prefix_that_moves_every_request_is_reported_once_until_a_healthy_read():
+    t = llm.CacheTracker()
+    assert _cold_after(t) == "unexpected"
+    cold = llm.LlmUsage(tokens_in=10_000, cache_write=10_000)
+    assert t.observe(cold, now=20.0, retention=300.0) is None
+    assert t.observe(llm.LlmUsage(tokens_in=10_000, cache_read=10_000), now=30.0, retention=300.0) is None
+    assert t.observe(cold, now=40.0, retention=300.0) is not None
+
+
 def test_encode_image_block():
     blk = llm.encode_image_block("image/png", b"hi")
     assert blk == {"type": "image_url", "image_url": {"url": "data:image/png;base64,aGk="}}

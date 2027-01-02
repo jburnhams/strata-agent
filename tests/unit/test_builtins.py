@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 from PIL import Image
 from sqlalchemy.orm import Session
 
-from strataagent import artifacts, builtins, cli, db, engine, llm, models, store
+from strataagent import artifacts, builtins, cli, db, engine, llm, models, settings, store
 from strataagent.tools import ToolContext, ToolGroup, ToolResult, ToolSpec, make_complete_tool
 
 
@@ -846,6 +846,14 @@ def test_promoted_learning_injection_and_digest_calibration(db_session: Session)
     assert d2.high_friction is True
 
 
+def _report(text: str) -> dict[str, Any]:
+    head, body, tail = text.split("\n")
+    nonce = head.split('nonce="')[1].split('"')[0]
+    assert head.startswith("<subagent_report ")
+    assert tail == f'</subagent_report nonce="{nonce}">'
+    return {**json.loads(body), "trust": head.split('trust="')[1].split('"')[0]}
+
+
 def test_spawn_subagent_isolated_fork_and_depth_guard(db_session: Session):
     child_llm = _RecordingLlm(
         [
@@ -883,7 +891,8 @@ def test_spawn_subagent_isolated_fork_and_depth_guard(db_session: Session):
     # Isolated child runs synchronously (even though parent has priority="normal") and caps default turns to parent's 2.
     r1 = group.execute(ctx, "SpawnSubagent", {"task": "check region r_001", "mode": "isolated"})
     assert not r1.is_error
-    p1 = json.loads(r1.text)
+    p1 = _report(r1.text)
+    assert p1["trust"] == "generated"  # isolated, and it called nothing but its ending
     assert p1["mode"] == "isolated"
     assert p1["status"] == "done"
     assert p1["outcome"]["summary"] == "Isolated ok."
@@ -895,7 +904,8 @@ def test_spawn_subagent_isolated_fork_and_depth_guard(db_session: Session):
     # Forked child inherits parent's conversation prefix.
     r2 = group.execute(ctx, "SpawnSubagent", {"task": "verify corners", "mode": "fork"})
     assert not r2.is_error
-    p2 = json.loads(r2.text)
+    p2 = _report(r2.text)
+    assert p2["trust"] == "untrusted"  # a fork read whatever its parent had
     assert p2["mode"] == "fork"
     assert p2["status"] == "done"
 
@@ -927,3 +937,19 @@ def test_run_children_api_route(client: TestClient):
     assert rows[0]["id"] == child_id
     assert rows[0]["parent_run_id"] == parent_id
     assert client.get("/api/runs/999999/children").status_code == 404
+
+
+def test_a_sub_agent_handed_images_has_read_something(db_session: Session, tmp_path: Path):
+    done = llm.LlmToolCall(id="c1", name="Complete", arguments={"status": "done", "summary": "Seen."})
+    spawn = builtins.make_spawn_subagent_tool(llm_client=_RecordingLlm([llm.LlmResponse(tool_calls=[done])]))
+    picture = artifacts.store_bytes(db_session, b"SRC", kind="image", media_type="image/png", root=tmp_path)
+    spec = engine.RunSpec(initial_user_message="start", initial_image_refs=[picture.sha256], priority="normal")
+    parent = engine.create_run(db_session, spec)
+    ctx = ToolContext(session=db_session, run_id=parent.id, artifact_root=tmp_path)
+    result = ToolGroup([spawn]).execute(ctx, "SpawnSubagent", {"task": "look"})
+    assert _report(result.text)["trust"] == "untrusted"
+
+
+def test_a_cache_retention_must_be_a_number_the_engine_can_read():
+    with pytest.raises(ValueError, match="pattern=seconds"):
+        settings._retention("claude-*=²")  # pyright: ignore[reportPrivateUsage]

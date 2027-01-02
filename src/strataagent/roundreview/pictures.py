@@ -11,6 +11,7 @@ from typing import Any, cast
 from pydantic import Field, ValidationError
 from strata_python.contracts import ApiModel
 
+from strataagent import streaks
 from strataagent.roundreview.findings import Finding, wrongs
 from strataagent.roundreview.kit import Kit
 
@@ -89,6 +90,7 @@ def to_say(kit: Kit) -> list[str]:
 
 def parse(raw: object) -> tuple[list[Seen], list[str]]:
     if not isinstance(raw, list):
+        streaks.note_shape("picture_check")
         return [], ["`picture_check` is required: one entry for each different picture, with every thing it shows."]
     out: list[Seen] = []
     problems: list[str] = []
@@ -96,6 +98,7 @@ def parse(raw: object) -> tuple[list[Seen], list[str]]:
         try:
             out.append(Seen.model_validate(item))
         except ValidationError as e:
+            streaks.note_invalid(e, "picture_check", "*")
             problems += [f"picture_check {n}: {w}" for w in wrongs(e)]
     return out, problems
 
