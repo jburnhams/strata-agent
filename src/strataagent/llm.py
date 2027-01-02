@@ -144,6 +144,8 @@ class LlmResponse(ApiModel):
     reasoning_state: dict[str, Any] | None = None
     reasoning_effort: str | None = None  # the effort an agent was set to, when the client chose it
     retries: int = 0  # waits and resends the client made before this answer (a restart, an overloaded provider, a lost job, a fallback)
+    # Seconds the model took, with no queueing, model loading or tool running; None where nothing says (a batch, an older service).
+    model_seconds: float | None = None
 
 
 FALLBACK_SEP = ">"
@@ -304,6 +306,14 @@ def _served_by(raw: object) -> str:
     return value if isinstance(value, str) else ""
 
 
+def _run_s(raw: object) -> float | None:
+    """The model's own time: `strata.run_s` of a chat answer, or `run_s` of a followed job's result."""
+    got = cast(dict[str, Any], raw) if isinstance(raw, dict) else {}
+    meta = got.get("strata")
+    value = cast(dict[str, Any], meta).get("run_s") if isinstance(meta, dict) else got.get("run_s")
+    return float(value) if isinstance(value, int | float) else None
+
+
 def _vendor(raw: object) -> str:
     """`strata.served_by` of a chat answer, or `served_by` of a job's result: who a routing provider sent the call to."""
     at: Any = cast(dict[str, Any], raw) if isinstance(raw, dict) else {}
@@ -342,6 +352,7 @@ def _from_chat_answer(ans: sm.ChatAnswer, raw: object = None) -> LlmResponse:
         ),
         batch_id=ans.batch_id,
         reasoning_state=_reasoning_state(raw),
+        model_seconds=None if ans.batch_id else _run_s(raw),
     )
 
 
