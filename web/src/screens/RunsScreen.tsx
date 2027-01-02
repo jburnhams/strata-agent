@@ -35,15 +35,15 @@ export function describeRuns(runs: RunSummary[]): string {
 
 // An ACP agent's model ids; every other id is a strata-models one (some of those have a slash too).
 const AGENTS = [
-  { value: 'opencode', label: 'OpenCode', prefix: 'google-ai-plan/' },
-  { value: 'agy', label: 'agy', prefix: 'agy/' },
-  { value: 'claude-code', label: 'Claude Code', prefix: 'claude-code/' },
-  { value: 'codex', label: 'Codex', prefix: 'codex/' },
+  { value: 'opencode', label: 'OpenCode', prefixes: ['opencode-go/', 'opencode/', 'google-ai-plan/'] },
+  { value: 'agy', label: 'agy', prefixes: ['agy/'] },
+  { value: 'claude-code', label: 'Claude Code', prefixes: ['claude-code/'] },
+  { value: 'codex', label: 'Codex', prefixes: ['codex/'] },
 ]
 
 export function runnerOf(run: Pick<RunSummary, 'model' | 'resolved_model'>): string {
   const model = run.resolved_model ?? run.model
-  return AGENTS.find(a => model.startsWith(a.prefix))?.value ?? 'strata-models'
+  return AGENTS.find(a => a.prefixes.some(p => model.startsWith(p)))?.value ?? 'strata-models'
 }
 
 const RUNNERS = [

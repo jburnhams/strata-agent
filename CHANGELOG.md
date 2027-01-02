@@ -2,6 +2,13 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2027-01-02: no member of a group is tried first
+
+The owner asked for OpenCode to stop being tried ahead of the draw: its Google plan is no longer available.
+
+- `acp.py`: every member of a group is drawn, OpenCode's included.
+- `acp_groups.py`, `settings.py`: the default groups and `acp_models` no longer name `google-ai-plan/` models.
+
 ## 2027-01-02: a complaint about step 4 no longer takes out a round of step 0
 
 Found while scoring the review on sound rounds: findings about later steps, put on the kind, would have withdrawn the round
