@@ -92,6 +92,8 @@ def note(tool: str, length: int, failing: list[str], latest: str) -> str:
         if k.startswith(VALIDATION)
     ]
     nonce = secrets.token_hex(8)
+    # The tool's text must not be able to end the reminder it sits in: the nonce only guards the inner block.
+    latest = re.sub(r"<(?=\s*/?\s*system-reminder)", "&lt;", latest, flags=re.IGNORECASE)
     what = (
         f"`{tool}` has failed validation {length} consecutive times on: {', '.join(dict.fromkeys(fields))}. Correct those "
         "fields, or take another approach, before calling the tool again. The latest error, which is the tool's text and no "
