@@ -1,11 +1,16 @@
 import datetime
 import json
 from pathlib import Path
+from types import SimpleNamespace
+from typing import cast
 
 import pytest
+from sqlalchemy import select
+from sqlalchemy.orm import Session
 
-from strataagent import acp, cli, clients, llm, planvalue
-from strataagent.review import status
+from strataagent import acp, cli, clients, engine, llm, planvalue
+from strataagent.models import AgentRun, PipelineRun
+from strataagent.review import listing, status
 
 VALUES = {
     "Claude Max 5x": {"claude-haiku-5.5": 80.0},
@@ -118,3 +123,78 @@ def test_the_reviews_own_line_says_about_what_was_paid() -> None:
         None
     )
     assert "about $0.0860 paid" in line
+
+
+def test_a_run_with_any_call_of_unknown_value_has_no_total() -> None:
+    def run() -> AgentRun:
+        return cast(
+            AgentRun,
+            SimpleNamespace(
+                tokens_in=0,
+                tokens_out=0,
+                cache_read=0,
+                cache_write=0,
+                cost_usd=0.0,
+                list_cost_usd=None,
+                effective_cost_usd=None,
+                peak_context=0,
+            ),
+        )
+
+    def count(r: AgentRun, **usage: float) -> None:
+        engine._count_usage(cast(Session, None), r, {}, llm.LlmUsage(tokens_in=10, **usage))  # type: ignore[arg-type]
+
+    r = run()
+    count(r, effective_cost_usd=0.5)
+    count(r, cost_usd=0.25)  # charged, not over a plan
+    assert r.effective_cost_usd == 0.75
+    count(r)  # a free or unpriced call
+    assert r.effective_cost_usd is None
+    count(r, effective_cost_usd=0.5)
+    assert r.effective_cost_usd is None
+
+
+def test_a_review_with_any_run_of_unknown_value_has_no_total(db_session) -> None:  # type: ignore[no-untyped-def]
+    now = datetime.datetime.now(datetime.UTC)
+    pipeline = PipelineRun(
+        pipeline_name="p",
+        status="done",
+        current_stage=0,
+        input_json="{}",
+        state_json="{}",
+        output_json=None,
+        created=now,
+        updated=now,
+    )
+    db_session.add(pipeline)
+    db_session.flush()
+
+    def add(cost: float | None, tokens: int) -> None:
+        db_session.add(
+            AgentRun(
+                template_name="t",
+                template_version=1,
+                status="done",
+                priority="high",
+                model="m",
+                spec_json="{}",
+                state_json="{}",
+                resolved_model="m",
+                pending_llm_job_id=None,
+                parent_run_id=None,
+                pipeline_run_id=pipeline.id,
+                stage_name=None,
+                outcome_json="{}",
+                tokens_in=tokens,
+                tokens_out=0,
+                effective_cost_usd=cost,
+            )
+        )
+        db_session.flush()
+
+    total = select(listing.total_effective_cost())
+    add(0.5, 10)
+    add(None, 0)  # it never reached a model
+    assert db_session.scalar(total) == 0.5
+    add(None, 10)
+    assert db_session.scalar(total) is None

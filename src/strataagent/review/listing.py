@@ -7,7 +7,7 @@ import datetime
 from typing import Any, Literal
 
 from pydantic import Field
-from sqlalchemy import ColumnElement, and_, func, or_, select
+from sqlalchemy import ColumnElement, and_, case, func, or_, select
 from sqlalchemy.orm import Session
 from strata_python.contracts import ApiModel, Page
 from strata_python.db import keyset
@@ -65,6 +65,12 @@ class ReviewSummary(ApiModel):
     repos: list[RepoCount]
 
 
+def total_effective_cost() -> Any:
+    """What agent runs were worth in money paid, summed; null where any run that used a model has no figure."""
+    unknown = and_(AgentRun.tokens_in + AgentRun.tokens_out > 0, AgentRun.effective_cost_usd.is_(None))
+    return case((func.sum(case((unknown, 1), else_=0)) == 0, func.sum(AgentRun.effective_cost_usd)))
+
+
 def _costs() -> Any:
     """Per pipeline run: the review's agent runs summed (a subquery the list joins on)."""
     return (
@@ -74,7 +80,7 @@ def _costs() -> Any:
             func.sum(AgentRun.turns).label("turns"),
             func.sum(AgentRun.cost_usd).label("cost"),
             func.sum(func.coalesce(AgentRun.list_cost_usd, AgentRun.cost_usd)).label("list_cost"),
-            func.sum(AgentRun.effective_cost_usd).label("effective_cost"),
+            total_effective_cost().label("effective_cost"),
         )
         .where(AgentRun.pipeline_run_id.is_not(None))
         .group_by(AgentRun.pipeline_run_id)

@@ -12,11 +12,10 @@ from strataagent.armodds import Cost, Odds
 
 def effective_cost(direct: llm.StrataModelsClient) -> Cost:
     """What calls already made would be worth now: their list price, as recorded or asked of strata-models, over today's plan value."""
-    kept = planvalue.read()
 
     def cost(model: str, calls: Sequence[llm.LlmUsage]) -> float | None:
         price_name = settings.acp_list_price_name(model)
-        worth = planvalue.multiplier(model, price_name, kept)
+        worth = planvalue.multiplier(model, price_name)  # read each time: a long-lived worker sees each refresh
         if worth is None:
             # Not over a plan: what was charged, where anything was.
             charged = sum(c.cost_usd for c in calls)

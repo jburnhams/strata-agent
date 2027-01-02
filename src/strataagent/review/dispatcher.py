@@ -27,7 +27,7 @@ from strata_python.github import PullRequest
 
 from strataagent import engine, llm, pipelines
 from strataagent.models import AgentRun, PipelineRun, PrReview
-from strataagent.review import followup, modelshare, policy, queue
+from strataagent.review import followup, listing, modelshare, policy, queue
 from strataagent.review.diff import counted_size
 from strataagent.review.friction import friction_of
 from strataagent.review.pipeline import (
@@ -910,7 +910,7 @@ def _usage(s: Session, row: PrReview) -> Usage | None:
                 func.coalesce(func.sum(func.coalesce(AgentRun.list_cost_usd, AgentRun.cost_usd)), 0.0),
                 func.coalesce(func.sum(AgentRun.turns), 0),
                 func.count(AgentRun.id),
-                func.sum(AgentRun.effective_cost_usd),
+                listing.total_effective_cost(),
             ).where(AgentRun.pipeline_run_id == row.pipeline_run_id)
         ).one()
         models = s.scalars(

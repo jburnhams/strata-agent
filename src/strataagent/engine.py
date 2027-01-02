@@ -1001,6 +1001,14 @@ def spawn_subagent(
 
 def _count_usage(s: Session, run: AgentRun, state: dict[str, Any], usage: llm.LlmUsage) -> None:
     """Add one model request's usage to the run's totals and its context and cache measures."""
+    # A total that leaves a call out would read as what was paid: one call of unknown value leaves the run's unknown.
+    used = usage.tokens_in or usage.tokens_out
+    paid = usage.effective_cost_usd if usage.effective_cost_usd is not None else (usage.cost_usd or None)
+    if used:
+        known = not (run.tokens_in or run.tokens_out) or run.effective_cost_usd is not None
+        run.effective_cost_usd = (
+            round((run.effective_cost_usd or 0.0) + paid, 8) if known and paid is not None else None
+        )
     run.tokens_in += usage.tokens_in
     run.tokens_out += usage.tokens_out
     run.cache_read += usage.cache_read
@@ -1009,9 +1017,6 @@ def _count_usage(s: Session, run: AgentRun, state: dict[str, Any], usage: llm.Ll
         (run.cost_usd if run.list_cost_usd is None else run.list_cost_usd) + usage.listed_usd, 6
     )  # before cost_usd moves: a run begun before the column counts its earlier turns at what they cost
     run.cost_usd = round(run.cost_usd + usage.cost_usd, 6)
-    paid = usage.effective_cost_usd if usage.effective_cost_usd is not None else (usage.cost_usd or None)
-    if paid is not None:
-        run.effective_cost_usd = round((run.effective_cost_usd or 0.0) + paid, 8)
     if usage.unpriced_steps:
         state["unpriced_requests"] = int(state.get("unpriced_requests") or 0) + usage.unpriced_steps
     state["overflow_retried"] = False
