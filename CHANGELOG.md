@@ -8,7 +8,8 @@ The owner asked for size and recency to be in the draw, since an arm that had sm
 looked better than it was.
 
 - `armodds.py`: an arm's score per token is set against all arms' on reviews of like size and day, newer reviews count for more (half-life
-  five days), and the pull towards the average is 10 such reviews, not 20.
+  five days). Then, as little data says little, an arm is blended with its model over all efforts, and that with all reviews together
+  (the overall figure now counts each arm by its reviews, so one with two cannot move it).
 - `cli.py`: `review odds` shows the adjusted figure beside the plain one.
 - `tests/unit/test_armodds.py`, `docs/review.md`: to match.
 

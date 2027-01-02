@@ -33,10 +33,17 @@ def test_weights_follow_score_per_token() -> None:
 def test_a_few_reviews_move_an_arm_little_and_none_is_dropped() -> None:
     seen = {(A, "low"): seen_(1000, 1), (B, "low"): seen_(1, 0), (B, "medium"): seen_(100000, 0)}
     good, few, none = armodds.weights([(A, "low"), (B, "low"), (B, "medium")], seen)
-    average = 1 / 3
-    assert few == pytest.approx(average * 10 / 11)
+    average = 1000 / 101001  # every arm counted by its reviews
     assert none == pytest.approx(average * armodds.FLOOR)
     assert good > few > none
+
+
+def test_little_data_leans_on_the_model_and_then_on_everything() -> None:
+    seen = {(A, "low"): seen_(100, 10), (A, "high"): seen_(1, 0), (B, "low"): seen_(100, 2), (B, "high"): seen_(1, 0)}
+    strong, weak, new = armodds.weights([(A, "high"), (B, "high"), ("c", "low")], seen)
+    average = 1200 / 202
+    assert new == pytest.approx(average)  # no record of the model: the overall figure
+    assert strong > new > weak  # as few reviews each, told apart by what their models did at another effort
 
 
 def test_table_chances_sum_to_one_and_a_fixed_effort_is_one_arm() -> None:

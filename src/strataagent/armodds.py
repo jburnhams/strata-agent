@@ -11,9 +11,9 @@ arm's score is set against what all arms together scored per token on reviews of
 its worth is its score over the score expected of its tokens there, put back on the scale of score per million tokens. A day and size with few
 reviews leans on the size alone. Newer reviews count for more: one `HALF_LIFE_DAYS` old counts half.
 
-An arm's weight is drawn towards the average of the arms with data while it has few reviews
-(`PRIOR_RUNS`), an arm with none has exactly the average, and with no data at all every arm is equal. No arm falls below `FLOOR` of the
-average, so each keeps being tried and can recover. A review is all its reviewer runs (its passes and groups), and counts for an arm only
+An arm's weight is blended with its model's record over all efforts while it has few reviews, and that with all reviews together
+(`PRIOR_RUNS`); a model with no reviews has exactly the overall figure, and with no data at all every arm is equal. No arm falls below
+`FLOOR` of the overall figure, so each keeps being tried and can recover. A review is all its reviewer runs (its passes and groups), and counts for an arm only
 when one arm answered them all. Follow-up reviews are not counted: they are asked a narrower question. Neither is a review that was never
 to be posted (a dry run)."""
 
@@ -48,7 +48,7 @@ PUBLISHED = (
     "clean",
     "all_held",
 )  # `pr_reviews.detail` of a review that was for the pull request, not a dry run
-PRIOR_RUNS = 10  # in reviews counted by age, which come to less than the reviews themselves
+PRIOR_RUNS = 20  # in reviews counted by age, which come to less than the reviews themselves
 SIZE_BANDS = (100, 500, 2000)  # changed lines at which the next size starts
 HALF_LIFE_DAYS = 5.0
 RATE_PRIOR = (
@@ -94,16 +94,24 @@ def agent_efforts(choices: Iterable[str]) -> list[str]:
 
 
 def weights(arms: Sequence[Arm], seen: Mapping[Arm, Seen]) -> list[float]:
-    """The weight of each of `arms`. The average they are drawn towards is over every arm seen, not only these, so a choice between one
-    known arm and one unknown still compares the known one with the rest."""
-    values = {a: s.adjusted for a, s in seen.items() if s.weight}
-    average = sum(values.values()) / len(values) if values else 0.0
+    """The weight of each of `arms`, blended from what is known at three levels, as little data says little: all reviews together, then
+    the arm's model over all its efforts, then the arm itself. A level counts for as much as its reviews do against `PRIOR_RUNS`. The
+    overall figure is over every arm seen, not only these, so a choice between one known arm and one unknown still compares the known one
+    with the rest."""
+    total = sum(s.weight for s in seen.values())
+    average = sum(s.weight * s.adjusted for s in seen.values()) / total if total else 0.0
     if average <= 0:
         return [1.0] * len(arms)
+    models: dict[str, tuple[float, float]] = {}  # reviews counted by age, and that times their rate
+    for (model, _), got in seen.items():
+        weight, rated = models.get(model, (0.0, 0.0))
+        models[model] = (weight + got.weight, rated + got.weight * got.adjusted)
     out: list[float] = []
     for arm in arms:
         got = seen.get(arm, Seen())
-        value = (got.weight * values.get(arm, 0.0) + PRIOR_RUNS * average) / (got.weight + PRIOR_RUNS)
+        weight, rated = models.get(arm[0], (0.0, 0.0))
+        model_value = (rated + PRIOR_RUNS * average) / (weight + PRIOR_RUNS)
+        value = (got.weight * got.adjusted + PRIOR_RUNS * model_value) / (got.weight + PRIOR_RUNS)
         out.append(max(value, FLOOR * average))
     return out
 
