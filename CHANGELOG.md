@@ -39,6 +39,22 @@ Asked: score the round review on rounds the owner had reported. The second model
 - `src/strataagent/roundreview/pictures.py`, `src/strataagent/roundreview/looking.py`: use both.
 - `tests/unit/test_round_pictures.py`; `docs/round-review.md`.
 
+## 2027-01-02: every ACP group draw uses the review rankings
+
+The owner asked for the rankings to be the model preference of every caller, not of reviews alone.
+
+- `acp.py`: a job with one effort (a question, a diagram, a lesson, any agent run) draws its group's member by the same weights, at that
+  effort, and has the explore share too. A job that names no effort has one drawn with the member, by the same weights, from the
+  efforts reviews draw from (`review_effort_paid`). Before, only a job with effort choices drew by findings.
+
+## 2027-01-02: model time is recorded apart from tool time
+
+The owner asked for latency that this machine's load does not move.
+
+- `acp.py`, `llm.py`: a response carries `model_seconds`: over ACP, from the agent having its tools' results to the last thing it says; from
+  strata-models, the job's run time (no queue wait or load; needs strata-models #436). A batch turn has none.
+- `engine.py`: `llm_response` events record `model_seconds`, and `tool_result` events the tool's `seconds`.
+
 ## 2027-01-02: engine guards as the design has them
 
 Asked: plan item 1.10.

@@ -89,6 +89,8 @@ def test_tool_turns_are_handed_to_the_caller_and_settled(fake: Fake, monkeypatch
         [("lookup", "b"), ("lookup", "a")],
     )
     assert first.stop_reason == "tool_use"
+    assert first.model_seconds is not None
+    assert 0 <= first.model_seconds < 30
     assert first.usage.tokens_in == 0  # the step is not over until it has the results
     messages = answered(request(), first, "one", "two")
     usage = client.settle(1, messages, over=False)

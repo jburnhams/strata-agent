@@ -136,6 +136,7 @@ def _answer(conversation: "_Conversation", messages: list[dict[str, Any]]) -> bo
         c.content = _blocks(results[c.id].get("content")) + (extra if c is conversation.pending[-1] else [])
         c.answered.set()
     conversation.early = [c for c in conversation.pending if c.planned]
+    conversation.agent.handed = time.monotonic()
     conversation.pending, conversation.sent = [], list(messages)
     return True
 
@@ -238,6 +239,8 @@ class _Process:
         self.events: queue.Queue[tuple[str, Any]] = queue.Queue()
         self.text: list[str] = []
         self.steps_read = 0
+        # When the model was last given something to go on (its prompt, or its tools' results) and last said something.
+        self.handed = self.heard = time.monotonic()
         self.tools = [t.get("function", t) for t in tools]
         self.http = _serve(self)
         self.cwd = tempfile.mkdtemp(prefix="strata-acp-")  # empty: nothing of a repository reaches the agent unasked
@@ -313,8 +316,14 @@ class _Process:
     def prompt(self, content: list[dict[str, Any]]) -> None:
         """Send a prompt; its end arrives as a `done` event, after any tool calls it makes."""
         done: queue.Queue[dict[str, Any]] = queue.Queue()
+        self.handed = time.monotonic()
         self._start("session/prompt", {"sessionId": self.session_id, "prompt": content}, done)
-        threading.Thread(target=lambda: self.events.put(("done", done.get())), daemon=True).start()
+        threading.Thread(target=lambda: self.say("done", done.get()), daemon=True).start()
+
+    def say(self, kind: str, value: Any) -> None:
+        """An event for `_turn`, timed as it arrives: it may be read much later."""
+        self.heard = time.monotonic()
+        self.events.put((kind, value))
 
     def cancel(self) -> None:
         self._send({"method": "session/cancel", "params": {"sessionId": self.session_id}})
@@ -339,7 +348,7 @@ class _Process:
                 elif kind == "tool_call_update" and update.get("status") == "completed":
                     name = str(update.get("name") or "")
                     if not self.agent.permits(name):
-                        self.events.put(("done", {"error": {"message": f"the agent ran its own tool {name}: stopped"}}))
+                        self.say("done", {"error": {"message": f"the agent ran its own tool {name}: stopped"}})
                         self.process.kill()
                 self.agent.update(update)
         gone = {"error": {"message": "the ACP agent exited"}}
@@ -398,7 +407,7 @@ def _serve(agent: "_Process") -> ThreadingHTTPServer:
                 }
             elif method == "tools/call":
                 call = _Call(f"acp_{uuid.uuid4().hex[:16]}", str(params["name"]), dict(params.get("arguments") or {}))
-                agent.events.put(("call", call))
+                agent.say("call", call)
                 if not call.answered.wait(IDLE_CLOSE_S):
                     call.content = [{"type": "text", "text": "Error: the tool did not finish."}]
                 result = {"content": call.content}
@@ -456,8 +465,10 @@ class AcpClient:
         pricer: Pricer | None = None,
         multiplier: Callable[[str], float | None] | None = None,
         explore: float = 0.0,
+        default_efforts: Sequence[str] = (),
     ) -> None:
         self.pricer = pricer
+        self.default_efforts = list(default_efforts)  # drawn from for a job that names no effort, as reviews do
         self.multiplier = multiplier
         self.odds = odds
         self.explore = explore  # the share of weighted runs each member is asked first on, whatever its tier
@@ -532,15 +543,22 @@ class AcpClient:
             req.on_wait(reason, seconds)
         self.sleep(seconds)
 
+    def _choices(self, req: llm.LlmRequest) -> Sequence[str]:
+        """The efforts to draw between: the job's own choices; for a job that names no effort at all, the defaults."""
+        return req.effort_choices or ([] if req.reasoning_effort else self.default_efforts)
+
     def _efforts(self, member: Member, req: llm.LlmRequest) -> dict[str, float]:
-        """The efforts this member may be set to, with their weights. `none` and the model's own are the agents' least, `low`."""
-        efforts = [member.effort] if member.effort else agent_efforts(req.effort_choices)
+        """The efforts this member may be set to (its own, else the job's choices, else the one the job asked for, else the
+        client's `default_efforts`), with their weights.
+        `none` and the model's own are the agents' least, `low`."""
+        choices = self._choices(req) or [req.reasoning_effort or ""]
+        efforts = [member.effort] if member.effort else agent_efforts(choices)
         arms = [(member.model, e) for e in efforts]
         return dict(zip(efforts, self.odds(arms) if self.odds else [1.0] * len(arms), strict=True))
 
     def _effort(self, member: Member, req: llm.LlmRequest) -> str | None:
-        """One of them, in proportion to its weight; the job's own when it gave no choices."""
-        if member.effort or not req.effort_choices:
+        """One of them, in proportion to its weight; the job's own when it named one and gave no choices."""
+        if member.effort or not self._choices(req):
             return member.effort or req.reasoning_effort
         weight = self._efforts(member, req)
         at = self.random() * sum(weight.values())
@@ -559,7 +577,7 @@ class AcpClient:
             for t in sorted({m.tier for m in members})
             for m in self._draw_tier([m for m in members if m.tier == t], req)
         ]
-        if not (self.explore and req.effort_choices):
+        if not self.explore:
             return order
         at = self.random() / min(self.explore, 1.0 / len(members))
         if at >= len(members):
@@ -577,10 +595,11 @@ class AcpClient:
         known = [v for v in left.values() if v is not None]
         unknown = sum(known) / len(known) if known else 100.0
         weight = {m: max(unknown if v is None else v, 0.01) for m, v in left.items()}
-        if req.effort_choices:  # and by what it has found: the mean over the efforts it may be set to
-            for m in agents:
-                efforts = self._efforts(m, req)
-                weight[m.model] *= sum(efforts.values()) / len(efforts)
+        for (
+            m
+        ) in agents:  # and by what it has found in reviews, whoever asks: the mean over the efforts it may be set to
+            efforts = self._efforts(m, req)
+            weight[m.model] *= sum(efforts.values()) / len(efforts)
         drawn = sorted(agents, key=lambda m: self.random() ** (1.0 / weight[m.model]), reverse=True)
         return first + drawn
 
@@ -764,6 +783,9 @@ class AcpClient:
             resolved_model=model,
             reasoning_effort=agent.effort,
             usage=usage,
+            # From the agent being given its prompt or results to the last thing it said: our tools run outside that, and so does the
+            # quiet waited out after its last call.
+            model_seconds=round(max(0.0, agent.heard - agent.handed), 3),
         )
 
     def _serve_early(self, conversation: _Conversation, call: _Call) -> bool:
