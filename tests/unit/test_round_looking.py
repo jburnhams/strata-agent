@@ -60,9 +60,18 @@ def test_a_round_that_shows_the_thing_as_well_as_asking_for_it_may_have_two(tmp_
     assert looking.findings(_kit(tmp_path, r), {"r1": _look(pictures=TWO_DOGS)}) == []
 
 
-def test_one_of_a_row_left_alone_is_a_finding(tmp_path: Path) -> None:
-    (found,) = looking.findings(_kit(tmp_path, _round("r1")), {"r1": _look(left_alone="the third box")})
-    assert (found.severity, found.category, found.evidence) == ("major", "visual", "Seen on the board: the third box")
+def test_one_of_a_row_left_alone_is_a_doubt_the_reviewer_settles(tmp_path: Path) -> None:
+    """Four monkeys drawn as three and one are no broken row: as a finding by code alone it withdrew good rounds."""
+    kit = _kit(tmp_path, _round("r1"))
+    looks = {"r1": _look(left_alone="the third box", doubts=[DOUBT])}
+    assert looking.findings(kit, looks) == []
+    assert "D1 (r1, picture 1): the third box One of a row is left alone" in looking.text(looks)
+    said = [{"doubt": "D1", "holds": "no", "why": "It is a group to count."}]
+    assert looking.gate({"look_check": said}, looks) == ["`look_check` does not settle D2."]
+    assert looking.findings(kit, looks, said) == []
+    said[0] |= {"holds": "major", "why": "The pattern's last box is alone."}
+    (found,) = looking.findings(kit, looks, said)
+    assert (found.severity, found.category, found.evidence) == ("major", "visual", "The pattern's last box is alone.")
 
 
 def test_every_doubt_is_settled_and_only_a_real_one_is_a_finding(tmp_path: Path) -> None:
