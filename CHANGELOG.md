@@ -2,6 +2,16 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2027-01-02: the review draw allows for pull request size and date
+
+The owner asked for size and recency to be in the draw, since an arm that had small pull requests, or only an earlier and cheaper period,
+looked better than it was.
+
+- `armodds.py`: an arm's score per token is set against all arms' on reviews of like size and day, newer reviews count for more (half-life
+  five days), and the pull towards the average is 10 such reviews, not 20.
+- `cli.py`: `review odds` shows the adjusted figure beside the plain one.
+- `tests/unit/test_armodds.py`, `docs/review.md`: to match.
+
 ## 2027-01-01: a parked turn is not submitted twice
 
 Asked: plan item 1.7 (agent-design `spec/keel/triggers-and-runs.md` §10b). The job id was stored only after strata-models
