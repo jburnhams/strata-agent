@@ -9,13 +9,13 @@ from strataagent import armodds, cli, llm
 from strataagent.acp import AcpClient
 from strataagent.acp_groups import Member
 from strataagent.armodds import Arm, Seen
-from strataagent.models import AgentRun, PipelineRun, PrReview, RdItem, RdPr, RunEvent
+from strataagent.models import AgentRun, PipelineRun, PrReview, RdItem, RdPr, RdReviewRun, RunEvent
 
 A, B = "codex/a", "claude-code/b"
 
 
 def seen_(runs: int, per_mtok: float) -> Seen:
-    return Seen(runs, per_mtok * runs, runs * 1_000_000)
+    return Seen(runs, per_mtok * runs, runs * 1_000_000, runs, per_mtok)
 
 
 def test_no_findings_data_is_an_even_draw() -> None:
@@ -25,18 +25,31 @@ def test_no_findings_data_is_an_even_draw() -> None:
 
 
 def test_weights_follow_score_per_token() -> None:
-    seen = {(A, "low"): Seen(100, 100, 50_000_000), (A, "high"): Seen(100, 100, 100_000_000)}
+    seen = {(A, "low"): seen_(100, 2), (A, "high"): seen_(100, 1)}
     low, high, unknown = armodds.weights([(A, "low"), (A, "high"), (B, "low")], seen)
     assert low > unknown > high  # the same findings for twice the tokens is worth half; no reviews takes the average
 
 
 def test_a_few_reviews_move_an_arm_little_and_none_is_dropped() -> None:
-    seen = {(A, "low"): seen_(1000, 1), (B, "low"): seen_(1, 0), (B, "medium"): seen_(100000, 0)}
-    good, few, none = armodds.weights([(A, "low"), (B, "low"), (B, "medium")], seen)
-    average = 1 / 3
-    assert few == pytest.approx(average * 20 / 21)
+    seen = {
+        (A, "low"): seen_(1000, 1),
+        (B, "low"): seen_(1000, 1),
+        ("c", "low"): seen_(1, 0),
+        ("d", "low"): seen_(1000, 0),
+    }
+    good, few, none = armodds.weights([(A, "low"), ("c", "low"), ("d", "low")], seen)
+    average = 2000 / 3001  # every arm counted by its reviews
+    assert few == pytest.approx(average * (20 / 21) ** 2)  # one review, blended with the model and then with everything
     assert none == pytest.approx(average * armodds.FLOOR)
     assert good > few > none
+
+
+def test_little_data_leans_on_the_model_and_then_on_everything() -> None:
+    seen = {(A, "low"): seen_(100, 10), (A, "high"): seen_(1, 0), (B, "low"): seen_(100, 2), (B, "high"): seen_(1, 0)}
+    strong, weak, new = armodds.weights([(A, "high"), (B, "high"), ("c", "low")], seen)
+    average = 1200 / 202
+    assert new == pytest.approx(average)  # no record of the model: the overall figure
+    assert strong > new > weak  # as few reviews each, told apart by what their models did at another effort
 
 
 def test_table_chances_sum_to_one_and_a_fixed_effort_is_one_arm() -> None:
@@ -56,6 +69,7 @@ def _review(  # type: ignore[no-untyped-def]
     detail: str = "posted",
     truncated: bool = False,
     stale: bool = False,
+    lines: int | None = None,
 ) -> None:
     """A review of its own pull request: one run per model of `arms`, and `items` (cls, severity, valid, acted) in the store."""
     now = datetime.datetime.now(datetime.UTC)
@@ -111,6 +125,30 @@ def _review(  # type: ignore[no-untyped-def]
     )
     s.add(pr)
     s.flush()
+    if lines is not None:
+        review = s.query(PrReview).filter_by(number=n).one()
+        s.add(
+            RdReviewRun(
+                pr_review_id=review.id,
+                repo="o/r",
+                number=n,
+                head_sha=f"{n:040d}",
+                config_id="c",
+                created=now,
+                config_json="{}",
+                features_json=json.dumps({"lines": lines}),
+                features_version="1",
+                status="done",
+                findings_total=0,
+                findings_posted=0,
+                tokens_in=0,
+                tokens_out=0,
+                cache_read=0,
+                turns=0,
+                cost_usd=0.0,
+                list_cost_usd=0.0,
+            )
+        )
     for i, (cls, severity, valid, acted) in enumerate(items):
         s.add(
             RdItem(
@@ -175,9 +213,32 @@ def test_history_scores_acted_findings_of_merged_first_reviews_per_token(db_sess
     _review(session, items=[("error", "", "", "")])  # the judge could not answer
     _review(session, items=[acted], arms=[A, B])  # two arms
     session.commit()
-    assert armodds.history(session) == {(A, "low"): Seen(3, 4.25, 4000)}
+    got = armodds.history(session)[(A, "low")]
+    assert (got.runs, got.score, got.tokens) == (3, 4.25, 4000)
+    assert got.weight == pytest.approx(3, abs=0.01)
+    assert got.adjusted == pytest.approx(1062.5, rel=0.01)  # alone, it is what all arms score
     odds = armodds.Odds(lambda: nullcontext(session))
-    assert odds([(A, "low"), (B, "low")]) == [pytest.approx(1062.5), pytest.approx(1062.5)]
+    assert odds([(A, "low"), (B, "low")]) == [pytest.approx(1062.5, rel=0.01)] * 2
+
+
+def test_an_arm_is_set_against_reviews_of_like_size_and_day() -> None:
+    now = datetime.datetime(2027, 1, 10, tzinfo=datetime.UTC)
+    then = now - datetime.timedelta(days=1)
+    old = now - datetime.timedelta(days=6)
+    # On the old day every review was four times as cheap for what it found; A served only then, B only now, and C both.
+    answered = [((A, "low"), armodds.Outcome(1, 0, old), 1000)] * 200
+    answered += [((B, "low"), armodds.Outcome(1, 0, then), 4000)] * 200
+    answered += [(("c", "low"), armodds.Outcome(1, 0, day), used) for day, used in ((old, 1000), (then, 4000))] * 200
+    seen = armodds._tally(answered, now)
+    a, b = seen[(A, "low")], seen[(B, "low")]
+    assert a.per_mtok == pytest.approx(4 * b.per_mtok)
+    assert a.adjusted == pytest.approx(b.adjusted, rel=0.05)
+    assert a.weight == pytest.approx(200 * 0.5 ** (6 / 5))  # older reviews count for less
+    # A large pull request is compared with large ones: twice the tokens for the same score is normal there.
+    sized = [((A, "low"), armodds.Outcome(1, 0, then), 1000), ((B, "low"), armodds.Outcome(1, 2, then), 2000)] * 500
+    got = armodds._tally(sized, now)
+    assert got[(A, "low")].adjusted == pytest.approx(got[(B, "low")].adjusted, rel=0.05)
+    assert armodds._tally([], now) == {}
 
 
 def test_an_unreadable_history_is_an_even_draw() -> None:
@@ -229,3 +290,10 @@ def test_review_odds_prints_each_arm_of_the_group(isolated_env, capsys: pytest.C
     out = capsys.readouterr().out
     assert "codex/gpt-6.2-sol" in out
     assert cli.main(["review", "odds", "nope"]) == 2
+
+
+def test_a_review_is_sized_as_recorded_when_it_ran_else_by_the_pull_request(db_session) -> None:  # type: ignore[no-untyped-def]
+    _review(db_session, items=[], lines=3000)
+    _review(db_session, items=[])
+    db_session.commit()
+    assert sorted(o.band for o in armodds._scores(db_session, [1, 2]).values()) == [0, 3]
