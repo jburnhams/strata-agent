@@ -25,6 +25,7 @@ describe('Settings', () => {
       llm_backend: 'strata-models',
       review_llm_backend: '',
       acp_models: '*=google-ai-plan/gemini-helium',
+      acp_google_plan: 'Google AI Pro',
       acp_list_prices:
         'haiku=claude-haiku-5-5-api,sonnet=claude-sonnet-5-5-api,opus=claude-opus-5-5-api,gemini-3.8-flash=gemini-3.8-flash-api,gemini-4-hydrogen=gemini-4-hydrogen-api,gemini-4-neon=gemini-4-neon-api',
       acp_command: 'opencode',

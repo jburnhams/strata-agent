@@ -16,7 +16,7 @@ from sqlalchemy import select
 from strata_python import cli as shared
 from strata_python.tasks import Ticker
 
-from strataagent import __version__, armodds, clients, db, engine, llm, service, settings, store, worker
+from strataagent import __version__, armodds, clients, db, engine, llm, planvalue, service, settings, store, worker
 from strataagent import slots as slots_module
 from strataagent.authoring import submit as authoring_submit
 from strataagent.githubgateway import cli as github_cli
@@ -287,6 +287,22 @@ def cmd_review_bench_import(a: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_plan_value(a: argparse.Namespace) -> int:
+    """`plan-value refresh` reads the plans and mypriors again; it fails, for the unit's alert, only on a problem not seen last time."""
+    if a.plan_value_cmd == "refresh":
+        kept, new = planvalue.refresh(settings.acp_google_plan())
+    else:
+        kept, new = planvalue.read(), []
+    for plan, got in sorted(kept.get("plans", {}).items()):
+        print(f"{plan:7} {got['name']:22} read {got['read']}  (values: mypriors.com)")
+        for model in ("claude-haiku-5.5", "gpt-6.1-terra", "gpt-6.2-sol", "gemini-4-helium"):
+            if model in got["models"]:
+                print(f"        {model:22} $1 of the plan buys ${got['models'][model]:g} of list-price use")
+    for problem in kept.get("problems", {}).values():
+        print(f"problem: {problem}; what was read before is still used", file=sys.stderr)
+    return 1 if new else 0
+
+
 def cmd_review_odds(a: argparse.Namespace) -> int:
     group = a.group or settings.review_model()
     members = settings.acp_groups().get(group)
@@ -295,13 +311,13 @@ def cmd_review_odds(a: argparse.Namespace) -> int:
         return 2
     efforts = armodds.agent_efforts(settings.review_effort_paid().split("|"))
     with db.session() as s:
-        seen = armodds.history(s)
+        seen = armodds.history(s, clients.effective_cost(llm.StrataModelsClient(settings.models_url())))
     print(f"{group}: first reviews of the last {armodds.WINDOW_DAYS} days, plans taken as equally unused")
-    print(f"{'model':32} {'effort':7} {'reviews':>7} {'score':>6} {'per Mtok':>8} {'adjusted':>8} {'chance':>7}")
-    for model, effort, runs, score, per_mtok, adjusted, chance in armodds.table(
+    print(f"{'model':32} {'effort':7} {'reviews':>7} {'score':>6} {'per $':>8} {'adjusted':>8} {'chance':>7}")
+    for model, effort, runs, score, per_usd, adjusted, chance in armodds.table(
         [(m.model, m.effort) for m in members], efforts, seen
     ):
-        print(f"{model:32} {effort:7} {runs:7d} {score:6.2f} {per_mtok:8.2f} {adjusted:8.2f} {chance:7.1%}")
+        print(f"{model:32} {effort:7} {runs:7d} {score:6.2f} {per_usd:8.1f} {adjusted:8.1f} {chance:7.1%}")
     return 0
 
 
@@ -1563,6 +1579,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     lr.set_defaults(fn=cmd_learnings)
 
     review_data_cli.add_parser(sub)
+    pv = sub.add_parser("plan-value", help="what each plan's use is worth in money paid, from mypriors.com")
+    pvs = pv.add_subparsers(dest="plan_value_cmd", required=True)
+    pvs.add_parser("refresh", help="read each CLI's plan and mypriors again").set_defaults(fn=cmd_plan_value)
+    pvs.add_parser("show", help="what was last read").set_defaults(fn=cmd_plan_value)
     github_cli.add_parser(sub)
     rv = sub.add_parser("review", help="review GitHub pull requests (run one, poll the configured repositories, list)")
     rsub = rv.add_subparsers(dest="review_cmd", required=True)

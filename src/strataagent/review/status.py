@@ -42,6 +42,7 @@ class Usage:
     turns: int = 0
     models: str = ""  # the models that answered (a size group such as `small` is resolved to one)
     friction: str = ""  # `Errors (retries): tool ...` (review/friction.py); empty when it could not be counted
+    effective_cost_usd: float | None = None  # what was paid, plans counted at their value; None while not known
 
     def line(self, seconds: float | None) -> str:
         """`tokens_in` is the whole prompt, so the cached parts are shown inside it, not beside it."""
@@ -62,6 +63,10 @@ class Usage:
             if charged == at_list:  # unequal but equal when rounded: say more, so the two do not read as the same
                 charged, at_list = f"${self.cost_usd:.6f}", f"${listed:.6f}"
             cost = f"{charged} charged, {at_list} at list price"
+        if (
+            self.effective_cost_usd and abs(self.effective_cost_usd - self.cost_usd) > 1e-9
+        ):  # a plan's use, not a charge
+            cost += f", about {_dollars(self.effective_cost_usd)} paid"
         who = f" — {self.models}" if self.models else ""
         when = f" — {_duration(seconds)}" if seconds is not None else ""
         text = f"Tokens: {' · '.join(parts)} — {cost} — {self.turns} turn{'s' if self.turns != 1 else ''}{when}{who}"

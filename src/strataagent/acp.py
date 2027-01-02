@@ -454,9 +454,11 @@ class AcpClient:
         places: Places | None = None,
         odds: Callable[[Sequence[Arm]], list[float]] | None = None,
         pricer: Pricer | None = None,
+        multiplier: Callable[[str], float | None] | None = None,
         explore: float = 0.0,
     ) -> None:
         self.pricer = pricer
+        self.multiplier = multiplier
         self.odds = odds
         self.explore = explore  # the share of weighted runs each member is asked first on, whatever its tier
         self.models = dict(models)
@@ -806,6 +808,8 @@ class AcpClient:
         usage.list_cost_usd = self.pricer(model, [as_usage([s]) for s in steps]) if self.pricer else None
         if usage.list_cost_usd is None:
             usage.unpriced_steps = usage.model_steps
+        elif self.multiplier and (worth := self.multiplier(model)):
+            usage.effective_cost_usd = usage.list_cost_usd / worth
         return usage
 
     def settle(self, run_id: int, messages: list[dict[str, Any]], *, over: bool) -> llm.LlmUsage | None:

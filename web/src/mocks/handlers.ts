@@ -461,6 +461,7 @@ export const handlers = [
       cost_usd: 0,
       list_cost_usd: 0,
       unpriced_requests: 0,
+      effective_cost_usd: null,
       thinking_returned: 0,
       thinking_sent: 0,
       outcome: null,
