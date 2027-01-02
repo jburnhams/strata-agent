@@ -13,6 +13,7 @@ Built-in harness safeguards:
 
 import datetime
 import json
+import logging
 import re
 import time
 import uuid
@@ -47,6 +48,8 @@ RunStatus = Literal[
     "queued", "running", "waiting_llm", "waiting_tool", "waiting_human", "done", "failed", "blocked", "budget_exhausted"
 ]
 TERMINAL_STATUSES: frozenset[str] = frozenset({"done", "failed", "blocked", "budget_exhausted"})
+logger = logging.getLogger(__name__)
+
 DRIVEN_AT = "driven_at"  # run state: when a driver first took the run up (`max_seconds` counts from then)
 # Run state key holding `{server_key: catalog digest}` pins (see `worker._attach_mcp_tools`).
 MCP_SNAPSHOTS_KEY = "mcp_tool_snapshots"
@@ -1687,6 +1690,8 @@ def _end_lease(s: Session, run_id: int, token: str) -> None:
 
 MAX_FINAL_REPAIRS = 2  # extra final turns for an ending call refused by its verification
 MAX_EMPTY_RETRIES = 2  # a turn the model answered with nothing is asked again this many times before the run fails
+MAX_LOST_JOBS = 3  # batch jobs in a row that a restart may take before the run fails
+MAX_UNREACHABLE_S = 3600  # how long a parked run waits for a strata-models that cannot be asked about its job
 MAX_TURN_TOKENS = 65_536  # the most a retried turn may be allowed to write
 
 
@@ -1703,6 +1708,54 @@ def _retry_empty_turn(s: Session, run: AgentRun, state: dict[str, Any], e: llm.L
         state["final_turn_awaiting_ending"] = True
     _emit(s, run, state, "empty_response_retry", {"error": str(e), "retry": state["empty_retries"]})
     return True
+
+
+def _submit_key(run: AgentRun, state: dict[str, Any]) -> str:
+    """The name this turn's job is submitted under (`spec/keel/triggers-and-runs.md` §10b): made only of what the run already
+    holds, so a worker that stops between strata-models' acceptance and the commit asks under the same name and gets the same
+    job. The creation time keeps two databases' run 5 apart, and `llm_jobs` counts the jobs whose end has been committed, so
+    a turn that is asked again (an empty answer, a lost job) is a new submission."""
+    created = run.created.astimezone(datetime.UTC) if run.created.tzinfo else run.created  # SQLite drops the (UTC) zone
+    return f"run {run.id} of {created.replace(tzinfo=None).isoformat()} turn {run.turns} job {state.get('llm_jobs', 0)}"
+
+
+def _job_ended(run: AgentRun, state: dict[str, Any], *, lost: bool = False) -> None:
+    """A submitted turn's job has ended, however it ended: drop the handle, count it (`_submit_key` then names the next one
+    anew) and keep `lost_jobs` to restarts in a row."""
+    run.pending_llm_job_id = None
+    state.pop("unreachable_since", None)
+    state["llm_jobs"] = int(state.get("llm_jobs", 0)) + 1
+    if lost:
+        state["lost_jobs"] = int(state.get("lost_jobs", 0)) + 1
+    else:
+        state.pop("lost_jobs", None)
+
+
+def _wait_out(s: Session, run: AgentRun, spec: RunSpec, state: dict[str, Any], e: llm.LlmError) -> None:
+    """strata-models cannot be asked about a parked turn's job. It may be restarting, so the run stays parked and the next look
+    says whether the job finished or went with the restart (§10b). Bounded: by the run's wall time, which parked time is part of,
+    and by `MAX_UNREACHABLE_S`, since a run need not have a wall-time budget."""
+    now = datetime.datetime.now(datetime.UTC)
+    since = state.get("unreachable_since")
+    late = _time_reason(run, spec.budgets)
+    gone = since is not None and (now - datetime.datetime.fromisoformat(since)).total_seconds() >= MAX_UNREACHABLE_S
+    if late is None and not gone:
+        if since is not None:
+            return  # nothing new to write down
+        state["unreachable_since"] = now.isoformat()
+        logger.warning(
+            "run %s stays parked: strata-models could not be asked about job %s: %s", run.id, run.pending_llm_job_id, e
+        )
+    else:
+        _emit(s, run, state, "llm_error", {"error": str(e)[:500], "kind": type(e).__name__, "retries": e.retries})
+        _job_ended(run, state)
+        if late is not None:
+            _finish_run(
+                s, run, state, status="budget_exhausted", outcome={"error": f"budget_exhausted: {late}"}, reason=late
+            )
+        else:
+            _finish_run(s, run, state, status="failed", outcome=_llm_failure_outcome(e), reason=str(e))
+    _end_step(s, run, state)
 
 
 def _turn_max_tokens(spec: RunSpec, state: dict[str, Any]) -> int | None:
@@ -1862,14 +1915,32 @@ def step_run(
             raise RuntimeError(f"Run {run.id} is waiting_llm with no pending_llm_job_id.")
         try:
             polled = llm_client.poll_async(run.pending_llm_job_id)
+        except llm.LlmUnreachable as e:
+            _wait_out(s, run, spec, state, e)
+            return run
+        except llm.LlmJobLost as e:
+            # Nothing was billed (§10b): the turn goes again, unless jobs keep dying with the service.
+            _job_ended(run, state, lost=True)
+            again = state["lost_jobs"] <= MAX_LOST_JOBS
+            # Sending the turn again is a retry, and the run's digest counts retries from these events.
+            retries = e.retries + int(again)
+            _emit(s, run, state, "llm_error", {"error": str(e)[:500], "kind": type(e).__name__, "retries": retries})
+            if again:
+                run.status = "running"
+                if state.get("final_turn_steered"):
+                    state["final_turn_awaiting_ending"] = True  # as for an empty answer: the ending turn is still owed
+            else:
+                _finish_run(s, run, state, status="failed", outcome=_llm_failure_outcome(e), reason=str(e))
+            _end_step(s, run, state)
+            return run
         except llm.ContextOverflowError:
-            run.pending_llm_job_id = None
+            _job_ended(run, state)
             run.status = "running"
             _handle_overflow(s, run, spec, state, artifact_root=artifact_root)
             _end_step(s, run, state)
             return run
         except llm.LlmError as e:
-            run.pending_llm_job_id = None
+            _job_ended(run, state)
             if _retry_empty_turn(s, run, state, e):
                 run.status = "running"
             else:
@@ -1878,8 +1949,10 @@ def step_run(
             return run
 
         if polled is None:
+            if state.pop("unreachable_since", None) is not None:
+                _end_step(s, run, state)  # it answers again
             return run  # still queued or running in strata-models' Batcher
-        run.pending_llm_job_id = None
+        _job_ended(run, state)
         run.status = "running"
         _apply_response(
             s,
@@ -1987,7 +2060,8 @@ def step_run(
         answers_now and answers_now(str(state.get("model_now") or spec.model))
     ):
         try:
-            job_id = llm_client.submit_async(build_request())
+            request = build_request()
+            job_id = llm_client.submit_async(request.model_copy(update={"submit_key": _submit_key(run, state)}))
         except llm.LlmError as e:
             _emit(s, run, state, "llm_error", {"error": str(e)[:500], "kind": type(e).__name__, "retries": e.retries})
             _finish_run(s, run, state, status="failed", outcome=_llm_failure_outcome(e), reason=str(e))

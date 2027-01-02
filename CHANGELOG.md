@@ -2,6 +2,21 @@
 
 Newest first, grouped by day. One entry per change, in the same commit or PR as the change.
 
+## 2027-01-01: a parked turn is not submitted twice
+
+Asked: plan item 1.7 (agent-design `spec/keel/triggers-and-runs.md` §10b). The job id was stored only after strata-models
+answered, so a stop in between lost it. Needs strata-models #434; an older one ignores the name.
+
+- `engine.py`: **new** `_submit_key`, sent with every batch-priority turn; a job lost to a strata-models restart is submitted
+  again (up to `MAX_LOST_JOBS` in a row) instead of failing the run, as §10b says.
+- `llm.py`: `LlmRequest.submit_key`; **new** `LlmJobLost` and `LlmUnreachable` from `poll_async`. A parked run is no longer
+  failed at the first poll that cannot reach strata-models: it stays parked until the job can be asked about, for up to
+  an hour (`MAX_UNREACHABLE_S`) or its own `max_seconds`.
+- `pyproject.toml`, `uv.lock`: strata-python 1.18.5 (`chat_submit(key=)`).
+- `tests/unit/test_engine.py`: a worker stopped between submit and commit; a job lost repeatedly.
+- `tests/unit/test_acp.py`: the unpriced count is asserted exactly (review comment on #352).
+- `docs/implementation-plan.md`: 1.7 done; `docs/overview.md`: how a parked turn is found again; `AGENTS.md`: the strata-python floor.
+
 ## 2027-01-01: a counted drawing is held to its own number
 
 Found by the review of #360: the count rule of #355 had a drawing reported when it differed from the number in the question, but a

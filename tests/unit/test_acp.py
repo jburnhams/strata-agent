@@ -528,4 +528,4 @@ def test_a_run_over_acp_stops_at_its_token_limit_and_shows_a_list_cost(
     assert view.tokens_in >= 150
     assert view.cost_usd == 0
     assert (view.list_cost_usd > 0) is priced
-    assert (view.unpriced_requests > 0) is not priced
+    assert view.unpriced_requests == (0 if priced else 3)

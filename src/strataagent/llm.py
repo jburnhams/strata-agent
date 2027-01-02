@@ -103,6 +103,9 @@ class LlmRequest(ApiModel):
     reasoning_effort: str | None = None
     run_id: int | None = None
     app: str = "strata-agent"
+    # Names a submitted (batch priority) call, so that asking again finds the same strata-models job (`engine._submit_key`).
+    # Not part of what the model is asked.
+    submit_key: str | None = Field(default=None, exclude=True)
     # Names of the tools that may be called side by side. Only an ACP agent needs telling (`acp.py`); strata-models is not sent it.
     parallel_tools: list[str] = Field(default_factory=_empty_strs)
     # The efforts an ACP group may set the member it picks to; with them the group also weighs its members by what earlier reviews found
@@ -229,6 +232,14 @@ def _is_overflow(detail: str) -> bool:
 # outage, not a result of the call. The engine records it as `infra_failure`, so a retry policy, a tolerated stage and the review poller treat it as
 # one (carried on and asked again) and not as a reviewer that gave up. A 4xx other than 429 (a bad request) stays a plain `LlmError`.
 _PROVIDER_TROUBLE = re.compile(r"(?:HTTP|API|answered) (?:429|5\d\d)\b")
+
+
+class LlmJobLost(LlmInfrastructureError):
+    """A submitted job went with a strata-models restart: nothing was billed, so the turn is to be submitted again."""
+
+
+class LlmUnreachable(LlmInfrastructureError):
+    """strata-models could not be asked about a submitted job. The job is not known to be lost."""
 
 
 def _failure(e: sm.JobFailed) -> LlmError:
@@ -558,6 +569,7 @@ class StrataModelsClient:
                 max_tokens=req.max_tokens,
                 reasoning_effort="low" if req.reasoning_effort == "none" else req.reasoning_effort,
                 priority=req.priority,
+                key=req.submit_key,
                 base_url=self.base_url,
             )
         except sm.Unavailable as e:
@@ -570,9 +582,11 @@ class StrataModelsClient:
         try:
             raw = sm.poll(job_id, base_url=self.base_url, timeout=timeout or self.timeout)
         except sm.JobFailed as e:
+            if _RESTARTED.search(str(e)):
+                raise LlmJobLost(str(e)) from e
             raise _failure(e) from e
         except sm.Unavailable as e:
-            raise LlmInfrastructureError(str(e)) from e
+            raise LlmUnreachable(str(e)) from e
         if raw is None:
             return None
         return _from_chat_answer(sm.ChatAnswer.from_json(raw), raw)

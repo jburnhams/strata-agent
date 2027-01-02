@@ -1,5 +1,6 @@
 import datetime
 import json
+import os
 import time
 from collections import deque
 from pathlib import Path
@@ -8,6 +9,7 @@ from typing import Any
 import pytest
 from sqlalchemy import event, select, text, update
 from sqlalchemy.orm import Session
+from strata_python import testing
 
 from strataagent import artifacts, engine, llm
 from strataagent.models import AgentRun, RunEvent
@@ -1103,3 +1105,129 @@ def test_a_settled_turn_gets_its_usage_and_an_answers_now_model_is_not_batched(d
         select(RunEvent).where(RunEvent.run_id == done.id, RunEvent.kind == "llm_response").order_by(RunEvent.id)
     ).all()
     assert [json.loads(e.payload_json)["usage"]["tokens_in"] for e in events] == [100, 200]
+
+
+class _Stopped(BaseException):
+    """The worker process ending: nothing after it runs, and nothing catches it."""
+
+
+def test_a_worker_stopped_between_submit_and_commit_finds_its_job_again(
+    db_session: Session, tmp_path: Path, fake_models: testing.FakeModels
+):
+    url = os.environ["STRATA_MODELS_URL"]
+
+    class Dies(llm.StrataModelsClient):
+        def submit_async(self, req: llm.LlmRequest) -> int:
+            super().submit_async(req)  # strata-models has the job
+            raise _Stopped
+
+    tools = ToolGroup([make_complete_tool()])
+    spec = engine.RunSpec(model="claude-haiku-5-5-api", priority="low", initial_user_message="go")
+    run_id = engine.create_run(db_session, spec).id
+    with pytest.raises(_Stopped):
+        engine.drive_run(db_session, run_id, llm_client=Dies(url), tools=tools, artifact_root=tmp_path)
+    db_session.rollback()
+
+    run = engine.drive_run(
+        db_session, run_id, llm_client=llm.StrataModelsClient(url), tools=tools, artifact_root=tmp_path
+    )
+    assert run.status == "waiting_llm"
+    assert len(fake_models.jobs) == 1
+    assert run.pending_llm_job_id == fake_models.jobs[0]["id"]
+
+
+def test_a_job_lost_to_a_restart_is_submitted_again_a_few_times(
+    db_session: Session, tmp_path: Path, fake_models: testing.FakeModels
+):
+    tools = ToolGroup([make_complete_tool()])
+    client = llm.StrataModelsClient(os.environ["STRATA_MODELS_URL"])
+    spec = engine.RunSpec(model="claude-haiku-5-5-api", priority="low", initial_user_message="go")
+    run = engine.create_run(db_session, spec)
+    run = engine.drive_run(db_session, run.id, llm_client=client, tools=tools, artifact_root=tmp_path)
+    for lost in range(engine.MAX_LOST_JOBS + 1):
+        assert run.status == "waiting_llm"
+        assert len(fake_models.jobs) == lost + 1  # a new job each time, not the dead one under its old name
+        fake_models.jobs[-1].update(status="failed", error="the service restarted while this ran")
+        run = engine.resume_waiting_runs(
+            db_session, llm_client=client, tools_for_run=lambda _r: tools, artifact_root=tmp_path
+        )[0]
+        if run.status == "running":
+            run = engine.drive_run(db_session, run.id, llm_client=client, tools=tools, artifact_root=tmp_path)
+    assert run.status == "failed"
+    assert len(fake_models.jobs) == engine.MAX_LOST_JOBS + 1
+    errors = [e.payload["retries"] for e in engine.list_events(db_session, run.id) if e.kind == "llm_error"]
+    assert errors == [1] * engine.MAX_LOST_JOBS + [0]  # the loss that ended the run was not sent again
+
+
+def test_a_parked_run_waits_out_a_strata_models_that_cannot_be_asked(
+    db_session: Session, tmp_path: Path, fake_models: testing.FakeModels
+):
+    tools = ToolGroup([make_complete_tool()])
+    spec = engine.RunSpec(model="claude-haiku-5-5-api", priority="low", initial_user_message="go")
+    run = engine.create_run(db_session, spec)
+    client = llm.StrataModelsClient(os.environ["STRATA_MODELS_URL"])
+    run = engine.drive_run(db_session, run.id, llm_client=client, tools=tools, artifact_root=tmp_path)
+    job = run.pending_llm_job_id
+    down = llm.StrataModelsClient("http://127.0.0.1:1")  # nothing listens there
+
+    run = engine.drive_run(db_session, run.id, llm_client=down, tools=tools, artifact_root=tmp_path)
+
+    assert (run.status, run.pending_llm_job_id) == ("waiting_llm", job)
+    assert "unreachable_since" in json.loads(run.state_json)
+    run = engine.drive_run(db_session, run.id, llm_client=client, tools=tools, artifact_root=tmp_path)
+    assert "unreachable_since" not in json.loads(run.state_json)  # back again: the clock starts over next time
+
+
+@pytest.mark.parametrize(
+    ("max_seconds", "gone_for", "status"),
+    [(None, engine.MAX_UNREACHABLE_S + 1, "failed"), (1.0, 60, "budget_exhausted")],
+)
+def test_a_parked_run_does_not_wait_for_ever_on_an_unreachable_strata_models(
+    db_session: Session,
+    tmp_path: Path,
+    fake_models: testing.FakeModels,
+    max_seconds: float | None,
+    gone_for: int,
+    status: str,
+):
+    tools = ToolGroup([make_complete_tool()])
+    spec = engine.RunSpec(
+        model="claude-haiku-5-5-api",
+        priority="low",
+        initial_user_message="go",
+        budgets=engine.RunBudgets(max_seconds=max_seconds),
+    )
+    run = engine.create_run(db_session, spec)
+    client = llm.StrataModelsClient(os.environ["STRATA_MODELS_URL"])
+    run = engine.drive_run(db_session, run.id, llm_client=client, tools=tools, artifact_root=tmp_path)
+    then = datetime.datetime.now(datetime.UTC) - datetime.timedelta(seconds=gone_for)
+    state = json.loads(run.state_json)
+    state[engine.DRIVEN_AT] = then.isoformat()
+    if max_seconds is None:
+        state["unreachable_since"] = then.isoformat()  # a run out of time stops at the first failed look
+    run.state_json = json.dumps(state)
+    db_session.commit()
+
+    down = llm.StrataModelsClient("http://127.0.0.1:1")
+    run = engine.drive_run(db_session, run.id, llm_client=down, tools=tools, artifact_root=tmp_path)
+
+    assert (run.status, run.pending_llm_job_id) == (status, None)
+    assert [e.kind for e in engine.list_events(db_session, run.id)].count("llm_error") == 1
+
+
+def test_only_restarts_in_a_row_count_against_a_parked_run(db_session: Session, tmp_path: Path):
+    tools = ToolGroup([make_complete_tool()])
+    fake = FakeLlm()
+    run = engine.create_run(db_session, engine.RunSpec(model="claude-haiku", priority="low", initial_user_message="go"))
+    lost = llm.LlmJobLost("the service restarted while this ran")
+    empty = llm.LlmError("empty response (finish stop)")
+    outcomes = [lost] * (engine.MAX_LOST_JOBS - 1) + [empty] + [lost] * engine.MAX_LOST_JOBS
+    for outcome in outcomes:
+        run = engine.drive_run(db_session, run.id, llm_client=fake, tools=tools, artifact_root=tmp_path)
+        assert run.status == "waiting_llm"
+        assert run.pending_llm_job_id is not None
+        fake.finish_job(run.pending_llm_job_id, outcome)
+        run = engine.resume_waiting_runs(
+            db_session, llm_client=fake, tools_for_run=lambda _r: tools, artifact_root=tmp_path
+        )[0]
+    assert run.status == "waiting_llm"
