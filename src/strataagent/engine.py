@@ -53,8 +53,8 @@ TERMINAL_STATUSES: frozenset[str] = frozenset({"done", "failed", "blocked", "bud
 # budget can help with a lack of room but not with a lack of access or of a decision.
 FINAL_STATUS = (
     "If your ending has a status: budget_exhausted if more room could get the work further; blocked only if something more "
-    "room cannot fix stops it, such as missing access or a decision a person must make, and say what; failed if the work "
-    "failed."
+    "room cannot fix stops it, such as missing access or a decision a person must make, or an obstacle that has already "
+    "stopped the run twice, and say what; failed if the work failed, or for a blockage when the ending has no `blocked`."
 )
 logger = logging.getLogger(__name__)
 
@@ -1641,7 +1641,7 @@ def _handle_overflow(
     artifact_root: Path | None,
 ) -> bool:
     """A provider refused a request for its length (agent-design `spec/formats.md`, the overflow ladder): stub the trailing results and
-    send it once more, then the final-turn steer with `budget_exhausted`, and an infrastructure failure when even that does not fit.
+    send it once more, then the final-turn steer (its status is the model's, by the reason), and an infrastructure failure when even that does not fit.
     True if the caller should send again."""
     if "summarising" in state:  # the request itself did not fit: take it back, so the results behind it can be stubbed
         cancel_summary(state)

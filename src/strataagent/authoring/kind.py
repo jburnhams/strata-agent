@@ -182,6 +182,11 @@ class Kind:
     # Enrich the starting brief once before `run_authoring` stores sources or starts the run (never called on replay).
     prepare_brief: Callable[[dict[str, Any]], dict[str, Any]] | None = None
 
+    # Brief fields that are files: each arrives as an uploaded artifact (`authoring/inputs.py`), never a path.
+    file_fields: tuple[str, ...] = ()
+    # Whether a passing result is sent to Flashtap as a draft, so a queued run needs to be told whether to.
+    drafts: bool = False
+
     def criteria_of(self, brief: Brief) -> list[str]:
         return list(self.criteria_for(brief)) if self.criteria_for is not None else list(self.criteria)
 

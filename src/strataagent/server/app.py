@@ -35,6 +35,7 @@ error answers ({detail, payload}), and the web app's pages. Keel Core routes:
     POST   /api/round-review/triage/{id}/refine  queue a round_template refinement run from the verdict
     POST   /api/round-review/made         review the rounds Flashtap made overnight and hand the findings back
     POST   /api/authoring                 queue an authoring run from a brief, for the worker (`strata-agent submit`)
+    POST   /api/artifacts                 upload a picture for a brief to name (the raw bytes as the body)
     GET    /api/artifacts/{sha256}        artifact metadata
     GET    /api/artifacts/{sha256}/raw    raw artifact bytes with media_type
     GET    /api/clusters                  groups of problem reports (`kind=problem`) or learnings (`kind=learning`) that say the same thing, most open blockers first
@@ -47,7 +48,7 @@ import os
 from collections.abc import Sequence
 from typing import Annotated
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import Body, FastAPI, HTTPException, Query
 from fastapi.responses import PlainTextResponse, Response
 from sqlalchemy.orm import Session
 from strata_python import web
@@ -70,6 +71,7 @@ from strataagent import (
     system,
     worker,
 )
+from strataagent.authoring import inputs as authoring_inputs
 from strataagent.authoring import saved as authoring_saved
 from strataagent.authoring import submit as authoring_submit
 from strataagent.authoring import verdicts as authoring_verdicts
@@ -213,6 +215,11 @@ def create_app() -> FastAPI:
     @app.get("/api/runs/{run_id}/trace", response_class=PlainTextResponse)
     def get_run_trace(run_id: int, s: DbSession) -> PlainTextResponse:
         return PlainTextResponse(engine.export_trace_jsonl(s, run_id), media_type="application/x-ndjson")
+
+    @app.post("/api/artifacts")
+    def post_artifact(s: DbSession, data: Annotated[bytes, Body(media_type="image/*")]) -> artifacts.ArtifactRef:
+        """Upload a file for a brief to name (a picture; the type is read from the bytes)."""
+        return authoring_inputs.store_upload(s, data)
 
     @app.get("/api/artifacts/{sha256}")
     def get_artifact(sha256: str, s: DbSession) -> artifacts.ArtifactRef:
