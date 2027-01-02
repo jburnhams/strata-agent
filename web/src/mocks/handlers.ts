@@ -634,6 +634,8 @@ export const handlers = [
           max_turns: 20,
           max_tokens_in: 500_000,
           max_cost_usd: 5.0,
+          reader_cost_usd: 0,
+          reader_tokens_in: 0,
           max_seconds: null,
           overflow_stub_floor: 200,
           consecutive_error_note_threshold: 3,

@@ -107,9 +107,30 @@ def test_a_run_readers_verdict_is_recorded_with_its_text_and_replayed_without_it
     assert runner.rebuild_session(run, spec, db_session).gate() == []
     assert len(asked) == 1  # the stored verdict was applied, the reader not asked again
 
+    # A provider may give a later call the same id: each reading is still checked against its own result.
+    for e in db_session.scalars(select(RunEvent).where(RunEvent.run_id == run.id)):
+        body = json.loads(e.payload_json)
+        if e.kind in ("tool_call", "tool_result") and body.get("id") == "a1":
+            body["id"] = "a2"
+            e.payload_json = json.dumps(body)
+    db_session.commit()
+    assert runner.rebuild_session(run, spec, db_session).gate() == []
+
     payload = json.loads(event.payload_json)
     payload["record"]["candidate"] = "of another text"
     event.payload_json = json.dumps(payload)
     db_session.commit()
     with pytest.raises(RuntimeError, match="of another text"):
         runner.rebuild_session(run, spec, db_session)
+
+
+def test_a_run_queued_before_its_reader_was_a_run_gets_the_readers_room_when_it_resumes(db_session: Session) -> None:
+    spec = engine.RunSpec(
+        initial_user_message="write",
+        budgets=engine.RunBudgets(max_cost_usd=1.0),
+        context={"kind": "round_template", "brief": {"request": "count to three"}, "models": {"author": "a"}},
+    )
+    run = engine.create_run(db_session, spec)
+    runner.rebuild_session(run, spec, db_session)
+    stored = engine.RunSpec.model_validate_json(run.spec_json).budgets
+    assert (stored.max_cost_usd, stored.reader_cost_usd) == (1.0, 10.0)
