@@ -437,6 +437,9 @@ def test_an_ending_tool_sent_with_other_calls_is_refused_until_it_comes_alone(db
     assert seen == ["submit"]
     results = [e.payload for e in engine.list_events(db_session, run.id) if e.kind == "tool_result"]
     assert [(r["name"], r["is_error"]) for r in results] == [("submit", False), ("Complete", True), ("Complete", False)]
+    assert all(r["seconds"] >= 0 for r in results)
+    answers = [e.payload for e in engine.list_events(db_session, run.id) if e.kind == "llm_response"]
+    assert all("model_seconds" in a for a in answers)
 
 
 def test_a_repeated_reading_call_is_noted_only_while_its_answer_is_unchanged_and_still_in_context(
