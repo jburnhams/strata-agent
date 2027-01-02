@@ -1,6 +1,6 @@
 """Model groups over ACP (`acp-small`, `acp-medium`, `acp-large`): a list of members a job can name instead of one model.
 
-A run goes to a group's OpenCode member first, which has an allowance of its own, and otherwise to one of the other agents at random, in proportion to what each plan has left. The members are agent ids. A member is skipped when its plan is down to the reserve
+A run goes to one of a group's agents at random, in proportion to what each plan has left and what it has found in reviews. The members are agent ids. A member is skipped when its plan is down to the reserve
 (`acp_reserve_percent` of its 5-hour window or week), and rested for a while after it fails. `acp.AcpClient` does the trying; this module says what the
 groups are and how much each plan has left."""
 
@@ -25,8 +25,8 @@ log = logging.getLogger(__name__)
 
 PREFIX = "acp-"
 DEFAULT_GROUPS = (
-    "acp-small=google-ai-plan/gemini-helium,agy/gemini-helium,codex/gpt-6.1-terra,codex/gpt-6.2-sol,claude-code/haiku;"
-    "acp-medium=google-ai-plan/gemini-4-hydrogen,agy/gemini-4-hydrogen,claude-code/sonnet,codex/gpt-6.2-sol;"
+    "acp-small=agy/gemini-helium,codex/gpt-6.1-terra,codex/gpt-6.2-sol,claude-code/haiku;"
+    "acp-medium=agy/gemini-4-hydrogen,claude-code/sonnet,codex/gpt-6.2-sol;"
     "acp-large=claude-code/opus,codex/gpt-6.3-astra,agy/gemini-4-neon"
 )
 # How long a plan's figure is trusted before it is asked again.

@@ -211,7 +211,7 @@ def _review_llm_backend(value: str) -> str:
 def _pairs(value: str) -> list[tuple[str, str]]:
     pairs = [tuple(part.strip() for part in item.partition("=")[::2]) for item in value.split(",") if item.strip()]
     if not all(k and v for k, v in pairs):
-        raise ValueError("acp_models is comma-separated requested=model pairs, such as *=google-ai-plan/gemini-helium")
+        raise ValueError("acp_models is comma-separated requested=model pairs, such as *=agy/gemini-helium")
     return cast("list[tuple[str, str]]", pairs)
 
 
@@ -491,7 +491,7 @@ SETTINGS = Settings(
         Setting("worker_parallel", default="1", normalise=_parallel),
         Setting("worker_review_command", default="", normalise=_command),
         Setting("review_llm_backend", default="", normalise=_review_llm_backend),
-        Setting("acp_models", default="*=google-ai-plan/gemini-helium", normalise=_acp_models),
+        Setting("acp_models", default="*=agy/gemini-helium", normalise=_acp_models),
         Setting("acp_groups", default=acp_groups_spec.DEFAULT_GROUPS, normalise=_acp_groups),
         Setting(
             "acp_list_prices",

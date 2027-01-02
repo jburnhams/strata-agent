@@ -10,15 +10,15 @@ stories, diagrams. Embeddings and other non-chat calls stay on strata-models.
 |---|---|---|
 | `llm_backend` | `strata-models` or `acp` | `strata-models` |
 | `review_llm_backend` | the same, for `strata-agent review` alone (poll, run, @mentions, follow-ups); empty follows `llm_backend` | empty |
-| `acp_models` | `requested=agent-model` pairs; `*` is every other id; the value `strata-models` keeps an id there | `*=google-ai-plan/gemini-helium` |
+| `acp_models` | `requested=agent-model` pairs; `*` is every other id; the value `strata-models` keeps an id there | `*=agy/gemini-helium` |
 | `acp_google_plan` | the Google AI plan behind agy and OpenCode, by its mypriors name | `Google AI Pro` |
 | `acp_list_prices` | `agent-model=price-name` pairs for list cost (below); a model not named is priced under its own name | Claude and Gemini 4 names |
 | `acp_command` | OpenCode's executable | `opencode` |
 | `acp_agy_command` | Antigravity's executable | `agy` |
 
 Sign the agent in first (`opencode`, then `/connect`), as the user the services run as. An agent model id
-(such as `--model google-ai-plan/gemini-helium`) goes to an agent whatever `acp_models` says: `agy/<model>` to Antigravity
-(`agy/gemini-helium`), `google-ai-plan/` and `opencode/` ids to OpenCode. The two can be compared as `a|b` alternatives of `review_model`.
+(such as `--model agy/gemini-helium`) goes to an agent whatever `acp_models` says: `agy/<model>` to Antigravity
+(`agy/gemini-helium`), `opencode-go/` and `opencode/` ids to OpenCode. OpenCode's free models refuse a harness set up as this one is ("Free usage limit reached. Free models work in OpenCode", 2027-01-02). The two can be compared as `a|b` alternatives of `review_model`.
 A job that asks for no reasoning effort gets `low` from either agent, so the two are like for like.
 
 ## What differs between the agents
@@ -108,10 +108,10 @@ Money cannot stop such a run, so publish rule R23 asks for a turn limit and a to
 ## Choosing an agent for one job
 
 Name an agent id as the job's model and it runs on that agent, whatever `llm_backend` says: `--model agy/gemini-helium`
-(Antigravity) or `--model google-ai-plan/gemini-helium` (OpenCode). With the allowance spent the job waits, as above; any other error fails the call. It does
+(Antigravity) or `--model opencode-go/<model>` (OpenCode). With the allowance spent the job waits, as above; any other error fails the call. It does
 not move to another agent: name a group for that.
 
-To compare the two on real reviews, give `review_model` both: `google-ai-plan/gemini-helium|agy/gemini-helium`. Each pull
+To compare the two on real reviews, give `review_model` both: `agy/gemini-helium|codex/gpt-6.2-sol`. Each pull
 request is drawn one and keeps it.
 
 ## Claude Code and Codex
@@ -136,8 +136,7 @@ An agent keeps its thinking while its process lives and loses it when the conver
 
 `acp-small`, `acp-medium` and `acp-large` (`acp_groups`) are named like a model, by a job, `review_model` or `a|b` alternative,
 and work whatever `llm_backend` says. `acp_models` can map to one (`*=acp-small`), so that ids
-such as `free` fail over between agents too. A run goes to the group's OpenCode member first, since that plan has an allowance of its own.
-The other agents are drawn at random weighted also by what each has found in code reviews, whoever is asking (`docs/review.md`), weighted by what each plan has left (the smaller of the 5-hour window and the week; a plan
+such as `free` fail over between agents too. Members are drawn at random, weighted by what each has found in code reviews, whoever is asking (`docs/review.md`), and by what each plan has left (the smaller of the 5-hour window and the week; a plan
 that does not say gets the average of those that do):
 
 
@@ -150,7 +149,7 @@ that does not say gets the average of those that do):
   reason to change member.
 - A run stays on the member that served it.
 - **Exploring:** members are drawn by what each has found, so each member is also asked first on `acp_explore_percent` (2)
-  of runs, whatever its tier or the OpenCode rule, so that none goes unasked and its weight stale. The reserve still applies. `0` switches it off.
+  of runs, whatever its tier, so that none goes unasked and its weight stale. The reserve still applies. `0` switches it off.
 - **Reserve:** a plan with `acp_reserve_percent` (10) or less left of its 5-hour window or its week takes no new runs. Read from `agy -p /usage`,
   `claude -p /usage` and Codex's session logs, at most every 10 minutes across all the processes on the machine (kept in `acp-usage/` in
   the application's home). On Linux with bubblewrap, `claude -p /usage` runs with its saved sessions hidden behind an empty folder: it

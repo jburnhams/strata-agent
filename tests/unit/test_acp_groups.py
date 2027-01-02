@@ -214,12 +214,10 @@ def test_a_missing_command_says_nothing() -> None:
     assert acp_groups.claude_left("no-such-command-here") is None
 
 
-def test_opencode_goes_first_wherever_listed() -> None:
+def test_an_opencode_member_is_drawn_like_any_other() -> None:
     client = Client(agy=90)
-    client.groups = acp_groups.parse("acp-g=agy/a,google-ai-plan/x")
-    assert client.complete(request(model="acp-g")).resolved_model == "google-ai-plan/x"
-    client.down = {"google-ai-plan/x"}
-    assert client.complete(request(model="acp-g", run_id=2)).resolved_model == "agy/a"
+    client.groups = acp_groups.parse("acp-g=agy/a,opencode-go/x")
+    assert client.complete(request(model="acp-g")).resolved_model == "agy/a"
 
 
 def test_a_held_member_resting_after_another_runs_failure_is_skipped() -> None:
@@ -304,28 +302,28 @@ def test_antigravity_counts_claude_apart_from_gemini() -> None:
 
 
 def test_every_member_is_asked_first_on_its_share_of_weighted_runs() -> None:
-    members = acp_groups.parse("acp-g=google-ai-plan/x,agy/a>codex/b")["acp-g"]
+    members = acp_groups.parse("acp-g=opencode-go/x,agy/a>codex/b")["acp-g"]
     client = acp.AcpClient({}, explore=0.02)
     client.limits = acp_groups.Limits()
     client.limits.readers = {}
     weighted = llm.LlmRequest(model="acp-g", effort_choices=["low"])
 
     def first(at: float, req: llm.LlmRequest = weighted) -> str:
-        client.random = iter([0.5, 0.5, at]).__next__
+        client.random = iter([0.5, 0.5, 0.5, at]).__next__
         return client._draw(members, req)[0].model
 
-    # The OpenCode member goes first as a rule; each member, a later tier's too, has its own 2%.
+    # Equal draws keep the listed order; each member, a later tier's too, has its own 2%.
     assert [first(at) for at in (0.0, 0.019, 0.021, 0.041, 0.061, 0.9)] == [
-        "google-ai-plan/x",
-        "google-ai-plan/x",
+        "opencode-go/x",
+        "opencode-go/x",
         "agy/a",
         "codex/b",
-        "google-ai-plan/x",
-        "google-ai-plan/x",
+        "opencode-go/x",
+        "opencode-go/x",
     ]
     # A share too large for the group is an even split of it, not a share for the first members only.
     client.explore = 1.0
-    assert [first(at) for at in (0.0, 0.34, 0.67)] == ["google-ai-plan/x", "agy/a", "codex/b"]
+    assert [first(at) for at in (0.0, 0.34, 0.67)] == ["opencode-go/x", "agy/a", "codex/b"]
     client.explore = 0.02
     # A job with one effort of its own is explored like any other.
     client.explore = 1.0
