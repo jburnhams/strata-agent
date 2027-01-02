@@ -21,6 +21,7 @@ from collections import Counter
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from time import monotonic as clock  # tests replace `time` here to move deadlines
 from typing import Any, Literal, cast
 
 from pydantic import Field, model_validator
@@ -1368,7 +1369,7 @@ def _apply_tool_calls(
         run.status = "waiting_tool"
 
     for index, tc in enumerate(calls):
-        tool_started = time.monotonic()
+        tool_started = clock()
         following = pending is not None and index == 0
         ctx.pending_mcp = pending if following else None
         # The call that parked for a sub-agent is made again: it was recorded and admitted the first time.
@@ -1469,7 +1470,7 @@ def _apply_tool_calls(
                 **({"audio_refs": list(res.audio_refs)} if res.audio_refs else {}),
                 "ending_status": res.ending_status,
                 "text_chars": len(res.text),
-                "seconds": round(time.monotonic() - tool_started, 3),  # running the tool, apart from the model's time
+                "seconds": round(clock() - tool_started, 3),  # running the tool, apart from the model's time
                 # What the model was told, clipped: without it the ledger shows that a tool ran but not what it
                 # answered, and a trace cannot explain the next decision (the full text stays in the run state).
                 "text": res.text if len(res.text) <= TOOL_TEXT_EVENT_CHARS else res.text[:TOOL_TEXT_EVENT_CHARS] + "…",

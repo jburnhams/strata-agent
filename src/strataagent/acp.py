@@ -136,6 +136,7 @@ def _answer(conversation: "_Conversation", messages: list[dict[str, Any]]) -> bo
         c.content = _blocks(results[c.id].get("content")) + (extra if c is conversation.pending[-1] else [])
         c.answered.set()
     conversation.early = [c for c in conversation.pending if c.planned]
+    conversation.agent.handed = time.monotonic()
     conversation.pending, conversation.sent = [], list(messages)
     return True
 
@@ -238,6 +239,8 @@ class _Process:
         self.events: queue.Queue[tuple[str, Any]] = queue.Queue()
         self.text: list[str] = []
         self.steps_read = 0
+        # When the model was last given something to go on (its prompt, or its tools' results) and last said something.
+        self.handed = self.heard = time.monotonic()
         self.tools = [t.get("function", t) for t in tools]
         self.http = _serve(self)
         self.cwd = tempfile.mkdtemp(prefix="strata-acp-")  # empty: nothing of a repository reaches the agent unasked
@@ -313,8 +316,14 @@ class _Process:
     def prompt(self, content: list[dict[str, Any]]) -> None:
         """Send a prompt; its end arrives as a `done` event, after any tool calls it makes."""
         done: queue.Queue[dict[str, Any]] = queue.Queue()
+        self.handed = time.monotonic()
         self._start("session/prompt", {"sessionId": self.session_id, "prompt": content}, done)
-        threading.Thread(target=lambda: self.events.put(("done", done.get())), daemon=True).start()
+        threading.Thread(target=lambda: self.say("done", done.get()), daemon=True).start()
+
+    def say(self, kind: str, value: Any) -> None:
+        """An event for `_turn`, timed as it arrives: it may be read much later."""
+        self.heard = time.monotonic()
+        self.events.put((kind, value))
 
     def cancel(self) -> None:
         self._send({"method": "session/cancel", "params": {"sessionId": self.session_id}})
@@ -339,7 +348,7 @@ class _Process:
                 elif kind == "tool_call_update" and update.get("status") == "completed":
                     name = str(update.get("name") or "")
                     if not self.agent.permits(name):
-                        self.events.put(("done", {"error": {"message": f"the agent ran its own tool {name}: stopped"}}))
+                        self.say("done", {"error": {"message": f"the agent ran its own tool {name}: stopped"}})
                         self.process.kill()
                 self.agent.update(update)
         gone = {"error": {"message": "the ACP agent exited"}}
@@ -398,7 +407,7 @@ def _serve(agent: "_Process") -> ThreadingHTTPServer:
                 }
             elif method == "tools/call":
                 call = _Call(f"acp_{uuid.uuid4().hex[:16]}", str(params["name"]), dict(params.get("arguments") or {}))
-                agent.events.put(("call", call))
+                agent.say("call", call)
                 if not call.answered.wait(IDLE_CLOSE_S):
                     call.content = [{"type": "text", "text": "Error: the tool did not finish."}]
                 result = {"content": call.content}
@@ -722,9 +731,6 @@ class AcpClient:
         calls: list[_Call] = []
         stop = ""
         deadline = time.monotonic() + self.timeout
-        # The agent has its tools' results, or its prompt: from here to the last thing it says is the model's and its own time. Our
-        # tools run between turns, so this machine's load on them is left out.
-        started = last = time.monotonic()
         while not stop:
             try:
                 kind, value = agent.events.get(
@@ -735,7 +741,6 @@ class AcpClient:
                     break
                 agent.cancel()
                 raise llm.LlmInfrastructureError(f"the ACP agent said nothing in {int(self.timeout)} s") from None
-            last = time.monotonic()  # not the quiet waited out after the last call
             if kind == "call":
                 if self._serve_early(conversation, value):
                     deadline = time.monotonic() + self.timeout
@@ -772,7 +777,9 @@ class AcpClient:
             resolved_model=model,
             reasoning_effort=agent.effort,
             usage=usage,
-            model_seconds=round(last - started, 3),
+            # From the agent being given its prompt or results to the last thing it said: our tools run outside that, and so does the
+            # quiet waited out after its last call.
+            model_seconds=round(max(0.0, agent.heard - agent.handed), 3),
         )
 
     def _serve_early(self, conversation: _Conversation, call: _Call) -> bool:

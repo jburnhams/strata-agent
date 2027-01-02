@@ -726,8 +726,15 @@ def test_a_broken_provider_stream_is_asked_again_twice(monkeypatch: pytest.Monke
     assert len(calls) == 1
 
 
-def test_a_chat_answer_carries_the_models_own_time() -> None:
-    assert llm._run_s({"strata": {"run_s": 1.5}}) == 1.5
-    assert llm._run_s({"run_s": 2}) == 2.0  # a followed job's result
-    assert llm._run_s({"strata": {}}) is None
-    assert llm._run_s(None) is None
+def test_a_chat_answer_carries_the_models_own_time(http_server: ScriptedServer) -> None:
+    answer = {"model": "m", "choices": [{"message": {"content": "ok"}}], "usage": {}}
+    http_server.route("POST", "/v1/chat/completions", {**answer, "strata": {"run_s": 1.5}}, once=True)
+    http_server.route("POST", "/v1/chat/completions", answer)
+    client = llm.StrataModelsClient(http_server.url)
+    request = llm.LlmRequest(model="m", messages=[{"role": "user", "content": "hi"}])
+    assert client.complete(request).model_seconds == 1.5
+    assert client.complete(request).model_seconds is None
+    http_server.route("GET", "/api/jobs/7", {"status": "done", "result": {"text": "ok", "run_s": 2}})
+    polled = client.poll_async(7)
+    assert polled is not None
+    assert polled.model_seconds == 2.0
