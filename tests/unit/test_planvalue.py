@@ -1,5 +1,6 @@
 import datetime
 import json
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 from typing import cast
@@ -72,8 +73,10 @@ def test_a_failed_read_keeps_the_last_figures_and_is_reported_once() -> None:
 
 
 def test_the_plans_are_read_from_each_cli(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    claude = home / "claude"
-    claude.write_text('#!/bin/sh\necho \'{"subscriptionType": "max", "planTier": "max_5x"}\'\n')
+    said = '{"subscriptionType": "max", "planTier": "max_5x"}'
+    windows = sys.platform == "win32"  # which cannot start a shell script
+    claude = home / ("claude.cmd" if windows else "claude")
+    claude.write_text(f"@echo off\necho {said}\n" if windows else f"#!/bin/sh\necho '{said}'\n")
     claude.chmod(0o755)
     assert planvalue.claude_plan(str(claude)) == "Claude Max 5x"
     sessions = home / "codex" / "sessions" / "2027"
